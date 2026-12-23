@@ -32,7 +32,7 @@ import {
   storedList, storeIdle, waitBooted,
 } from './support.js';
 import {
-  classicCard, classicDelete, classicEdit, classicTitles, fillClassicDialog, openA, openClassic, openClassicEdit, storedItem,
+  addClassicTask, classicCard, classicDelete, classicEdit, classicTitles, fillClassicDialog, openA, openClassic, openClassicEdit, storedItem,
 } from './tabs-support.js';
 
 test.beforeEach(async ({ context }, testInfo) => {
@@ -483,3 +483,57 @@ for (const undo of [false, true]) {
     expect(await fileRecords(c)).toEqual(undo ? ['f_icon', 'f_shared', 'f_solo'] : ['f_shared']);
   });
 }
+
+// ---------- BT11: B38 in a real browser ----------
+//
+// A list whose second entry has no id (probe 2's `[a, anon]` shape: the Undo of a delete used to put an item next to an id-less entry back at the end). Classic loads it and
+// writes nothing (probed). A selects Alpha, Bravo and Charlie (Anon can't be selected) and deletes them; while its toast is held, classic (tab B) adds one task (at the top) and,
+// in the first run, deletes one unselected task (Delta): the list is as long as A left it, so A's Undo puts each item back at the index it was removed from. In the second run B only
+// adds: the length changed and today's neighbour rule decides (pinned).
+
+/** BT11: each item at the index it was removed from (Alpha 0, Bravo 1, Charlie 1, in reverse), among the list classic left: `Added by B, Anon, Echo`. */
+const PIN_B38_SAME = ['Alpha', 'Added by B', 'Bravo', 'Charlie', 'Anon', 'Echo'];
+/** BT11b: the neighbour rule of every delete's Undo (the list is longer than A left it, so the indexes are not trusted). */
+const PIN_B38_LONGER = ['Added by B', 'Anon', 'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'];
+
+const anon = () => {
+  const { id, ...rest } = plainItem('t_anon', 'Anon');
+  return rest;
+};
+const B38_LIST = () => [plainItem('t_a', 'Alpha'), anon(), plainItem('t_b', 'Bravo'), plainItem('t_c', 'Charlie'), plainItem('t_d', 'Delta'), plainItem('t_e', 'Echo')];
+const titlesOfStored = async (page) => (await storedList(page)).map((t) => t.title);
+
+async function b38(page, context, { deleteDelta }) {
+  const { b } = await openBoth(page, context, B38_LIST());
+  expect(await rawList(page), 'classic loaded the list without writing it').toBe(JSON.stringify(B38_LIST()));
+  await selectInA(page, ['Alpha', 'Bravo', 'Charlie']);
+  await deleteSelected(page, 3);
+  await expect.poll(() => titlesOfStored(page)).toEqual(['Anon', 'Delta', 'Echo']);
+  await addClassicTask(b, { title: 'Added by B' });
+  if (deleteDelta) await classicDelete(b, 'Delta');
+  await expect.poll(() => titlesOfStored(page), { message: 'classic stored its changes' }).toEqual(deleteDelta ? ['Added by B', 'Anon', 'Echo'] : ['Added by B', 'Anon', 'Delta', 'Echo']);
+  await expect(bulkToast(page), 'A\'s toast and its Undo are still there').toHaveText(`${WORDS.bulkDeleted(3)}Undo`);
+  await undoButton(page).click();
+  await expect.poll(async () => (await storedList(page)).length, { message: 'the Undo\'s write' }).toBe(deleteDelta ? 6 : 7);
+  const list = await storedList(page);
+  const titles = list.map((t) => t.title);
+  for (const title of ['Alpha', 'Bravo', 'Charlie', 'Anon', 'Echo', 'Added by B']) expect(titles.filter((t) => t === title), `${title} once`).toHaveLength(1);
+  expect(titles.includes('Delta'), 'Delta is present only when B did not delete it').toBe(!deleteDelta);
+  expect(list.find((t) => t.title === 'Anon'), 'the id-less entry is as it was').toEqual(anon());
+  for (const id of ['t_a', 't_b', 't_c']) expect((await storedItem(page, id)), id).toEqual(plainItem(id, { t_a: 'Alpha', t_b: 'Bravo', t_c: 'Charlie' }[id]));
+  expect((await readLocal(page, ['hw.tasksSeal']))['hw.tasksSeal'], 'the seal is the list\'s').toBe(sealOf(await rawList(page)));
+  expect(await markerOf(page), 'no broken seal').toBeNull();
+  expect(await questionsAsked(b), 'classic asked nothing').toBe(0);
+  await expect(b.locator('#putBackDialog')).toBeHidden();
+  return titles;
+}
+
+test('BT11. an id-less neighbour: A deletes three, classic adds one and deletes one unselected (the same length): the Undo puts each item back at its index, nothing lost or doubled', async ({ page, context }) => {
+  const titles = await b38(page, context, { deleteDelta: true });
+  expect(titles, 'at the old indexes among the changed list (pinned)').toEqual(PIN_B38_SAME);
+});
+
+test('BT11b. an id-less neighbour: A deletes three, classic only adds one (the length changed): the Undo uses the neighbour rule (pinned)', async ({ page, context }) => {
+  const titles = await b38(page, context, { deleteDelta: false });
+  expect(titles, 'by the neighbours (pinned)').toEqual(PIN_B38_LONGER);
+});
