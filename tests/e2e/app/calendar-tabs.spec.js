@@ -17,7 +17,7 @@ import { readLocal } from '../../helpers/seed.js';
 import { countQuestions, questionsAsked } from '../classic/store-support.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
-import { cellOf, chipOf, noWebGL, seedList, storeIdle, storedList, storedSettings, taskDialog, waitBooted } from './support.js';
+import { cardTitles, cellOf, chipOf, noWebGL, seedList, storeIdle, storedList, storedSettings, taskDialog, waitBooted } from './support.js';
 import {
   STORAGE_SPY, addClassicTask, classicCard, classicDelete, classicEdit, openA, openClassic, openV2, pageShown, setChecked, spyLog, taskWrites,
 } from './tabs-support.js';
@@ -187,16 +187,18 @@ test('CT3. the other tab picks List: this page stays in Calendar, also when it i
   await expect(b.locator('#app')).toHaveAttribute('data-view', 'list');
   await expect.poll(() => storedSettings(page)).toEqual({ view: 'list' });
 
-  // the storage events come in order: once this tab shows the later retitle, it has heard the view too
+  // The storage events come in order: once this tab's list (which draws while hidden) has the later retitle, the page has heard the view too.
   await storeWrite(b, 'updateItem', 't_ct_essay', { title: 'Essay (B)' });
-  await expect(chipsIn(page, '2026-12-23')).toHaveText(['Essay (B)']);
+  await expect.poll(() => cardTitles(page)).toContain('Essay (B)');
   await expectCalendar(page);
+  await expect(chipsIn(page, '2026-12-23')).toHaveText(['Essay (B)']);
 
   await show('hidden');
   await storeWrite(b, 'updateItem', 't_ct_essay', { title: 'Essay (B, again)' });
+  await expect.poll(() => cardTitles(page)).toContain('Essay (B, again)');
   await show('visible');
-  await expect(chipsIn(page, '2026-12-23')).toHaveText(['Essay (B, again)']);
   await expectCalendar(page);
+  await expect(chipsIn(page, '2026-12-23')).toHaveText(['Essay (B, again)']);
   await pageShown(page); // and as a page restored from the back/forward cache
   await storeIdle(page);
   await expectCalendar(page);
