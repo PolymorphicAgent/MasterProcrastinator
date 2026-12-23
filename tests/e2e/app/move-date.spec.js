@@ -62,21 +62,6 @@ async function openMove(page, title) {
   return dialog;
 }
 
-/**
- * Open a card's ⋯ menu by keyboard, the card scrolled into view and its scroll event past first: a scroll of the page closes the menu.
- */
-async function menuByKey(page, title) {
-  await moreOf(page, title).evaluate((el) => new Promise((done) => {
-    el.scrollIntoView({ block: 'center' });
-    requestAnimationFrame(() => requestAnimationFrame(done));
-  }));
-  await moreOf(page, title).focus();
-  await page.keyboard.press('Enter');
-  const menu = page.getByRole('menu');
-  await expect(menu).toBeVisible();
-  return menu;
-}
-
 /** The due date the page's store holds for `id` (what this tab has heard of another tab's writes). */
 const viewDue = (page, id) => page.evaluate(async (wanted) => {
   const b = await (await import('/src/main.js')).boot;
@@ -184,11 +169,13 @@ test('MD3. enabled under a search, a filter and a sort; disabled with its reason
   await seedList(page, [item('t_a', 'Alpha'), inline, loose, item('t_r', 'Twin one'), item('t_r', 'Twin two'), item('t_d', 'Finished', { completed: true, completedAt: 1757450100000 }),
     item('t_p', 'Retro', { kind: 'event', due: '2026-12-18', dueTime: '09:00', endTime: '10:00' })]);
   await fakes(page, { putFail: 'files' }); // the inline data stays inline
+  // a scroll of the page closes an open menu, and its event can come late: in a viewport that holds the whole page nothing scrolls
+  await page.setViewportSize({ width: page.viewportSize().width, height: 3000 });
   await openList(page);
   const before = await rawList(page);
 
   for (const [title, reason] of [['Inline', WORDS.moveInline], ['Loose', WORDS.moveNoId], ['Twin one', WORDS.moveRepeated], ['Twin two', WORDS.moveRepeated]]) {
-    const menu = await menuByKey(page, title);
+    const menu = await openCardMenu(page, title);
     await expect(entryOf(menu), title).toHaveAttribute('aria-disabled', 'true');
     await expect(entryOf(menu), title).toHaveAttribute('title', reason);
     await entryOf(menu).click({ force: true });
@@ -199,24 +186,19 @@ test('MD3. enabled under a search, a filter and a sort; disabled with its reason
   await completedSummary(page).click();
   await pastSummary(page).click();
   for (const title of ['Finished', 'Retro']) {
-    const menu = await menuByKey(page, title);
+    const menu = await openCardMenu(page, title);
     await expect(menu.getByRole('menuitem', { name: 'Duplicate', exact: true })).toBeVisible();
     await expect(entryOf(menu), title).toHaveCount(0);
     await page.keyboard.press('Escape');
   }
 
-  // the ⋯ menu closes on a scroll of the page: the toolbar is in view, and its scroll event past, first
-  await page.evaluate(() => new Promise((done) => {
-    window.scrollTo(0, 0);
-    requestAnimationFrame(() => requestAnimationFrame(done));
-  }));
   await page.getByRole('button', { name: 'More options', exact: true }).click();
   await page.getByRole('menuitem', { name: /^Search tasks…/ }).click();
   await page.getByRole('searchbox', { name: 'Search tasks', exact: true }).fill('al');
   await page.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('dueAsc');
   await page.getByRole('combobox', { name: 'Filter by type', exact: true }).selectOption('tasks');
   await expect.poll(() => cardTitles(page, 'active')).toEqual(['Alpha']);
-  const menu = await menuByKey(page, 'Alpha');
+  const menu = await openCardMenu(page, 'Alpha');
   await expect(menu.getByRole('menuitem', { name: 'Move to top', exact: true }), 'a move in the list is refused here').toHaveAttribute('aria-disabled', 'true');
   await expect(entryOf(menu)).not.toHaveAttribute('aria-disabled', 'true');
   await entryOf(menu).click();
