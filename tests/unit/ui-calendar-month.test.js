@@ -947,6 +947,7 @@ describe('the week', () => {
     m.s.set(list('2026-12-15'));
     assert.equal(m.row('A'), a);
     assert.equal(m.dayOf(a), '2026-12-15');
+    assert.equal(m.days()[1].byClass('agenda')[0].getAttribute('aria-label'), 'Tuesday, December 15, 1 item', 'the day\'s list was built while it was empty');
     assert.equal(m.focused(), a);
     m.s.set(list('2026-12-19'));
     assert.equal(m.dayOf(a), '2026-12-19');
@@ -1004,6 +1005,7 @@ describe('the week', () => {
     assert.deepEqual(m.days().map((li) => li.getAttribute('aria-current')), [null, null, null, null, null, null, 'date']);
     assert.equal(m.days()[6].byTag('h4')[0].textContent, 'Sun 20 · today');
     assert.equal(spoken(m.days()[6]), 'Sunday, December 20, today, 1 item');
+    assert.equal(m.days()[6].byClass('agenda')[0].getAttribute('aria-label'), 'Sunday, December 20, today, 1 item', 'the list\'s name is redrawn with the heading\'s');
     assert.equal(m.focused(), a);
 
     mock.timers.setTime(at(2026, 12, 21, 0, 0)); // Monday
