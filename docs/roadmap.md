@@ -2614,7 +2614,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
 versions form a chain (§2.6), v1.5.0 → v1.5.3.
 
 - [ ] **v1.5.0 — Month view**
-  - **Status (2026-12-23 15:22 UTC):** built and integrated on `v1.5.0-month` (unit 5892, server 501, e2e 4685 passed; its 7 failures were 5 of one stale export-list test, fixed, and 2 load-class that pass alone; matrix 960 PNGs); review running (four Sonnet reviewers), then the fix loop and Finalize.
+  - **Status (2026-12-23 15:33 UTC):** reviewed on `v1.5.0-month`: no data or security finding; 3 nits confirmed (a white item's chip edge in light themes, ‹/› just after midnight at a month's end, a forced-colors test that could not fail). Fix loop 1 running, then Finalize.
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
