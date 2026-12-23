@@ -1600,12 +1600,13 @@ describe('buildAbout', () => {
   });
 
   // Changes on purpose in v1.4.0: 1.4 has a notes file now, so the minor with none is 1.5 (it was 1.4)
+  // Changes on purpose in v1.5.0: 1.5 has notes now, so the minor without a file is 1.6 (it was 1.5).
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.5.0', mode: 'real', local: fakeChoice() });
+    const root = await buildAbout(fakeDoc(), { version: '1.6.0', mode: 'real', local: fakeChoice() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['ABOUT.md']);
-    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.5.0');
+    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.6.0');
   });
 
   test('a failed ABOUT fetch, a failed notes fetch and a text with a problem give the failed text and never reject', async () => {
