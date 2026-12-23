@@ -44,6 +44,9 @@
 // Changes on purpose in v1.4.4 (item 11): settings.css holds the row of General's default color and icon; `defaultsCssProblems` asserts that it wraps at 320 px.
 // Changes on purpose in v1.5.0 (item 6): styles/ holds twelve sheets (`calendar.css`, linked after `task.css`: the calendar's panel, grid, chips, notes and the
 // phone's dots); `calendarCssProblems` below asserts it, on planted sheets too.
+// Changes on purpose in v1.5.0 (item 7): header.css keeps the title's width (`min-width: 116px`, `margin: 0`), puts the switch at the left (`.b-toolbar .seg`) and gives
+// the tools a row from 640 px down (the 480 px title row is gone); layout.css shows and hides by `#app[data-view]` alone and widens only #calendar (`--wide`);
+// `switchCssProblems` below asserts them, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -222,10 +225,6 @@ describe('styles/', () => {
     assert.match(css, /\.rail\s*\{[^}]*display:\s*none/);
   });
 
-  test('v1.5.0: layout.css shows #calendar in the calendar view alone', () => {
-    const rules = rulesOf(readSheet('layout.css')).filter((r) => r.selector.includes('#calendar'));
-    assert.deepEqual(rules.map((r) => [squash(r.selector), squash(r.body)]), [['#app:not([data-view="calendar"]) #calendar', 'display: none;']]);
-  });
 
   test('header.css: the reserved slot, the keyframes, the reduced-motion block, the 380 px title rule and the forced-colors block', () => {
     const css = readSheet('header.css');
@@ -2169,6 +2168,81 @@ function calendarCssProblems(css) {
   }
   return out;
 }
+
+// ---------- v1.5.0: the List | Calendar switch and the two views (item 7) ----------
+
+/** The problems of item 7's rules in header.css and layout.css: [] when all hold. */
+function switchCssProblems({ header, layout }) {
+  const out = [];
+  const bodies = (css, selector) => rulesOf(css).filter((r) => squash(r.selector) === selector).map((r) => squash(r.body));
+  const need = (where, css, selector, decls) => {
+    const found = bodies(css, selector);
+    if (found.length === 0) {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${found.join(' ')}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+
+  // the header row: the title keeps its width before the count is filled, the switch stands after it at the left
+  need('', header, '.b-toolbar h2', ['margin: 0', 'min-width: 116px']);
+  need('', header, '.b-toolbar .seg', ['margin-right: auto']);
+  const phone = exactMediaBlocks(header, '(max-width: 640px)');
+  if (phone.length !== 1) out.push('header.css: the 640 px block is missing or repeated');
+  else need('640 px: ', phone[0], '.b-tools', ['width: 100%', 'justify-content: flex-end']);
+  const small = exactMediaBlocks(header, '(max-width: 480px)');
+  if (small.length === 1 && bodies(small[0], '.b-toolbar h2').length > 0) out.push('header.css: the 480 px block still gives the title a row');
+  if (/data-view/.test(header)) out.push('header.css changes with the view: nothing in the header may move');
+
+  // the views, by #app[data-view] alone; only the calendar is wider than the column
+  need('', layout, '#app', ['--col: clamp(300px, 92vw, 760px)', '--wide: min(1100px, 94vw)']);
+  const views = [
+    ['#app:not([data-view="calendar"]) #calendar', 'display: none;'],
+    ['#calendar', 'width: var(--wide); justify-self: center;'],
+    ['#app[data-view="calendar"] #list, #app[data-view="calendar"] #search-bar', 'display: none;'],
+    ['#app[data-view="calendar"] #select-button, #app[data-view="calendar"] #search-button', 'visibility: hidden;'],
+  ];
+  for (const [selector, body] of views) {
+    if (bodies(layout, selector).join(' ') !== body) out.push(`layout.css: ${selector} is not { ${body} }`);
+  }
+  for (const r of rulesOf(layout)) {
+    const selector = squash(r.selector);
+    if (/data-view/.test(selector) && !views.some(([s]) => s === selector)) out.push(`layout.css: ${selector} is another rule of the views`);
+    if (/var\(--wide\)/.test(r.body) && selector !== '#calendar') out.push(`layout.css: ${selector} takes the calendar's width`);
+  }
+  return out;
+}
+
+describe('the switch and the views (v1.5.0, item 7)', () => {
+  const sheetsOf = () => ({ header: readSheet('header.css'), layout: readSheet('layout.css') });
+
+  test('header.css and layout.css hold every rule of item 7', () => {
+    assert.deepEqual(switchCssProblems(sheetsOf()), []);
+  });
+
+  test('planted: the old h2 margin, no min-width, no 640 px row, the 480 px title row, the calendar widening the column and a tool hidden by display fail', () => {
+    const real = sheetsOf();
+    const plant = (name, from, to) => {
+      assert.ok(real[name].includes(from), `${name} holds ${from}`);
+      return { ...real, [name]: real[name].replace(from, to) };
+    };
+    const cases = [
+      [plant('header', '  margin: 0;\n  min-width: 116px;', '  margin: 0 auto 0 0;\n  min-width: 116px;'), /\.b-toolbar h2 lacks margin: 0$/],
+      [plant('header', '  min-width: 116px;\n', ''), /lacks min-width: 116px/],
+      [plant('header', '.b-toolbar .seg {\n  margin-right: auto;', '.b-toolbar .seg {\n  margin-right: 0;'), /\.seg lacks margin-right: auto/],
+      [plant('header', '@media (max-width: 640px) {\n  .b-tools {', '@media (max-width: 600px) {\n  .b-tools {'), /640 px block is missing/],
+      [plant('header', '@media (max-width: 480px) {\n', '@media (max-width: 480px) {\n  .b-toolbar h2 {\n    width: 100%;\n  }\n\n'), /480 px block still gives/],
+      [plant('layout', '#calendar {\n  width: var(--wide);', '#app[data-view="calendar"] .f-layout {\n  grid-template-columns: var(--wide);\n}\n\n#calendar {\n  width: var(--wide);'), /another rule of the views/],
+      [plant('layout', '  visibility: hidden;\n}', '  display: none;\n}'), /#search-button is not/],
+      [plant('layout', '#app[data-view="calendar"] #list,\n', ''), /#search-bar is not/],
+      [plant('layout', '  --wide: min(1100px, 94vw);', '  --wide: 1100px;'), /lacks --wide/],
+    ];
+    for (const [sheetSet, re] of cases) {
+      const problems = switchCssProblems(sheetSet);
+      assert.ok(problems.some((p) => re.test(p)), `${re}: ${JSON.stringify(problems)}`);
+    }
+  });
+});
 
 describe('the calendar sheet (v1.5.0, item 6)', () => {
   const calendar = readSheet('calendar.css');
