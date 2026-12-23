@@ -103,6 +103,7 @@
 //             and src/main.js, the copy adapter's `.remove(` only in previewcopy.js inside the `locks.request(LOCK_PREVIEW, { ifAvailable: true }, ...)`
 //             callback, and the new files in PREVIEW_FILES.
 //             v1.3.7 adds src/ui/{dialog-task,task-model,keyboard}.js to those files and to PREVIEW_FILES (src/core/tasksave.js joins PREVIEW_FILES).
+//             v1.4.4 adds src/ui/{tile-model,tiles}.js to both (and src/core/tiles.js to PREVIEW_FILES).
 //   task      (v1.3.7, brief "Changed, unit") the task dialog and its sequence make no URL and open no page: in src/ui/dialog-task.js, src/ui/task-model.js,
 //             src/ui/keyboard.js and src/core/tasksave.js (comment-stripped) no `createObjectURL`, `FileReader`, `readAsDataURL`, `new Blob(`, `window.open`,
 //             `.target =`, `location.assign`, `location.replace` or `location.href`, and no string or template literal that starts `blob:` or `data:`:
@@ -663,6 +664,8 @@ const PREVIEW_FILES = [
   'src/ui/select-mode.js',
   // v1.4.4: the one writer of the saved tiles and the defaults
   'src/core/tiles.js',
+  // v1.4.4: the tiles' words and the tile row
+  'src/ui/tile-model.js', 'src/ui/tiles.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -2037,10 +2040,11 @@ describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // v1.3.6 (Part 3): the list rules.
 
-/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI and (v1.4.3) select mode. */
+/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI, (v1.4.3) select mode and (v1.4.4) the tiles' words and row. */
 const LIST_FILES = ['src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
   'src/theme/usercolor.js', 'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js',
-  'src/ui/select-mode.js']; // v1.4.3: select mode (item 11)
+  'src/ui/select-mode.js', // v1.4.3: select mode (item 11)
+  'src/ui/tile-model.js', 'src/ui/tiles.js']; // v1.4.4: the saved tiles (items 6 and 7)
 /** The files that may assign an element's `href` and `src` (by property): md-dom.js for a description's link, card.js for a pill and the pictures. */
 const HREF_FILES = ['src/ui/md-dom.js', 'src/ui/card.js'];
 const SRC_FILES = ['src/ui/card.js'];
@@ -2225,9 +2229,11 @@ describe('list: every write is a store operation, and the list files put no mark
     assert.deepEqual(listUses(sources), []);
   });
 
-  test('the twelve files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
+  test('the fourteen files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
     const sources = readSources();
-    assert.equal(LIST_FILES.length, 12, 'v1.4.3 adds src/ui/select-mode.js to the eleven');
+    // Changes on purpose in v1.4.4: the tiles' words and row join the list.
+    assert.equal(LIST_FILES.length, 14, 'v1.4.4 adds src/ui/tile-model.js and src/ui/tiles.js to the twelve');
+    assert.ok(LIST_FILES.includes('src/ui/tile-model.js') && LIST_FILES.includes('src/ui/tiles.js'));
     assert.ok(LIST_FILES.includes('src/ui/select-mode.js'));
     for (const f of LIST_FILES) {
       assert.ok(Object.hasOwn(sources, f), f);

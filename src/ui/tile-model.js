@@ -3,6 +3,7 @@
 // and never writes. Every stored string stays a string here: the caller puts it in the page with `textContent` or as an attribute value.
 //
 //   TILE_WORDS                    every sentence of the feature (the exact strings; tests import them instead of copying)
+//   usableName(name)              a file's name worth saying: not empty, and not `blobs.js`' fallback `file` for a record without one
 //   tilesShown(group)             over `store.group(KEYS.tiles)`: frozen { colors, icons }, colors as `hex6` without repeats; both empty for an
 //                                 unreadable key
 //   defaultsShown(group)          over `store.group(KEYS.settings)`: frozen { color, iconId, colorStored }; `color` as `hex6` or null, `iconId` a file
@@ -22,8 +23,8 @@ const isObj = (v) => v !== null && typeof v === 'object';
 const isColor = ITEM_FIELDS.color.valid;
 
 /** A file's name worth saying: not empty, and not `blobs.js`' fallback for a record without one. */
-const usable = (name) => typeof name === 'string' && name !== '' && name !== 'file';
-const named = (lead, name) => (usable(name) ? `${lead}: ${name}` : lead);
+export const usableName = (name) => typeof name === 'string' && name !== '' && name !== 'file';
+const named = (lead, name) => (usableName(name) ? `${lead}: ${name}` : lead);
 
 /** Every sentence of the saved tiles and defaults. A later version changes a sentence here and in no other place. */
 export const TILE_WORDS = Object.freeze({
