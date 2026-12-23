@@ -140,6 +140,10 @@ const touched = (el) => {
 export class LiveEl extends FakeEl {
   constructor(doc, tag) {
     super(doc, tag);
+    // A failing assertion prints every enumerable property (it ignores custom inspection): with the document and the parent an element would print the
+    // whole page, which takes minutes.
+    Object.defineProperty(this, 'ownerDocument', { enumerable: false });
+    Object.defineProperty(this, 'parent', { enumerable: false });
     const el = this;
     this.style = {
       map: new Map(),
