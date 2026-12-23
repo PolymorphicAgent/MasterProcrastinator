@@ -14,6 +14,9 @@
 //   CT4  a `missing` save that asks nothing; the focus not back on the chip when its dialog closes
 //   CT5  the week not drawn again when the store changes; a day kept from the last draw not filled again; a store change sending the week back to this week
 //   CT6  no focus rule (a re-dated row loses the focus); a changed item's row built again instead of updated; the mode taken from the control at each draw
+//   CT7  a draw during a drag; no draw after it; the hidden list waiting for any drag; a write that brings the old title back; `from` ignored (both CT7 tests); a deleted item refused without a word
+//   CT8  an Undo that ignores a later change; an Undo that brings the old title back; a move that writes nothing
+//   CT9  `from` checked against the page's list before the lock only; no one-move-at-a-time rule; no busy sign; an Undo that says nothing about a deleted item
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
