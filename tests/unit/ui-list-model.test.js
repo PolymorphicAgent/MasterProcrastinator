@@ -25,7 +25,7 @@
 // (a full or lock-wait look saying the store's cause).
 // v1.5.2 (item 2): `rescheduleReason` taking `moveFacts`' reasons (a search or sort refusing); the first twin accepted; `moveNoId` before `blockedReason`; `inline` not reading
 // `moveInline`; `dateText` showing the year always or never; `eventLabel` not sharing it; `reschedule` missing from `MOVE_ACTIONS`; `date-changed` unmapped; the toast without
-// its Undo; the date text shortened like a title or dropped.
+// its Undo; the date text dropped.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';

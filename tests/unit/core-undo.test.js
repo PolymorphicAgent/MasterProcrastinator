@@ -8,7 +8,7 @@
 // v1.3.7's `undoAdd`: no compare-and-swap (the changed-item case).
 // v1.4.0 (a Dismiss's Undo, `clearPastEvents`' Undo): no compare-and-swap (the classic-un-completed case); no `updatedAt` stamp (the fresh-stamp case).
 // v1.5.2 (item 1, a move to another day's Undo): `unique` ignored (the twin rows); `unique` true by default (the row without the option);
-// the date restored without the compare-and-swap (the re-dated row); the whole `before` view restored over the item (the retitled row).
+// the date restored without the compare-and-swap (the re-dated row); the old title put back with the date (the retitled row).
 // v1.4.1 (item 1's core rows): the Undo of a task's `dueTime` / `reminders` edit: a key the edit added is removed (the `REMOVABLE_FIELDS` branch of
 // `absentTarget` dropped), a cleared value comes back.
 // v1.4.2 (item 3), each shown in a scratch copy: `undoSwap` with the fallback only (the id-less and `null` rows fail); the exchange at the recorded indexes
