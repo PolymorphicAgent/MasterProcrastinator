@@ -4712,7 +4712,8 @@ describe('v1.5.2: Move to date…, reschedule and rescheduleCheck (items 3 and 4
       const first = move();
       count += 1;
       if (end !== null) {
-        assert.equal(await move(), null, name);
+        const second = move(); // not awaited here: a second store call would wait for the same gate and hang
+        await microtasks();
         assert.deepEqual(m.toastText(), [WORDS.datePending], name);
         assert.equal(m.ui.rescheduleCheck('a').reason, WORDS.datePending, name);
         entryOf(m, 'Alpha').click();
@@ -4721,6 +4722,7 @@ describe('v1.5.2: Move to date…, reschedule and rescheduleCheck (items 3 and 4
         assert.equal(dates(m).length, count, `${name}: the store is called once`);
         assert.equal(m.ui.rescheduleCheck('c').reason, null, 'another item can be moved');
         end(gate);
+        assert.equal(await second, null, name);
       }
       await first;
       if (name === 'rejected' || name === 'thrown') assert.throws(() => mock.timers.tick(1), /planted/);

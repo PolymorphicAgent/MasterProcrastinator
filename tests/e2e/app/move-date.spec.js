@@ -6,10 +6,11 @@
 // (an `untestable` annotation, gated on `canStoreBlob`); the other tests run in the three Chromium projects.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   MD1   the dialog's first focus taken from the field; the write made with `updateItem`; the toast's Undo dropped
+//   MD1   the dialog's first focus taken from the field; the toast's Undo dropped
 //   MD2   `isDate` replaced by a test for a non-empty value; a Cancel that resolves the field's value
 //   MD3   the entry's `dateReason` replaced by the move facts' `topReason` (disabled under a search, a filter and a sort)
-//   MD4   `from` read when the dialog closes instead of when it opened; the dialog closing with the focus left on the body
+//   MD4   the write made with `updateItem` (it overwrites the other tab's date); `from` read when the dialog closes instead of when it opened; the dialog closing
+//         with the focus left on the body
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
