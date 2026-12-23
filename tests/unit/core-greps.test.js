@@ -661,6 +661,8 @@ const PREVIEW_FILES = [
   'src/ui/import.js', 'src/ui/settings/data.js',
   // v1.4.3: select mode and the bulk bar
   'src/ui/select-mode.js',
+  // v1.4.4: the one writer of the saved tiles and the defaults
+  'src/core/tiles.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
