@@ -338,6 +338,7 @@ export function reasonText(reason, detail = {}, action = 'generic') {
     case 'unreadable': return "Your saved tasks can't be read, so nothing was changed.";
     case 'inline': return "Some tasks hold files that aren't in storage yet, so they can't be changed until the move succeeds.";
     case 'foreign-pending': return DATA_WORDS.gaveUp;
+    case 'file-gone': return 'A file this needs is no longer stored, so nothing was changed.';
     case 'repeated': return DATA_WORDS.repeatedMove;
     case 'first-load': return "Couldn't save the safety backup the new version makes first, so nothing was changed.";
     case 'not-malformed': {

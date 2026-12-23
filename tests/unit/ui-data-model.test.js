@@ -265,6 +265,8 @@ describe('every result has a sentence, read from the sources of io.js and store.
     assert.equal(reasonText('read-only', { why: 'unreadable' }), "Your saved tasks can't be read, so nothing can be changed.");
     assert.equal(reasonText('read-only', { why: 'schema-newer' }), 'A newer version of the app saved your tasks. Reload this page to update.');
     assert.equal(reasonText('foreign-pending'), 'Answer the question about the older tab first.');
+    // Changes on purpose in v1.4.4: store.js refuses `file-gone` (a write that needs a file no longer stored).
+    assert.equal(reasonText('file-gone'), 'A file this needs is no longer stored, so nothing was changed.');
     assert.equal(reasonText('not-malformed', { key: KEYS.settings }), 'Settings can be read again; nothing to reset.');
     assert.equal(reasonText('done'), 'Already undone.');
     assert.equal(reasonText('missing'), 'This backup is gone.');
