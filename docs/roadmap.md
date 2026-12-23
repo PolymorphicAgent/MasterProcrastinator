@@ -869,7 +869,8 @@ never deletes events.
   be read is deleted all the same (a timeout excepted); it queues the ids of `mp.protectedFiles` and of the queue that no
   other holder holds (v1.2.2).
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
-  for more than a day while another tab deletes that task, saving brings the task back without its files.
+  for more than a day while another tab deletes that task, saving brings the task back without its files. The new app
+  checks, after protecting it, that a saved icon's record still exists before it writes a reference to it (v1.4.4).
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
 - **A record is written once.** A file record is written under a fresh id and never again under an id that has
   held a record: a changed file is a new record with a new id. Classic caches a file's kind and raster per id for the
@@ -1180,6 +1181,18 @@ item's types, v1.2.5). File references follow §4.12.
   - Move ▾: to the top or the bottom of Active.
   - Delete: asks first, with the count (v1.4.3).
   - Set color: applies to every selected item.
+- **Saved tiles and defaults (O9 to O11, U5; v1.4.4):**
+  - The task dialog's saved colors and icons start empty and hold only what is saved. "+ Save current" saves at once, even if the dialog is then
+    cancelled; the same color or icon again says "Already saved", and the same picture uploaded twice makes two tiles. The six standard colors stay in the
+    Set color menus, in the card's menu and the bulk bar's, and the saved colors follow them there.
+  - × or Delete removes a tile, with Undo. Tasks that use it keep their color or icon. The picture's file goes 24 hours after nothing uses it any more (a
+    backup that lists it keeps it until that backup is gone). While file storage is unavailable, saved icons and the default icon can't be changed.
+  - Removing the saved icon that is the default also clears the default, and Undo brings both back. Removing a saved color leaves the default color.
+  - Settings › General has a default task color and a default icon. They apply to every new task (＋ New, N, ＋ New task here); a new event takes the color
+    only. Edit, Duplicate, Save as new and imports don't use them, and classic doesn't know them. Remove icon and "Use theme color" in the dialog leave a
+    default out for one task, and a default icon whose file can't be read is left out silently, so it never stops a save.
+  - In General the default icon is a row of pictures with "None" (the mockup's drop-down can't show pictures), "Use theme color" clears the default color,
+    and the hint there lists the shortcuts, as in the mockup.
 - **Feedback (O23, A2):** the dialog builds the exact report it shows in its preview: kind, text, steps (problems
   only), optional email, and technical details only when ticked.
   - It uses Folio's report shape: the fields and limits of Folio's `validate()`, plus its honeypot `website`, `elapsed` and a 30-second cooldown.
