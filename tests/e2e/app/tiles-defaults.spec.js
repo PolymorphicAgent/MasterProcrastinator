@@ -295,6 +295,8 @@ test('DF5. A default icon whose file is not stored (v2-classic-edited) is left o
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
   await storeIdle(page);
+  // Changes on purpose in v1.5.0: the fixture stores `view: 'calendar'`, so this page opens in the Calendar. It stays there: ＋ New and its default work in both views.
+  await expect(page.locator('#app')).toHaveAttribute('data-view', 'calendar');
   const before = await readLocal(page, ['mp.tiles', 'mp.settings']);
   expect(JSON.parse(before['mp.settings']).defaultIconId, 'the fixture names a default icon').toBe('f_ceicon01');
   expect(await fileIds(page), 'and holds no record').toEqual([]);

@@ -157,7 +157,8 @@ test('L1d. v2-classic-edited seeded with its own settings: the bar is open with 
   // type opens the bar at load, writes nothing and shows only events (B27's rule: a stored "Events" never hides tasks silently).
   // Changes on purpose in v1.4.1: the fixture also stores `showCreated: true`, which now draws a created line on every card; this test is not about that
   // (dates-list.spec.js DL8 is), so it seeds `showCreated: false`.
-  const local = withSettings(fixtureLocalOf('v2-classic-edited'), { showCreated: false });
+  // Changes on purpose in v1.5.0: the fixture also stores `view: 'calendar'`, which now shows the calendar in place of the list, so it seeds `view: 'list'`.
+  const local = withSettings(fixtureLocalOf('v2-classic-edited'), { showCreated: false, view: 'list' });
   expect(local['mp.settings'].filterType, 'the fixture is pinned').toBe('events');
   await seedApp(page, 'v2-classic-edited', { local });
   await page.addInitScript(STORAGE_SPY);

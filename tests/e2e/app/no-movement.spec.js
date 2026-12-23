@@ -12,6 +12,8 @@
 //   (e) item 7's `:has()` rule dropped: test 1 fails by the banner's height (the samples with `mode === null` sit lower than the later ones)
 //   (f) v1.4.3, test 2: 🔍 Search placed right of ☑ Select in index.html (`#select-button` moves left by the button's width when Search shows at ready)
 //   (g) v1.4.3, test 2: header.css's 480 px `.b-tools { margin-left: auto }` dropped (at 390 px the tools sit at the left of their row and Search's arrival moves them)
+//   (h) v1.5.0, test 3: the column widened by the view (`#app[data-view="calendar"] { --col: var(--wide); }`): the strip and the toolbar jump at ready
+//   (i) v1.5.0, test 3: header.css's `.b-toolbar h2` without `min-width` (the count fills at ready and pushes the switch)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -81,4 +83,17 @@ test('2. with the toolbar Search button on, nothing but that button moves while 
   expectNoMovement(samples, 'real', { skip: ['#search-button'] });
   // and without the skip the arrival is a movement of that box: the test's own proof that the skip is the one allowance
   expect(() => expectNoMovement(samples, 'real')).toThrow();
+});
+
+// Changes on purpose in v1.5.0 (test 3): the stored view is read by main.js, after the first paint, so a page that opens in the Calendar must hold every header box as
+// it was painted: only the calendar is wider than the column, and only the toolbar Search button (hidden in the static markup) appears.
+test('3. with the Calendar stored and the toolbar Search button on, nothing but that button moves while the page loads @timing', async ({ page }) => {
+  await seedApp(page, 'v1-classic-shared-files', { local: { 'mp.settings': { view: 'calendar', toolbarSearch: true } } });
+  await recordMoves(page);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await expect(page.locator('#app')).toHaveAttribute('data-view', 'calendar');
+  await expect(page.locator('#calendar table.cal-grid')).toBeVisible();
+  const samples = await movesOf(page);
+  expectNoMovement(samples, 'real', { skip: ['#search-button'] });
 });
