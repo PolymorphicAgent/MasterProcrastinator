@@ -560,9 +560,15 @@ input[type="color"]:disabled {
     text-decoration: line-through;
   }
 
-  /* Forced colors drop box-shadows: a pressed tile gets a border of its own, and the × keeps an edge. */
-  .tile[aria-pressed="true"] {
+  /* Forced colors drop box-shadows: a pressed tile gets a border of its own, and the × keeps an edge. A color tile under the pointer keeps it, and its
+     focus ring, which `forced-color-adjust: none` would leave in the theme's color, takes the system's. */
+  .tile[aria-pressed="true"],
+  .tile.sw[aria-pressed="true"]:hover {
     border: 3px solid Highlight;
+  }
+
+  .tile.sw:focus-visible {
+    outline-color: Highlight;
   }
 
   .tx {
