@@ -13,8 +13,8 @@
 //   TL5  tiles.js showing an icon without `rasterize: true`
 //   TL6  the dialog's icon row never `blocked`
 //   TL7  the dialog built with tile rows in View
-//   TL8  task.css' rows not wrapping
-//   TL9  the card menu and the bulk menu listing the swatches only
+//   TL8  task.css' rows not wrapping; the × reaching a neighbouring tile; no border of its own for a pressed tile in forced colors
+//   TL9  the card menu, or the bulk menu, listing the swatches only
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';

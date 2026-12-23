@@ -6,7 +6,7 @@
 //   DF1  an event's Save writing the staged icon; the insert line's New without the defaults; Use theme color leaving `colorTouched`; no focus on Upload…
 //   DF2  the defaults applied to Edit
 //   DF3  General's focus not moved to the color input when Use theme color hides; None not writing
-//   DF4  core/tiles.js' removal leaving the default; General's Undo without `focusValue`
+//   DF4  core/tiles.js' removal leaving the default; General's Undo, or the dialog's, without `focusValue`
 //   DF5  the dialog keeping a default icon whose file is not there
 //   DF6  General drawn without the `loose` tile
 //   DF7  General writing the shown color when it is built
