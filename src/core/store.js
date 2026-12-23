@@ -4,7 +4,7 @@
 //
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
-//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top` and `bottom`), `swapItems` (v1.4.2), `clearCompleted`, `clearPastEvents`, `updateItems`, `moveItems`, `removeItems` (v1.4.3: the bulk actions, one write each), `mutateKey`, `resetGroup`, `run`,
+//     operations `addItem`, `duplicateItem`, `updateItem`, `rescheduleItem` (v1.5.2: one date), `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top` and `bottom`), `swapItems` (v1.4.2), `clearCompleted`, `clearPastEvents`, `updateItems`, `moveItems`, `removeItems` (v1.4.3: the bulk actions, one write each), `mutateKey`, `resetGroup`, `run`,
 //     `resolveForeign`), `itemJSON` (v1.3.7: a read, the JSON of the shown list's entry at an index), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
 //     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
@@ -50,6 +50,7 @@ import { casPatch, jobFileIds } from './inline.js';
 import { DELETE_DELAY_MS, freedFiles, holdFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
 import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isInlineAttachment, isObj, isPastEvent, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { compareVersions, isVersion } from './semver.js';
+import { isDate } from './time.js';
 
 export const BUSY_AFTER_MS = 1000;
 export const LOCK_WAIT_MS = 20000;
@@ -2017,6 +2018,47 @@ export function createStore(options) {
     });
   }
 
+  /**
+   * v1.5.2 (item 1): move one item to another day, a change of `due` alone (with the stamp), for the calendar's drag and Move to date…. `id` is a
+   * non-empty string (an id-less item has no way in), `to` a date and `from` the date the item had when the move began, or `''` for none. In the
+   * lock, on the fresh list, in this order: not there is `missing`; inline data `refused` / `inline`; an id more than one entry holds `refused` /
+   * `repeated`; the fresh view's `due` already `to` is `noop`; it is not `from` (another writer dated it since) `refused` / `date-changed`; else
+   * `changeItem`. A stored invalid date reads `''`, as the view shows it. The result is `updateItem`'s `{ id, before, after }`, so
+   * `undoUpdates(store, [result], { unique: true })` takes it back. Not `updateItem`: that takes the first of two items with one id, gives an
+   * id-less item an id, and would overwrite a date another tab set during a drag.
+   */
+  async function rescheduleItem(id, move) {
+    if (typeof id !== 'string' || id === '') throw fail('rescheduleItem', 'id must be a non-empty string');
+    if (!isObj(move)) throw fail('rescheduleItem', 'the move must be an object');
+    const { from, to } = move;
+    if (from !== '' && !isDate(from)) throw fail('rescheduleItem', "from must be a date or ''");
+    if (!isDate(to)) throw fail('rescheduleItem', 'to must be a date');
+    return saveTasks((list, ctx, extras) => {
+      const at = findAt(list, id);
+      if (at === null) return unprintable();
+      if (at < 0) return early('missing');
+      const item = list[at];
+      if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: [id] });
+      if (idCount(list, id) > 1) return early('refused', { reason: 'repeated', ids: [id] });
+      const due = itemView(item).due;
+      extras.id = id;
+      if (due === to) return null;
+      if (due !== from) return early('refused', { reason: 'date-changed', ids: [id] });
+      let changed;
+      try {
+        changed = changeItem(item, { due: to }, { remove: [], removeAttachmentIds: [], restore: {} }, { nowOf: () => Date.now(), newId: false });
+      } catch (err) {
+        throw renamed('rescheduleItem', err);
+      }
+      if (changed === null) return unprintable();
+      if (changed.unchanged === true) return null;
+      extras.before = changed.before;
+      extras.after = changed.after;
+      list[at] = changed.out;
+      return list;
+    });
+  }
+
   async function deleteItems(targets, opts = {}) {
     if (!Array.isArray(targets)) throw fail('deleteItems', 'targets must be an array');
     checkOptionsObject('deleteItems', opts);
@@ -3164,6 +3206,7 @@ export function createStore(options) {
     addItem,
     duplicateItem,
     updateItem,
+    rescheduleItem,
     deleteItems,
     reinsertItems,
     moveItem,

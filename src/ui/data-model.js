@@ -340,6 +340,8 @@ export function reasonText(reason, detail = {}, action = 'generic') {
     case 'foreign-pending': return DATA_WORDS.gaveUp;
     case 'file-gone': return 'A file this needs is no longer stored, so nothing was changed.';
     case 'repeated': return DATA_WORDS.repeatedMove;
+    // v1.5.2: the store's refusal of a move to another day whose date another tab changed since (the list words it as `dateChanged`; no Data surface moves items)
+    case 'date-changed': return "An item's date changed meanwhile, so it wasn't moved.";
     case 'first-load': return "Couldn't save the safety backup the new version makes first, so nothing was changed.";
     case 'not-malformed': {
       const g = groupName(d.key);
