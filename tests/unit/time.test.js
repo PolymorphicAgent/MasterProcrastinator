@@ -10,7 +10,7 @@ import * as time from '../../src/core/time.js';
 
 const {
   isDate, isTime, dayNumber, dateOfDayNumber, addDays, daysBetween, weekday, monthOf, daysInMonth, shiftMonth,
-  localDate, localTime, instantOf, relativeDue, dueState, formatDate, formatShortDate, formatWeekdayDate, formatTime,
+  localDate, localTime, instantOf, relativeDue, dueState, formatDate, formatShortDate, formatWeekdayDate, formatTime, formatShortTime,
   formatTimeRange, formatMonthTitle, formatWeekRange, weekStart, weekDates, daysFrom, monthGrid, allDayTimeOf, dueInstant,
   reminderInstant, eventEndInstant,
 } = time;
@@ -324,6 +324,13 @@ describe('formatting', () => {
         assert.equal(formatTime(t), fmtT(t), t);
       }
     }
+  });
+
+  test('formatShortTime is F3\'s shortT of the long time: no :00, no space, lower case (midnight, noon, minutes); \'\' for a non-time', () => {
+    const cases = [['00:00', '12am'], ['00:05', '12:05am'], ['00:30', '12:30am'], ['01:00', '1am'], ['09:05', '9:05am'], ['10:00', '10am'], ['11:59', '11:59am'],
+      ['12:00', '12pm'], ['12:30', '12:30pm'], ['13:00', '1pm'], ['13:30', '1:30pm'], ['20:00', '8pm'], ['23:00', '11pm'], ['23:59', '11:59pm']];
+    for (const [time, short] of cases) assert.equal(formatShortTime(time), short, time);
+    for (const v of [...ODD_OTHER, ...ODD_STRINGS, 0, ...ODD_NUMBERS, '24:00', '9:05', '', '1:00 PM']) assert.equal(formatShortTime(v), '');
   });
 
   test('formatTimeRange', () => {
@@ -642,11 +649,11 @@ describe('the error rule', () => {
 // ---- the module's surface ---------------------------------------------------------------------------------------------------
 
 describe('the exports', () => {
-  test('exactly the names of items 2 to 6 and v1.4.0\'s eventEndInstant, and no default export', () => {
+  test('exactly the names of items 2 to 6, v1.4.0\'s eventEndInstant and v1.5.0\'s formatShortTime, and no default export', () => {
     const names = [
       'isDate', 'isTime', 'dayNumber', 'dateOfDayNumber', 'addDays', 'daysBetween', 'weekday', 'monthOf', 'daysInMonth', 'shiftMonth',
       'localDate', 'localTime', 'instantOf', 'relativeDue', 'dueState', 'MONTH_NAMES', 'MONTH_NAMES_SHORT', 'WEEKDAY_NAMES_SHORT',
-      'formatDate', 'formatShortDate', 'formatWeekdayDate', 'formatTime', 'formatTimeRange', 'formatMonthTitle', 'formatWeekRange',
+      'formatDate', 'formatShortDate', 'formatWeekdayDate', 'formatTime', 'formatTimeRange', 'formatShortTime', 'formatMonthTitle', 'formatWeekRange',
       'weekStart', 'weekDates', 'daysFrom', 'monthGrid', 'DEFAULT_ALL_DAY_TIME', 'allDayTimeOf', 'dueInstant', 'reminderInstant',
       'eventEndInstant',
     ];
