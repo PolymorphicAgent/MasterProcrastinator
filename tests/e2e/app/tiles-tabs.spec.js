@@ -12,6 +12,10 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   TT1c and TT1d  the shadow never rewritten (the load's copy keeps holding the file): the file stays
+//   TT1 and TT1b   refs.js' `tilesHolders` naming no file
+//   TT2            a removed tile's file not queued by the removal (the later delete can't show it, probe 5: the shadow's rewrite queues it too)
+//   TT3            `restoreIconTile` leaving the tile out
+//   TT4 and TT4b   refs.js' `settingsHolders` naming no file
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -19,7 +23,8 @@ import { CLASSIC_URL, REAL_URL } from '../../helpers/urls.js';
 import { readLocal } from '../../helpers/seed.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import {
-  cardTitles, noWebGL, openEdit, plainItem, realRecordIds, saveCurrentIconButton, seedBackup, seedList, stampOf, storedList, storeIdle, taskDialog, waitBooted,
+  cardTitles, iconTile, noWebGL, openEdit, plainItem, realRecordIds, saveCurrentIconButton, seedBackup, seedList, stampOf, storedList, storedSettings, storeIdle, taskDialog,
+  waitBooted,
 } from './support.js';
 import { classicDelete, openClassic, retitle } from './tabs-support.js';
 import { waitForLoaded } from '../classic/store-support.js';
@@ -67,7 +72,10 @@ async function openRig(page, { list = LIST(), files = [png(ICON, 'dot.png')] } =
   await storeIdle(page);
 }
 
-/** What A does with Alpha's icon before classic deletes the task: nothing but a look (`none`), or the dialog's + Save current (`tile`). */
+/**
+ * What A does with Alpha's icon before classic deletes the task: nothing but a look (`none`), the dialog's + Save current (`tile`), or making it the default icon
+ * with no tile (`default`; no control of the page sets a default that is no tile, so it is `core/tiles.js`' `setDefaultIcon`, General's own setter, over the page's store).
+ */
 const HOLDERS = {
   none: async (page) => {
     const dialog = await openEdit(page, 'Alpha');
@@ -83,7 +91,41 @@ const HOLDERS = {
     await expect(dialog).toHaveCount(0);
     expect((await jsonOf(page, 'mp.tiles', '{}')).icons).toEqual([ICON]);
   },
+  default: async (page) => {
+    const status = await page.evaluate(async (id) => {
+      const { boot } = await import('/src/main.js');
+      const { setDefaultIcon } = await import('/src/core/tiles.js');
+      return (await setDefaultIcon((await boot).store, id)).status;
+    }, ICON);
+    expect(status).toBe('written');
+    expect((await storedSettings(page)).defaultIconId).toBe(ICON);
+    expect(await localOf(page, 'mp.tiles'), 'no tile').toBeNull();
+  },
 };
+
+/**
+ * Remove the icon tile by Delete in an open New dialog, with the page's clock stopped, so that no `shadow` rewrite can run between the removal and the look at the queue
+ * (the rewrite queues the file too: probe 5). Resolves `{ dialog, at }` (the clock just before the key); the clock still stands.
+ */
+async function removeTileWithClockStopped(page) {
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const dialog = taskDialog(page);
+  await expect(dialog).toBeVisible();
+  await expect(iconTile(dialog, 1, 'dot.png')).toBeVisible();
+  await page.clock.pauseAt((await clockOf(page)) + 1000);
+  expect(await entriesFor(page), 'the queue holds classic\'s entry alone').toHaveLength(1);
+  const at = await clockOf(page);
+  await iconTile(dialog, 1, 'dot.png').focus();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.toast').first()).toHaveText(`${TILE_WORDS.iconRemoved}Undo`);
+  await storeIdle(page);
+  expect((await jsonOf(page, 'mp.tiles', '{}')).icons).toEqual([]);
+  const entries = await entriesFor(page);
+  expect(entries, 'the removal queued the file a second time').toHaveLength(2);
+  expect(entries[1].notBefore, 'for at least 24 hours from the removal').toBeGreaterThanOrEqual(at + 24 * HOUR);
+  expect(await fileRecords(page), 'nothing is deleted by the removal').toEqual([ICON]);
+  return { dialog, at };
+}
 
 /**
  * Classic (tab B) deletes Alpha, the last task with the icon, and A, told of it, writes something unrelated and runs 6 s, so the `shadow` backup is rewritten without
@@ -149,4 +191,79 @@ test('TT1d. Control of TT1b: with no tile, classic itself deletes the file 25 ho
   await HOLDERS.none(page);
   await deleteInClassic(page, context, []);
   expect(await runClassicAfterDay(page, context)).toEqual([]);
+});
+
+// ---------- TT1 and TT1b: a saved tile keeps the file ----------
+
+test('TT1. The acceptance test: a saved icon tile keeps the file of the last task classic deleted, after A\'s tick runs the queue', async ({ page, context }) => {
+  await openRig(page);
+  await HOLDERS.tile(page);
+  await deleteInClassic(page, context, [ICON]);
+  expect(await runTickAfterDay(page)).toEqual([ICON]);
+});
+
+test('TT1b. The roadmap\'s row, by classic: classic itself keeps the file 25 hours later, since mp.protectedFiles names the saved tile', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await openRig(page);
+  await HOLDERS.tile(page);
+  await deleteInClassic(page, context, [ICON]);
+  expect(await runClassicAfterDay(page, context)).toEqual([ICON]);
+});
+
+// ---------- TT2 and TT3: the tile removed after classic's delete ----------
+
+test('TT2. The tile removed after classic\'s delete: the removal queues the file for 24 hours; it is there at 23:59 and gone after 24:21', async ({ page, context }) => {
+  await openRig(page);
+  await HOLDERS.tile(page);
+  await deleteInClassic(page, context, [ICON]);
+  const { dialog } = await removeTileWithClockStopped(page);
+  await page.clock.resume();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.clock.runFor(6000); // the shadow copy is rewritten without the tile
+  await storeIdle(page);
+  await protectedIs(page, [], 'nothing holds the file any more');
+  await advanceTo(page, T0 + 23 * HOUR + 59 * MIN);
+  await storeIdle(page);
+  expect(await fileRecords(page), 'nothing is deleted before the 24 hours are over').toEqual([ICON]);
+  expect((await entriesFor(page)).length, 'and the queue still holds it').toBeGreaterThan(0);
+  expect(await runTickAfterDay(page)).toEqual([]);
+});
+
+test('TT3. The tile removed, then Undo: the file is still there at 25 hours', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await openRig(page);
+  await HOLDERS.tile(page);
+  await deleteInClassic(page, context, [ICON]);
+  const { dialog } = await removeTileWithClockStopped(page);
+  await page.clock.resume();
+  await page.locator('.toast').getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(iconTile(dialog, 1, 'dot.png')).toBeVisible();
+  await storeIdle(page);
+  expect((await jsonOf(page, 'mp.tiles', '{}')).icons).toEqual([ICON]);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.clock.runFor(6000);
+  await storeIdle(page);
+  await protectedIs(page, [ICON], 'the tile holds it again');
+  await advanceTo(page, T0 + 25 * HOUR);
+  await expect.poll(() => queueOf(page), { message: 'the tick ran the queue' }).toEqual([]);
+  await storeIdle(page);
+  expect(await fileRecords(page)).toEqual([ICON]);
+});
+
+// ---------- TT4 and TT4b: the default icon alone keeps the file ----------
+
+test('TT4. The default icon alone keeps the file after A\'s tick runs the queue', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await openRig(page);
+  await HOLDERS.default(page);
+  await deleteInClassic(page, context, [ICON]);
+  expect(await runTickAfterDay(page)).toEqual([ICON]);
+});
+
+test('TT4b. The default icon alone, by classic: classic keeps the file 25 hours later, since mp.protectedFiles names it', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await openRig(page);
+  await HOLDERS.default(page);
+  await deleteInClassic(page, context, [ICON]);
+  expect(await runClassicAfterDay(page, context)).toEqual([ICON]);
 });
