@@ -6,7 +6,8 @@
 //   - `undoUpdates(store, results)`: the inverse of `updateItem` results (`before` and `after`). A field goes back only while the fresh
 //     item still holds what the action wrote (a compare-and-swap per field): a field another tab or action changed since is kept and
 //     reported. The restored item gets one fresh `updatedAt` (an undo is a content change, §4.3).
-//   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded neighbour, byte for byte, stamping nothing.
+//   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded index while the list is still `size` long and holds none
+//     of the items, else at its recorded neighbour; byte for byte, stamping nothing.
 //   - `undoMoves(store, results)`: each `moveItem` result's `from` place, in reverse order, stamping nothing.
 //   - `undoSwap(store, result)` (v1.4.2): a `swapItems` result's Undo, one write: the two items' CURRENT positions exchanged while both stand in the
 //     order the swap left them, else each item back to its `from` place (`undoMoves`' rule); stamps nothing.
@@ -260,8 +261,8 @@ export async function undoUpdates(store, results) {
 
 /**
  * Undoes `deleteItems`', `clearCompleted`'s or several such results' deletions: `removed` is the concatenation, in removal order, of their
- * `removed` arrays. The store's `reinsertItems` puts each item back at its recorded neighbour (an item whose id is in the list again is
- * skipped) and stamps nothing, so a delete and its undo leave `hw.tasks` byte for byte (§4.3: the undo of a delete is not a content change).
+ * `removed` arrays. The store's `reinsertItems` puts each item back at its recorded index while the list is still `size` long and holds none of
+ * the items (the exact path, v1.4.3, B38), else at its recorded neighbour (an item whose id is in the list again is skipped) and stamps nothing, so a delete and its undo leave `hw.tasks` byte for byte (§4.3: the undo of a delete is not a content change).
  */
 export async function undoRemoval(store, removed) {
   checkStore('undoRemoval', store, ['reinsertItems']);
