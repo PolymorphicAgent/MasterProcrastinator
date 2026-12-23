@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes): every preset in twenty-nine scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Eight tests per preset per project (240 runs, twenty-nine PNGs per preset per project: 870), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene): every preset in thirty scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Eight tests per preset per project (240 runs, thirty PNGs per preset per project: 900), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -18,9 +18,16 @@
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
 // the harness page (`tests/harness/drag.html?preset=<id>`, no seed: the chip `c1` held over day 12: the ghost and the marked cell; v1.5.2 replaces it with
 // its calendar's).
-// The third (`... in the dialog scenes`, v1.3.7) has three, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
-// and attachment" with one removal staged: the struck row and its `removed on Save`) and `task-view` (`v1-classic-legacy-inline` under
-// `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
+// The third (`... in the dialog scenes`, v1.3.7; v1.4.4 adds `task-tiles`) has four, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
+// and attachment" with one removal staged: the struck row and its `removed on Save`), `task-tiles` (v1.4.4: ＋ New on `v1-classic-shared-files` with saved colors and icons and both defaults: the default color's tile and the default
+// icon's tile pressed, **Use theme color** shown, the third icon's record missing, so its tile shows the placeholder, and the first icon tile focused by the keyboard, so its × shows) and, last because its failing puts are an init
+// script of the page, `task-view` (`v1-classic-legacy-inline` under `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
+//
+// **The saved tiles** (v1.4.4) are seeded with `seedTiles` after each scene's own list: four colors (one of them a swatch) and pictures made here (`tilePng`), so no fixture changes. `task-new` has the tiles and a
+// default **icon** only (its reach asserts the "Theme color" note, which a default color hides), `task-edit` the tiles with the item's own icon and color among them, `event-new` the color tiles (an event has no Icon
+// field), `settings-general` the tiles, a default color and a default icon (merged into its `DATES_SETTINGS`), and `bulk-color` the colors, so its menu lists the six swatches and the three saved colors that are not one.
+// What changes by design in v1.4.4 and is for Finalize's look review: every task and event dialog (the Color field takes a full row, with **+ Save current**; the Icon field has its own), `settings-general` (Default task color,
+// Default icon, the note under them and the new shortcuts line) and `bulk-color` (the saved colors under the swatches).
 //
 // The fourth (`... in the data scenes`, v1.3.8) has four, at `/`, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
 // of its own but the `shadow` copy, dated by the fixed clock): `data-top` (the same seed as `data-tab`, the panel as it opens: Storage with its meter, the persistent-storage
@@ -64,6 +71,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
@@ -72,10 +80,12 @@ import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
-  bar, bulk, bulkToast, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
-  selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, waitBooted,
+  bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
+  savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
+  defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile,
 } from './support.js';
 
 guard();
@@ -84,6 +94,40 @@ const ACTIVE = 'hw.mp_active_theme_v1';
 const NOW = new Date(2026, 11, 19, 10, 0, 0); // the fixed clock of every scene that runs the app
 
 const dialogNamed = (page, name) => page.getByRole('dialog', { name, exact: true });
+
+/** A 32 × 32 RGB PNG in base64, `paint(x, y)` giving each pixel: the saved icons' pictures, told apart in the look review. */
+function tilePng(paint) {
+  const size = 32;
+  const rows = Buffer.alloc(size * (1 + size * 3)); // every row starts with its filter byte, 0 (none)
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) rows.set(paint(x, y), y * (1 + size * 3) + 1 + x * 3);
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2], 8); // 8 bits a channel, RGB
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+
+/** The saved tiles of the scenes (v1.4.4): four colors, the last a swatch (the menus list it once), and three icons with their records; `f_mxgone` has none. */
+const TILE_COLORS = ['#0ea5e9', '#84cc16', '#6d28d9', '#60a5fa'];
+const TILE_ICONS = ['f_mxring', 'f_mxbars', 'f_mxsplit'];
+const RING = [[255, 255, 255], [220, 38, 38]];
+const TILE_FILES = [
+  { id: 'f_mxring', name: 'ring.png', type: 'image/png', base64: tilePng((x, y) => { const d = Math.hypot(x - 15.5, y - 15.5); return RING[d > 7 && d < 13 ? 1 : 0]; }) },
+  { id: 'f_mxbars', name: 'bars.png', type: 'image/png', base64: tilePng((x) => (Math.floor(x / 8) % 2 === 0 ? [13, 148, 136] : [250, 204, 21])) },
+  { id: 'f_mxsplit', name: 'split.png', type: 'image/png', base64: tilePng((x, y) => (x > y ? [30, 58, 138] : [251, 146, 60])) },
+];
+const seedSavedTiles = (page, extra = {}) => seedTiles(page, { colors: TILE_COLORS, icons: TILE_ICONS, files: TILE_FILES, ...extra });
+
+/** The saved icon at place `n` shows its stored picture (a tile starts with the placeholder until its file is read). */
+const tileDrawn = (scope, n, name) => expect(iconTile(scope, n, name).locator('img'), `the picture of ${name}`).toHaveAttribute('src', /^blob:/);
 
 /** Every font loaded and every finite animation finished (an infinite one is stopped by reduced motion; one that is not is left alone). */
 async function settle(page) {
@@ -247,7 +291,10 @@ function dialogPicturesSettled(page) {
 const DIALOG_SCENES = [
   {
     name: 'task-new',
-    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } });
+      await seedSavedTiles(page, { defaultIconId: 'f_mxbars' }); // no default color: the "Theme color" note stays
+    },
     reach: async (page) => {
       await page.getByRole('button', { name: 'New task', exact: true }).click();
       const dialog = taskDialog(page);
@@ -259,21 +306,72 @@ const DIALOG_SCENES = [
       await expect(dialog.locator('.task-error:visible')).toBeVisible();
       await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveAttribute('aria-invalid', 'true');
       await expect(dialog.locator('.task-color-note')).toBeVisible();
+      await expect(tilesOf(savedColors(dialog))).toHaveCount(4);
+      await expect(savedColors(dialog).locator('[aria-pressed="true"]')).toHaveCount(0);
+      await expect(dialog.locator('.task-icon-caption')).toHaveText(TILE_WORDS.defaultIconCaption);
+      await expect(iconTile(dialog, 2, 'bars.png')).toHaveAttribute('aria-pressed', 'true');
+      await tileDrawn(dialog, 1, 'ring.png');
+      await tileDrawn(dialog, 2, 'bars.png');
+      await tileDrawn(dialog, 3, 'split.png');
+      await page.mouse.move(2, 2); // no tile is hovered
       await dialogPicturesSettled(page);
     },
   },
   {
     name: 'task-edit',
-    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } });
+      await seedSavedTiles(page, { icons: ['f_sharedico', ...TILE_ICONS] }); // the item's own icon is a tile: it is the pressed one
+    },
     reach: async (page) => {
       const dialog = await openEdit(page, 'Shares icon and attachment');
       await expect(dialog).toHaveAccessibleName('Edit task');
       await dialog.getByRole('button', { name: 'Remove solo.txt', exact: true }).click();
       await expect(dialog.locator('.task-files li.removing')).toHaveCount(1);
       await expect(dialog.locator('.task-files a.attachment-pill')).toHaveCount(2);
+      await expect(colorTile(dialog, '#6d28d9')).toHaveAttribute('aria-pressed', 'true');
+      await expect(tilesOf(savedIcons(dialog))).toHaveCount(4);
+      await expect(iconTile(dialog, 1, 'dot.png')).toHaveAttribute('aria-pressed', 'true');
+      await tileDrawn(dialog, 1, 'dot.png');
+      await tileDrawn(dialog, 4, 'split.png');
+      await page.mouse.move(2, 2); // no tile is hovered
       await dialogPicturesSettled(page);
     },
   },
+  {
+    name: 'task-tiles',
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } });
+      await seedSavedTiles(page, { icons: ['f_mxring', 'f_mxbars', 'f_mxgone', 'f_mxsplit'], defaultColor: '#84cc16', defaultIconId: 'f_mxbars' });
+    },
+    reach: async (page) => {
+      await page.getByRole('button', { name: 'New task', exact: true }).click();
+      const dialog = taskDialog(page);
+      await expect(dialog).toBeVisible();
+      await page.mouse.move(2, 2); // no tile is hovered: only the focused one shows its × (on a touch screen every tile does)
+      await expect(useThemeColorButton(dialog)).toBeVisible();
+      await expect(colorTile(dialog, '#84cc16')).toHaveAttribute('aria-pressed', 'true');
+      await expect(iconTile(dialog, 2, 'bars.png')).toHaveAttribute('aria-pressed', 'true');
+      const missing = savedIcons(dialog).getByRole('button', { name: TILE_WORDS.iconTileGone(3), exact: true });
+      await expect(missing).toBeVisible();
+      await tileDrawn(dialog, 1, 'ring.png');
+      await tileDrawn(dialog, 2, 'bars.png');
+      await tileDrawn(dialog, 4, 'split.png');
+      await dialogPicturesSettled(page);
+      // both rows in the shot: the Color field at the top of the dialog's view
+      await savedColors(dialog).evaluate((el) => el.closest('.field').scrollIntoView({ block: 'start' }));
+      const focused = iconTile(dialog, 1, 'ring.png');
+      await page.keyboard.press('Shift'); // the last input is the keyboard, so the focus ring (:focus-visible) shows
+      await focused.focus();
+      await expect(focused).toBeFocused();
+      expect(await focused.evaluate((el) => el.matches(':focus-visible')), 'the tile was focused by the keyboard').toBe(true);
+      await expect(iconCross(dialog, 1, 'ring.png')).toBeVisible();
+      for (const [what, shown] of [['the pressed color', colorTile(dialog, '#84cc16')], ['Use theme color', useThemeColorButton(dialog)], ['the focused tile', focused], ['the missing icon', missing]]) {
+        await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
+      }
+    },
+  },
+  // last: its failing file puts are an init script of the page, so they would reach a later scene's seed
   {
     name: 'task-view',
     seedIt: async (page, id) => {
@@ -399,7 +497,10 @@ const EVENT_SCENES = [
   },
   {
     name: 'event-new',
-    seedIt: (page, id) => seedApp(page, 'v2-events', { local: { [ACTIVE]: id } }),
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v2-events', { local: { [ACTIVE]: id } });
+      await seedSavedTiles(page);
+    },
     reach: async (page) => {
       await page.getByRole('button', { name: 'New event', exact: true }).click();
       const dialog = taskDialog(page);
@@ -413,6 +514,9 @@ const EVENT_SCENES = [
       // the error sits under the date, which is marked; the dialog stays open and nothing is written
       await expect(dialog.locator('.task-error:visible')).toHaveText('Events need a date.');
       await expect(date).toHaveAttribute('aria-invalid', 'true');
+      await expect(tilesOf(savedColors(dialog))).toHaveCount(4);
+      await expect(savedIcons(dialog), 'an event has no Icon field').toHaveCount(0);
+      await page.mouse.move(2, 2); // no tile is hovered
       await dialogPicturesSettled(page);
     },
   },
@@ -457,12 +561,28 @@ const DATES_SCENES = [
   },
   {
     name: 'settings-general',
-    seedIt: (page, id) => seedApp(page, 'v2-task-dates', { local: { [ACTIVE]: id, 'mp.settings': DATES_SETTINGS } }),
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v2-task-dates', { local: { [ACTIVE]: id, 'mp.settings': DATES_SETTINGS } });
+      await seedSavedTiles(page, { defaultColor: '#84cc16', defaultIconId: 'f_mxbars' }); // merged into DATES_SETTINGS
+    },
     reach: async (page) => {
       const dialog = await openSettingsDialog(page);
       await expect(dialog.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true');
       await expect(createdSwitch(dialog)).toBeChecked();
       await expect(createdSwitch(dialog)).toBeVisible();
+      await expect(colorTile(defaultColorGroup(dialog), '#84cc16')).toHaveAttribute('aria-pressed', 'true');
+      await expect(useThemeColorButton(dialog)).toBeVisible();
+      await expect(noneTile(defaultIconGroup(dialog))).toHaveAttribute('aria-pressed', 'false');
+      await expect(iconTile(dialog, 2, 'bars.png')).toHaveAttribute('aria-pressed', 'true');
+      await tileDrawn(dialog, 1, 'ring.png');
+      await tileDrawn(dialog, 2, 'bars.png');
+      await tileDrawn(dialog, 3, 'split.png');
+      // the two defaults and the shortcuts line under them are in the shot (a phone scrolls the switches up for it)
+      const shortcuts = dialog.locator('.hint-line').filter({ hasText: 'Shortcuts:' });
+      await shortcuts.scrollIntoViewIfNeeded();
+      await expect(shortcuts).toBeInViewport({ ratio: 1 });
+      await page.mouse.move(2, 2); // no tile is hovered
+      await dialogPicturesSettled(page);
     },
   },
 ];
@@ -547,14 +667,19 @@ const SELECT_SCENES = [
   },
   {
     name: 'bulk-color',
-    seedIt: (page, id) => seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } }),
+    seedIt: async (page, id) => {
+      await seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } });
+      await seedTiles(page, { colors: TILE_COLORS });
+    },
     reach: async (page) => {
       await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
       await pickSelected(page, SELECT_PICK);
       await bar(page).color.click();
       const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio', { name: 'Blue', exact: true }) });
       await expect(menu).toBeVisible();
-      await expect(menu.getByRole('menuitemradio')).toHaveCount(6);
+      await expect(menu.getByRole('menuitemradio')).toHaveCount(9); // the six swatches, then the three saved colors that are not one
+      await expect(menu.getByRole('menuitemradio', { name: TILE_WORDS.menuColor('#0ea5e9'), exact: true })).toBeVisible();
+      await expect(menu.getByRole('menuitemradio').last()).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -675,8 +800,8 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the dialog scenes @matrix`, async ({ page }, testInfo) => {
-    // three scenes of one load each (the New and Edit dialogs, and the read-only one over the inline fixture under a failing file put)
-    test.setTimeout(110_000);
+    // four scenes of one load each (the New and Edit dialogs, the read-only one over the inline fixture under a failing file put, and the tile rows)
+    test.setTimeout(140_000);
     await prepare(page);
     for (const scene of DIALOG_SCENES) await appScene(page, testInfo, id, scene);
   });
