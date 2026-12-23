@@ -16,6 +16,7 @@ import { listView } from '../../src/core/schema.js';
 import { openTaskDialog, taskDialogState } from '../../src/ui/dialog-task.js';
 import { WORDS } from '../../src/ui/list-model.js';
 import { TASK_WORDS as W, leadLabel } from '../../src/ui/task-model.js';
+import { TILE_WORDS } from '../../src/ui/tile-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 
 // ---------- a fake document ----------
@@ -58,6 +59,9 @@ class El {
     this.raw = '';
     this.readOnly = false;
     this.disabled = false;
+    // v1.4.4: a color tile takes its color through `style.setProperty` (usercolor.js)
+    const custom = new Map();
+    hidden(this, 'style', { map: custom, setProperty: (k, v) => custom.set(k, String(v)), removeProperty: (k) => custom.delete(k) });
     this.classList = {
       add: (...n) => { for (const c of n) if (!this.classes.includes(c)) this.classes.push(c); },
       remove: (...n) => { this.classes = this.classes.filter((c) => !n.includes(c)); },
@@ -321,14 +325,30 @@ function fakeCache() {
 
 const READY = Object.freeze({ phase: 'ready', readOnly: null, files: 'available', busy: false, inline: Object.freeze({ count: 0, causes: [], moving: false }), pendingForeign: null });
 
-/** A scriptable store: views of a raw list, `itemJSON`, a state, and a file store over `records`. */
-function fakeStore(list, { state = READY, records = {} } = {}) {
+/**
+ * A scriptable store: views of a raw list, `itemJSON`, a state, and a file store over `records`. v1.4.4: `group` answers the raw strings of `groups`,
+ * `on` keeps the `change` listeners (`emit` calls them); the dialog's tile writes are tested over the real store (`realWorld` below), so `mutateKey`
+ * and `run` only fail loudly here.
+ */
+function fakeStore(list, { state = READY, records = {}, groups = {} } = {}) {
+  const listeners = new Set();
   const s = {
     list,
     st: state,
     records,
+    groups,
+    listeners,
     tasks: () => ({ views: listView(s.list) }),
     state: () => s.st,
+    group: (key) => ({ raw: s.groups[key] ?? null, state: 'ok' }),
+    on: (name, fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    emit: (what) => { for (const fn of [...listeners]) fn({ what }); },
+    mutateKey: () => { throw new Error('fakeStore has no writes'); },
+    run: () => { throw new Error('fakeStore has no writes'); },
+    track: (p) => p,
     itemJSON: (i) => (s.list[i] !== undefined && s.list[i] !== null && typeof s.list[i] === 'object' ? JSON.stringify(s.list[i]) : null),
     fileStore: () => (s.st.files === 'available' ? { get: async (id) => s.records[id] } : null),
   };
@@ -356,9 +376,9 @@ let last = null;
  * Open a dialog over a fake world. `scripts.save` is what the recording `save` answers (a function of the request, or a result); the default is a written
  * result with the id of the item (`t_new` for a new one).
  */
-function open({ list = [raw('a')], view, reason = null, state, records = {}, save, kind, today, insert } = {}) {
+function open({ list = [raw('a')], view, reason = null, state, records = {}, groups, save, kind, today, insert } = {}) {
   const doc = fakeDoc();
-  const store = fakeStore(list, { state, records });
+  const store = fakeStore(list, { state, records, groups });
   const dialogs = fakeDialogs(doc);
   const cache = fakeCache();
   const saves = [];
@@ -1404,12 +1424,13 @@ describe('events: the segment', () => {
   });
 
   // Changes on purpose in v1.4.1 (item 9): Remind me (the presets, the ×s, the amount, the unit, ＋ Add) sits between the time row and Color
+  // Changes on purpose in v1.4.4 (item 9): + Save current follows Color (and, for a task, the Icon field's, before Upload…)
   test('the tab order of an event is Title, Task, Event, Location, date, start, end, the presets, the ×s, amount, unit, ＋ Add, Color, then the description and the files', () => {
     const f = open({ list: [evRaw('a')] });
     const order = tabOrder(f);
     assert.deepEqual(order.slice(0, 7), [W.title, W.kindTask, W.kindEvent, W.location, W.eventDate, W.startTime, W.endTime]);
     assert.deepEqual(order.slice(7, 12), [leadLabel(1440), leadLabel(60), W.customAmount, W.customUnit, W.addLead], 'the presets, then the custom row (no chips)');
-    assert.deepEqual(order.slice(12), [W.eventColor, 'description', W.addFiles, W.cancel, W.save], 'then Color, the description, the files and the buttons (the icon controls are hidden)');
+    assert.deepEqual(order.slice(12), [W.eventColor, TILE_WORDS.saveCurrentColor, 'description', W.addFiles, W.cancel, W.save], 'then Color, the description, the files and the buttons (the icon controls are hidden)');
     assert.equal(order.includes(W.upload), false, 'the Icon field is hidden for an event');
   });
 
@@ -1417,7 +1438,7 @@ describe('events: the segment', () => {
     const f = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00', reminders: [5, 60, 1440, 2880], iconId: 'f_ic' })], records: { f_ic: { id: 'f_ic', blob: new Blob(['x']), name: 'i.png', type: 'image/png' } } });
     assert.deepEqual(tabOrder(f), [
       W.title, W.kindTask, W.kindEvent, W.due, W.dueTimeLabel, leadLabel(1440), leadLabel(60), W.removeLead(leadLabel(5)), W.removeLead(leadLabel(2880)), W.customAmount, W.customUnit, W.addLead,
-      W.taskColor, W.upload, W.removeIcon, 'description', W.addFiles, W.cancel, W.save,
+      W.taskColor, TILE_WORDS.saveCurrentColor, TILE_WORDS.saveCurrentIcon, W.upload, W.removeIcon, 'description', W.addFiles, W.cancel, W.save,
     ]);
   });
 

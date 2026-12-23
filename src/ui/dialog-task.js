@@ -35,16 +35,26 @@
 // so a second one does nothing (B10); the flag is cleared on every exit that keeps the dialog open. A written result closes the dialog and reports `Saved` or
 // `Added` with an Undo; `missing` (the task was deleted elsewhere) asks Save as new or Discard; anything else is an error toast in the dialog with the draft kept.
 //
+// **The saved tiles** (v1.4.4, item 9; New and Edit, not built in View): the Color field (full width) has the saved colors and **+ Save current**, the Icon field
+// the saved icons and **+ Save current** (the rows are tiles.js', what they show is tile-model.js', every write is core/tiles.js'). A color pick is a pick of the
+// input; an icon pick stages `{ id }`, a file that is already stored. One tile call runs at a time; a Save pressed while one runs is busy at once and reads
+// the staged values when the call is done. The rows follow the store's `change` for `mp.tiles`, never ahead of a write, and stop when the dialog closes.
+//
+// **The defaults** (v1.4.4, item 10; every New, never Edit or Save as new): read once at open and applied after the snapshot, so they are sent. A default
+// icon never stops a save: it is left out when file storage is down or its file can't be read, and a save it makes fail is sent once more without it.
+// **Use theme color** drops the default color for this one task.
+//
 // The sources of the rows are `cardModel(view).attachments`: a name (the model's default for a missing one), a file id only when the model gives one, and the
 // raw reference only for its string `id` in `removeIds`. No data URL, no JSON of the item and no stored string ever reaches an attribute or an id.
 //
 // It must never: use an HTML sink, make a URL or read a file's bytes, open a tab, name a storage API, log, call `alert`, `confirm` or `prompt`, put a stored
-// value in an id, a selector or an IDREF (ids come from a counter), or write anything itself (`saveTask` does).
+// value in an id, a selector or an IDREF (ids come from a counter), or write anything itself (`saveTask` does, and core/tiles.js for the saved tiles).
 
 import { createBlobCache } from '../core/blobs.js';
 import { newFileId } from '../core/ids.js';
-import { PLACE_IDS_MAX } from '../core/schema.js';
+import { KEYS, PLACE_IDS_MAX, hex6 } from '../core/schema.js';
 import { saveTask } from '../core/tasksave.js';
+import { removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, saveColorTile, saveIconTile } from '../core/tiles.js';
 import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
 import { openDialog, topDialog } from './dialogs.js';
@@ -53,11 +63,15 @@ import { createSelect } from './select.js';
 import {
   TASK_WORDS as W, LEAD_PRESETS, LEAD_UNITS, addLead, changedFields, controlValues, eventError, leadLabel, leadOf, removeLead, sizeOf, taskTimeError, timeValue, titleError,
 } from './task-model.js';
+import { TILE_WORDS as T, defaultsShown, tileText, tilesShown } from './tile-model.js';
+import { createTileRow } from './tiles.js';
 import { showToast } from './toasts.js';
 
 const typeError = (what) => new TypeError(`openTaskDialog: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
 const throwLater = (err) => setTimeout(() => { throw err; }, 0);
+/** A save that ended because of the icon's file: the untouched default icon is dropped and the request sent once more (v1.4.4, item 10). */
+const refusesIcon = (result) => (result.status === 'refused' && (result.reason === 'file-gone' || result.reason === 'files')) || (result.status === 'failed' && result.stage === 'look');
 
 /** The rows never show a due label: any valid date will do for `cardModel`. */
 const NO_DAY = '2000-01-01';
@@ -114,7 +128,9 @@ export function openTaskDialog(doc, options = {}) {
   const {
     store, raster, report, view = null, reason = null, kind: openKind, today, insert, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog }, cache = createBlobCache,
   } = options;
-  if (!isObj(store) || ['tasks', 'state', 'fileStore'].some((n) => typeof store[n] !== 'function')) throw typeError('store must be a store');
+  if (!isObj(store) || ['tasks', 'state', 'fileStore', 'group', 'on', 'mutateKey', 'run', 'track'].some((n) => typeof store[n] !== 'function')) {
+    throw typeError('store must be a store');
+  }
   if (!isObj(raster)) throw typeError('raster must be a rasterizer');
   if (typeof report !== 'function') throw typeError('report must be a function');
   if (view !== null && !isObj(view)) throw typeError('view must be an item view or null');
@@ -242,7 +258,7 @@ export function openTaskDialog(doc, options = {}) {
   const colorInput = el(doc, 'input');
   colorInput.type = 'color';
   colorInput.setAttribute('aria-label', W.taskColor);
-  const colorField = el(doc, 'div', 'field');
+  const colorField = el(doc, 'div', editable ? 'field span2' : 'field'); // v1.4.4: the saved colors need the full width
   const colorRow = el(doc, 'div', 'row-inline');
   // An item without a color follows the theme, but a color input always shows a color: until the user picks one it says so.
   const colorNote = el(doc, 'span', 'task-color-note', W.themeColor);
@@ -257,6 +273,7 @@ export function openTaskDialog(doc, options = {}) {
   const iconImg = el(doc, 'img', 'task-icon');
   iconImg.alt = '';
   const iconCaption = el(doc, 'span', 'task-icon-caption');
+  iconCaption.id = `task-icon-caption-${n}`; // describes + Save current while there is no icon to save
   const uploadBtn = button(doc, W.upload);
   const removeIconBtn = button(doc, W.removeIcon);
   const iconInput = el(doc, 'input');
@@ -267,6 +284,13 @@ export function openTaskDialog(doc, options = {}) {
   iconRow.append(iconImg, iconCaption);
   if (editable) iconRow.append(uploadBtn, removeIconBtn, iconInput);
   iconField.append(caption(doc, W.icon, iconLabelId), iconRow);
+  // v1.4.4: why the saved icons can't be used (file storage down), and how a tile is removed (its own row: an event hides the Icon field).
+  const iconsHint = el(doc, 'p', 'hint-line', T.iconsDown);
+  iconsHint.id = `task-icons-hint-${n}`;
+  iconsHint.hidden = true;
+  const tilesHint = el(doc, 'p', 'hint-line span2', T.hint);
+  tilesHint.hidden = true;
+  if (editable) iconField.append(iconsHint);
 
   const descInput = el(doc, 'textarea');
   descInput.rows = 4;
@@ -313,7 +337,9 @@ export function openTaskDialog(doc, options = {}) {
   timeErrorP.setAttribute('role', 'alert');
   timeErrorP.hidden = true;
 
-  grid.append(titleLabel, errorP, seg, locationLabel, dateLabel, dateErrorP, timeField, timeErrorP, remField, colorField, iconField, descLabel, filesField);
+  grid.append(titleLabel, errorP, seg, locationLabel, dateLabel, dateErrorP, timeField, timeErrorP, remField, colorField, iconField);
+  if (editable) grid.append(tilesHint);
+  grid.append(descLabel, filesField);
 
   const content = [];
   let reasonP = null;
@@ -350,10 +376,22 @@ export function openTaskDialog(doc, options = {}) {
   // `colorTouched`: the user picked a color (any pick, even the one shown). An item with no stored color gets it written then, whatever the value.
   const hasColor = view !== null && typeof view.color === 'string' && view.color !== '';
   let colorTouched = false;
+  // v1.4.4 (item 10): a New starts with the defaults, applied after the snapshot so that they are sent.
+  const defaults = view === null ? defaultsShown(store.group(KEYS.settings)) : null;
+  const openedWithColor = defaults !== null && defaults.color !== null;
+  if (openedWithColor) {
+    colorInput.value = defaults.color;
+    colorTouched = true;
+  }
+  const useThemeBtn = openedWithColor ? button(doc, T.useTheme) : null;
+  /** Redraws the tile rows from the store and the controls; nothing until the rows are built (never in View). */
+  let drawTiles = () => {};
   const showColorNote = () => {
     colorNote.hidden = hasColor || colorTouched;
     if (colorNote.hidden) colorInput.removeAttribute('aria-describedby');
     else colorInput.setAttribute('aria-describedby', colorNote.id);
+    if (useThemeBtn !== null) useThemeBtn.hidden = !colorTouched;
+    drawTiles();
   };
   showColorNote();
   /** The fields to write now: the changed ones, plus the color when the user picked one for an item that had none (even the shown value). */
@@ -393,7 +431,7 @@ export function openTaskDialog(doc, options = {}) {
 
   // ---------- the staged changes ----------
   const staged = {
-    icon: null, // { key, file } or null
+    icon: null, // { key, file } (a chosen file), { id } (a file already stored: a saved tile or the default, v1.4.4) or null
     iconRemoved: false,
     files: [], // [{ key, file, li }]
     removeIds: new Set(),
@@ -407,14 +445,33 @@ export function openTaskDialog(doc, options = {}) {
     records.set(key, { id: key, blob: file, name: typeof file.name === 'string' ? file.name : '', type: typeof file.type === 'string' ? file.type : '' });
   }
 
+  /** True while the staged icon is the default nobody has touched: any pick ends it. */
+  let fromDefault = false;
+
+  /** Forget the staged icon (a chosen file's preview goes with it); the item's stored icon, if any, is the current one again. */
+  function dropStagedIcon() {
+    if (staged.icon !== null && staged.icon.file !== undefined) records.delete(staged.icon.key);
+    staged.icon = null;
+    fromDefault = false;
+  }
+
+  /** The icon a Save would leave and a tile could be made of: `{ blob }`, `{ id }` or null. */
+  function currentIcon() {
+    if (staged.icon !== null) return staged.icon.file !== undefined ? { blob: staged.icon.file } : { id: staged.icon.id };
+    return storedIcon && !staged.iconRemoved && model.iconId !== null ? { id: model.iconId } : null;
+  }
+
   function renderIcon() {
     const token = ++iconToken;
     const isCurrent = () => token === iconToken;
     let handle = null;
     let text = W.noIcon;
-    if (staged.icon !== null) {
+    if (staged.icon !== null && staged.icon.file !== undefined) {
       text = staged.icon.file.name || WORDS.fileName;
       handle = handleOf(staged.icon.key);
+    } else if (staged.icon !== null) {
+      text = fromDefault ? T.defaultIconCaption : T.savedIconCaption;
+      handle = handleOf(staged.icon.id);
     } else if (storedIcon && !staged.iconRemoved) {
       text = W.currentIcon;
       handle = model.iconId === null ? null : handleOf(model.iconId);
@@ -429,6 +486,7 @@ export function openTaskDialog(doc, options = {}) {
       removeIconBtn.hidden = !something;
       removeIconBtn.textContent = staged.iconRemoved ? W.keepIcon : W.removeIcon;
     }
+    drawTiles();
   }
 
   function filesRefusal() {
@@ -528,8 +586,168 @@ export function openTaskDialog(doc, options = {}) {
 
   if (view !== null) model.attachments.forEach((att, i) => filesList.append(storedRow(att, i)));
   filesList.hidden = filesList.children.length === 0;
+  // The default icon (item 10): left out without a word when file storage is down or its file can't be read.
+  if (defaults !== null && defaults.iconId !== null && filesUp()) {
+    const id = defaults.iconId;
+    staged.icon = { id };
+    fromDefault = true;
+    handleOf(id).then((h) => {
+      if (h !== null || !fromDefault) return;
+      dropStagedIcon();
+      renderIcon();
+    });
+  }
   renderIcon();
   if (editable) filesRefusal();
+
+  // ---------- the saved tiles (v1.4.4, item 9) ----------
+  /** The running tile call (a removal or a + Save current), or null: one at a time. */
+  let tileCall = null;
+  /** The two rows and their + Save current; null in View. */
+  let tileRows = null;
+
+  const say = (text, kind = 'info', action = null) => showToast(doc, { text, kind, action });
+
+  /** The toast of a tile call's result; `undo` is the removal's way back. */
+  function sayTile(action, result, undo = null) {
+    const t = tileText(action, result);
+    if (t !== null) say(t.text, t.kind, t.undo && undo !== null ? { label: WORDS.undo, run: undo, undo: true } : null);
+  }
+
+  /** Run one tile call. `apply(result)` puts it into the draft and returns the Undo of a removal, else null. */
+  function runTile(action, call, apply = () => null) {
+    if (inflight || tileCall !== null) return;
+    const running = (async () => {
+      try {
+        const result = await call();
+        sayTile(action, result, apply(result));
+      } catch (error) {
+        say(WORDS.failed, 'error');
+        throwLater(error);
+      }
+    })();
+    tileCall = running;
+    running.then(() => { tileCall = null; });
+  }
+
+  /** The Undo of a removal; the restored tile takes the focus only when the user hasn't moved on. */
+  async function undoRemove(kind, removed) {
+    try {
+      const result = await (kind === 'color' ? restoreColorTile(store, removed) : restoreIconTile(store, removed));
+      const { row, save: saveCurrent } = tileRows[kind];
+      if (result.status === 'written' && row.element.isConnected) {
+        const at = doc.activeElement;
+        if (at === null || at === doc.body || at === saveCurrent || row.element.contains(at)) row.focusValue(removed.value);
+      }
+      sayTile('undoRemove', result);
+    } catch (error) {
+      throwLater(error);
+    }
+  }
+
+  function removeTile(kind, value) {
+    runTile(kind === 'color' ? 'removeColor' : 'removeIcon', () => (kind === 'color' ? removeColorTile(store, value) : removeIconTile(store, value)),
+      (result) => (result.status === 'written' ? () => { undoRemove(kind, result.removed); } : null));
+  }
+
+  /** Why a control can't act (nothing is said while a Save is in flight: it does nothing). */
+  const blockedSay = (reason) => {
+    if (!inflight) say(reason);
+  };
+
+  /** Why + Save current (icon) can't act now, with the id of the sentence on the page that says it; null when it can. */
+  function iconSaveBlock() {
+    if (!filesUp()) return { reason: T.iconsDown, describedBy: iconsHint.id };
+    return currentIcon() === null ? { reason: T.chooseIcon, describedBy: iconCaption.id } : null;
+  }
+
+  function saveCurrentColor() {
+    runTile('saveColor', () => saveColorTile(store, colorInput.value));
+  }
+
+  function saveCurrentIcon() {
+    if (inflight) return;
+    const block = iconSaveBlock();
+    if (block !== null) {
+      say(block.reason);
+      return;
+    }
+    const source = currentIcon();
+    runTile('saveIcon', () => saveIconTile(store, source), (result) => {
+      // the chosen file is a tile now: if it is still the chosen one, the task takes the tile's file, so Save puts no second copy
+      if (result.status === 'written' && source.blob !== undefined && staged.icon !== null && staged.icon.file === source.blob) {
+        dropStagedIcon();
+        staged.icon = { id: result.id };
+        renderIcon();
+      }
+      return null;
+    });
+  }
+
+  function pickColor(color) {
+    if (inflight) return;
+    colorInput.value = color;
+    colorTouched = true;
+    showColorNote();
+  }
+
+  function pickIcon(id) {
+    if (inflight) return;
+    dropStagedIcon();
+    staged.iconRemoved = false;
+    // the stored icon's own tile takes the change back: there is nothing to write
+    if (!(storedIcon && id === view.iconId)) staged.icon = { id };
+    renderIcon();
+  }
+
+  function buildTiles() {
+    const saveCurrentButton = (name, fn) => {
+      const b = button(doc, T.saveCurrent);
+      b.setAttribute('aria-label', name);
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const tileRow = (kind, label, onPick, save) => createTileRow(doc, {
+      kind, label, handleOf, onPick, onRemove: (value) => removeTile(kind, value), onBlocked: blockedSay, fallback: () => save.focus(),
+    });
+    const saveColorBtn = saveCurrentButton(T.saveCurrentColor, saveCurrentColor);
+    const saveIconBtn = saveCurrentButton(T.saveCurrentIcon, saveCurrentIcon);
+    const colors = tileRow('color', T.savedColors, pickColor, saveColorBtn);
+    const icons = tileRow('icon', T.savedIcons, pickIcon, saveIconBtn);
+    colorRow.append(colors.element, saveColorBtn);
+    if (useThemeBtn !== null) {
+      useThemeBtn.addEventListener('click', () => {
+        if (inflight) return;
+        colorInput.value = snapshot.color;
+        colorTouched = false;
+        showColorNote();
+        colorInput.focus();
+      });
+      colorRow.append(useThemeBtn);
+    }
+    for (const node of [icons.element, saveIconBtn]) iconRow.insertBefore(node, uploadBtn);
+    tileRows = { color: { row: colors, save: saveColorBtn }, icon: { row: icons, save: saveIconBtn } };
+
+    drawTiles = () => {
+      const shown = tilesShown(store.group(KEYS.tiles));
+      // no color tile is pressed while the input only shows the theme's placeholder
+      colors.draw({ values: shown.colors, pressed: colorNote.hidden ? hex6(colorInput.value) : null });
+      const down = !filesUp();
+      const icon = currentIcon();
+      icons.draw({ values: shown.icons, pressed: icon?.id ?? null, blocked: down ? { reason: T.iconsDown, describedBy: iconsHint.id } : null });
+      iconsHint.hidden = !down;
+      const block = iconSaveBlock();
+      if (block === null) {
+        for (const name of ['aria-disabled', 'aria-describedby', 'title']) saveIconBtn.removeAttribute(name);
+      } else {
+        saveIconBtn.setAttribute('aria-disabled', 'true');
+        saveIconBtn.setAttribute('aria-describedby', block.describedBy);
+        saveIconBtn.setAttribute('title', block.reason);
+      }
+      tilesHint.hidden = !(shown.colors.length > 0 || (!iconField.hidden && shown.icons.length > 0));
+    };
+    drawTiles();
+  }
 
   // ---------- saving ----------
   let handle;
@@ -552,6 +770,7 @@ export function openTaskDialog(doc, options = {}) {
     timeTo.hidden = !isEvent;
     endInput.hidden = !isEvent;
     iconField.hidden = isEvent;
+    drawTiles(); // the tiles' hint counts the icons only while their field shows
     dateCaption.textContent = isEvent ? W.eventDate : W.due;
     colorInput.setAttribute('aria-label', isEvent ? W.eventColor : W.taskColor);
     if (isEvent) dateInput.setAttribute('aria-required', 'true');
@@ -596,11 +815,12 @@ export function openTaskDialog(doc, options = {}) {
     clearTimeError();
   };
 
-  /** The files of a request: the staged icon or its removal, and the staged attachments in order. */
+  /** The files of a request: the staged icon (a file, or `{ id }` for a stored one) or its removal, and the staged attachments in order. */
   function stagedFiles() {
+    const icon = staged.icon !== null ? staged.icon.file ?? { id: staged.icon.id } : staged.iconRemoved ? 'remove' : null;
     return {
       // an event has no Icon field (its badge replaces the picture): a staged icon change waits, hidden, and is written only for a task
-      icon: kind === 'event' ? null : staged.icon !== null ? staged.icon.file : staged.iconRemoved ? 'remove' : null,
+      icon: kind === 'event' ? null : icon,
       attachments: staged.files.map((f) => f.file),
     };
   }
@@ -652,8 +872,23 @@ export function openTaskDialog(doc, options = {}) {
   /** The edit's target: the id; its id and JSON when the id is shared; the JSON for an item with no id. */
   const targetOf = () => (source.id === null ? { json: source.json } : source.shared ? { id: source.id, json: source.json } : source.id);
 
+  /** A save refused because the staged tile's file is gone: the pick is dropped (the draft is kept), so the next Save works. */
+  function dropGoneIcon(result) {
+    if (result.status !== 'refused' || result.reason !== 'file-gone' || staged.icon === null || staged.icon.file !== undefined) return;
+    dropStagedIcon();
+    renderIcon();
+  }
+
   async function attemptSave() {
     if (mode === 'view' || inflight) return;
+    // v1.4.4: a Save pressed while a tile call runs is busy at once, and reads the draft only when the call's result is in it
+    const waited = tileCall !== null;
+    if (waited) {
+      setSaving(true);
+      handle.setBusy(true);
+      await tileCall;
+      if (current === null || current.handle !== handle) return;
+    }
     const now = readValues();
     // every error found is shown at once, each under its control; the focus goes to the first bad control (title, date, start)
     const bad = titleError(now);
@@ -666,6 +901,7 @@ export function openTaskDialog(doc, options = {}) {
     if (dateBad !== null) showFieldError(dateErrorP, dateInput, dateBad.text);
     if (timeBad !== null) showFieldError(timeErrorP, startInput, timeBad.text);
     if (bad !== null || dateBad !== null || timeBad !== null) {
+      if (waited) endAttempt();
       (bad !== null ? titleInput : dateBad !== null ? dateInput : startInput).focus();
       return;
     }
@@ -681,7 +917,14 @@ export function openTaskDialog(doc, options = {}) {
       ? { mode: 'edit', target: targetOf(), fields, removeIds: [...staged.removeIds], files }
       : { mode: 'new', from: null, fields, removeIds: [], files, place: insertPlace === null ? { top: true } : { before: [...insertPlace.before], after: [...insertPlace.after] } };
     const action = mode === 'edit' ? 'edit' : 'add';
-    const { result, error } = await run(request);
+    const sentDefault = fromDefault && files.icon !== null;
+    let { result, error } = await run(request);
+    // a default icon never blocks a new task (§4.4: a task without files saves when file storage fails): once more without it, with no word
+    if (sentDefault && error === undefined && refusesIcon(result)) {
+      dropStagedIcon();
+      renderIcon();
+      ({ result, error } = await run({ ...request, files: stagedFiles() }));
+    }
     if (error !== undefined) {
       endAttempt();
       showToast(doc, { text: WORDS.failed, kind: 'error' });
@@ -698,6 +941,7 @@ export function openTaskDialog(doc, options = {}) {
       return;
     }
     endAttempt();
+    dropGoneIcon(result);
     if (result.status === 'missing' && mode === 'edit') {
       askQuestion();
       return;
@@ -730,6 +974,7 @@ export function openTaskDialog(doc, options = {}) {
     }
     question.close('failed');
     endAttempt();
+    dropGoneIcon(result);
     failureToast('add', result);
   }
 
@@ -897,11 +1142,18 @@ export function openTaskDialog(doc, options = {}) {
     element: inner.element, body: inner.body, result: inner.result, setBusy: inner.setBusy, close: (value) => { forget(); return inner.close(value); },
   });
   current = { mode, handle, saving: false };
+  if (editable) buildTiles();
   applyKind();
   if (reasonP !== null) handle.element.setAttribute('aria-describedby', reasonP.id);
   if (typeof handle.element.querySelector === 'function') saveBtn = handle.element.querySelector('.primary-btn');
+  // the rows follow the saved tiles, this page's writes and another tab's alike, until the dialog closes
+  const unsubscribe = !editable ? null : store.on('change', (e) => {
+    if (isObj(e) && e.what === KEYS.tiles) drawTiles();
+  });
 
   handle.result.then(() => {
+    if (unsubscribe !== null) unsubscribe();
+    if (tileRows !== null) for (const { row } of Object.values(tileRows)) row.dispose();
     scope.close();
     forget();
   });
@@ -959,7 +1211,7 @@ export function openTaskDialog(doc, options = {}) {
       const file = iconInput.files !== null && iconInput.files !== undefined ? iconInput.files[0] : undefined;
       iconInput.value = '';
       if (file === undefined || inflight) return;
-      if (staged.icon !== null) records.delete(staged.icon.key);
+      dropStagedIcon();
       const key = newFileId();
       stage(key, file);
       staged.icon = { key, file };
@@ -968,13 +1220,11 @@ export function openTaskDialog(doc, options = {}) {
     });
     removeIconBtn.addEventListener('click', () => {
       if (inflight) return;
-      if (staged.icon !== null) {
-        records.delete(staged.icon.key);
-        staged.icon = null; // for a staged file this only drops it
-      } else {
-        staged.iconRemoved = !staged.iconRemoved;
-      }
+      const hadFocus = doc.activeElement === removeIconBtn;
+      if (staged.icon !== null) dropStagedIcon(); // for a staged file or a picked tile this only drops it
+      else staged.iconRemoved = !staged.iconRemoved;
       renderIcon();
+      if (hadFocus && removeIconBtn.hidden) uploadBtn.focus();
     });
     addFilesBtn.addEventListener('click', () => {
       if (inflight || filesRefusal()) return;
