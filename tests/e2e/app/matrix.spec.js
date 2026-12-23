@@ -53,8 +53,8 @@
 // tasks and the event `Team standup` selected, the bar with its count and note, no handles, checkboxes or card bars), `bulk-color` (the same selection, the bar's Set color ▾ menu open over it) and `bulk-skip` (under
 // `fakes(page, { putFail: 'files' })` the inline item stays inline; it and two tasks are selected and Set color Blue is chosen: the toast `Color set for 2 items, 1 skipped: files not in storage yet` above the bar, the
 // selection kept). The toast's 6 s timer runs in real time under `setFixedTime`, so the scene hovers the toast (`mouseenter` pauses the timer) and asserts it is still shown right after the shot (any later toast scene does
-// the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` and `data-import` (their `v2-classic-edited` fixture stores
-// `toolbarSearch: true`, so 🔍 Search shows), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
+// the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` (it stores `toolbarSearch: true` in its own `mp.settings`, which replaces the
+// fixture's, so 🔍 Search shows in the toolbar; no other scene seeds it on: `data-import` seeds `mp.settings` itself without it), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -188,8 +188,9 @@ const LIST_SCENES = [
   },
   {
     name: 'search',
-    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ sort: 'dueAsc' }) } }),
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ sort: 'dueAsc', toolbarSearch: true }) } }),
     reach: async (page) => {
+      await expect(page.locator('#search-button')).toBeVisible(); // the toolbar's 🔍 Search (v1.4.3, item 8): the one scene that shows it
       await expect(page.locator('#search-bar')).toBeVisible(); // a stored sort opens the bar
       await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveValue('dueAsc');
       await page.getByRole('searchbox', { name: 'Search tasks', exact: true }).fill('classic');
