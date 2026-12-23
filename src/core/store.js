@@ -1838,9 +1838,9 @@ export function createStore(options) {
 
   /**
    * `addItem(fields, place, { from, attachmentChanges, needFiles })` (`needFiles`: v1.4.4, `saveTasksHolding`). Without `from`, a new item with
-   * today's defaults. With `from` (v1.3.7, item 2: a JSON string of one stored item), the new item starts from its parse: every field kept (unknown fields too), the legacy inline keys removed, then
-   * `fields` and the attachment changes applied; either way a fresh `t_` id, `createdAt = updatedAt` = now, `completedAt` now when it is completed
-   * and `null` otherwise. Result extras: `id` and `json` (the item as written, for `undoAdd`'s compare-and-swap).
+   * today's defaults. With `from` (v1.3.7, item 2: a JSON string of one stored item), the new item starts from its parse: every field kept
+   * (unknown fields too), the legacy inline keys removed, then `fields` and the attachment changes applied; either way a fresh `t_` id,
+   * `createdAt = updatedAt` = now, `completedAt` now when it is completed and `null` otherwise. Result extras: `id` and `json` (the item as written, for `undoAdd`'s compare-and-swap).
    */
   async function addItem(fields = {}, place = {}, opts = {}) {
     if (!isObj(fields)) throw fail('addItem', 'fields must be an object');
