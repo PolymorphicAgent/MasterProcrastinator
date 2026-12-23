@@ -431,10 +431,9 @@ test('TL8. At 320 px the rows wrap and no × covers another tile or its own tile
   await open(page, [item('t_a', 'Alpha')], { tiles: { colors, icons, files: icons.map((id) => png(id, `${id}.png`)) } });
   const dialog = await openNew(page);
 
-  for (const row of [savedColors(dialog), savedIcons(dialog)]) {
+  for (const [row, count] of [[savedColors(dialog), colors.length], [savedIcons(dialog), icons.length]]) {
     const tiles = tilesOf(row);
-    await expect(tiles).toHaveCount(row === undefined ? 0 : await tiles.count());
-    const count = await tiles.count();
+    await expect(tiles).toHaveCount(count); // every seeded tile is drawn, however many there are
     const tops = new Set();
     for (let i = 0; i < count; i += 1) {
       await tiles.nth(i).focus(); // focus-within shows the × of a tile (a touch screen shows every one)
