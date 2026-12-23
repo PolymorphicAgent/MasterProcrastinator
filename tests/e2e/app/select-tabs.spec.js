@@ -20,14 +20,16 @@
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
+import { REAL_URL, CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
-import { STORAGE_SPY, countQuestions, openLive1, questionsAsked, spyLog } from '../classic/store-support.js';
+import { STORAGE_SPY, countQuestions, openLive1, questionsAsked, spyLog, waitForLoaded } from '../classic/store-support.js';
 import { fakes, setFake } from '../classic/inline-support.js';
 import { answerDialogs, setChecked } from '../classic/tasks-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import {
-  bar, bulk, bulkToast, cardOfApp, cardTitles, confirmBulkDelete, holdToast, noWebGL, plainItem, seedList, selectCard, selectMode, selectedTitles, storedList, storeIdle,
+  bar, bulk, bulkToast, cardOfApp, cardTitles, confirmBulkDelete, holdToast, noWebGL, plainItem, realRecordIds, seedBackup, seedList, selectCard, selectMode, selectedTitles, stampOf,
+  storedList, storeIdle, waitBooted,
 } from './support.js';
 import {
   classicCard, classicDelete, classicEdit, classicTitles, fillClassicDialog, openA, openClassic, openClassicEdit, storedItem,
@@ -386,3 +388,98 @@ test('BT8. classic 1.0 writes the list: A\'s bar blocks every action with the "o
   expect((await taskWrites(page)).length, 'A wrote nothing').toBe(writes);
   expect(await rawList(page), 'the stored list is what classic 1.0 left').toBe(stored);
 });
+
+// ---------- BT9 and BT10: the files a bulk Delete frees (roadmap section 4.8) ----------
+//
+// A migrated profile (`hw.schema` '2' and this build's keys, so the first load makes no `pre2`) with a daily backup dated today that holds no file (so no new daily is due and no
+// backup holds one: only the page's own `shadow` copy of the first load does, until its debounced rewrite, 5 s after the write). Files: `f_solo` (Xena), `f_shared` (Wade and Yuri) and
+// `f_icon` (Zoe's icon). A deletes Xena, Yuri and Zoe at `T0` (the page's clock is installed there, so it runs in real time from it and the test moves it): the queue gets
+// `f_solo` and `f_icon` (Yuri's `f_shared` is still Wade's) for 24 hours. Probed first (the Log names them): the backups hold the files until the shadow is rewritten, after which
+// `mp.protectedFiles` is `["f_shared"]`; classic reads that key, and a page of the context whose time is set to T0 + 25 hours (`clock.install` on a new page of the context only sets the
+// time) runs the queue in its load and sees the same time (its `Date.now()` is T0 + 25 h and a few ms).
+
+const T0 = new Date(2026, 11, 19, 10, 0, 0).getTime();
+const HOUR = 3_600_000;
+const MIN = 60_000;
+const migrated = () => ({ 'hw.schema': '2', 'mp.lastBackupBuild': stampOf().build, 'mp.lastBackupVersion': stampOf().version });
+const FILES = () => [
+  { id: 'f_solo', name: 'solo.txt', type: 'text/plain', text: 'solo bytes' },
+  { id: 'f_shared', name: 'shared.txt', type: 'text/plain', text: 'shared bytes' },
+  { id: 'f_icon', name: 'dot.png', type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' },
+];
+const FILE_LIST = () => [
+  plainItem('t_x', 'Xena', { attachments: [{ id: 'f_solo', name: 'solo.txt', type: 'text/plain' }] }),
+  plainItem('t_w', 'Wade', { attachments: [{ id: 'f_shared', name: 'shared.txt', type: 'text/plain' }] }),
+  plainItem('t_y', 'Yuri', { attachments: [{ id: 'f_shared', name: 'shared.txt', type: 'text/plain' }] }),
+  plainItem('t_z', 'Zoe', { iconId: 'f_icon' }),
+];
+
+/** Seed the files profile and open tab A at T0 on an installed clock. */
+async function openFiles(page) {
+  await seedList(page, FILE_LIST(), { local: migrated(), files: FILES() });
+  const { blobs } = await seedBackup(page, [{ kind: 'daily', createdAt: new Date(2026, 11, 19, 8, 0, 0).getTime(), app: stampOf().version, tasks: [plainItem('t_old', 'Old')] }]);
+  expect(blobs, 'Chromium stores a Blob').toBe(true);
+  await page.addInitScript(STORAGE_SPY);
+  await page.clock.install({ time: T0 });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+  expect(await fileRecords(page)).toEqual(['f_icon', 'f_shared', 'f_solo']);
+}
+
+const fileRecords = async (page) => (await realRecordIds(page)).filter((id) => id.startsWith('f_'));
+const localOf = async (page, key) => (await readLocal(page, [key]))[key] ?? null;
+const queueOf = async (page) => JSON.parse((await localOf(page, 'mp.pendingDeletes')) ?? '[]');
+const queuedIds = async (page) => [...new Set((await queueOf(page)).map((q) => q.id))].sort();
+const protectedIs = (page, ids) => expect.poll(async () => JSON.parse((await localOf(page, 'mp.protectedFiles')) ?? '[]'), { message: 'mp.protectedFiles' }).toEqual(ids);
+/** Move the page's clock to `target` (ms): the timers that are due fire once (the 20-minute tick runs once). */
+const advanceTo = async (page, target) => page.clock.fastForward(target - (await page.evaluate(() => Date.now())));
+
+/** A deletes Xena, Yuri and Zoe (and, with `undo`, clicks Undo); the shadow rewrite passes (6 s of the page's clock: no 20-minute tick); the page is idle. */
+async function deleteAtT0(page, { undo = false } = {}) {
+  await selectInA(page, ['Xena', 'Yuri', 'Zoe']);
+  await deleteSelected(page, 3);
+  await titlesAre(page, 'active', ['Wade']);
+  await storeIdle(page);
+  expect(await queuedIds(page), 'the freed files are queued (Yuri\'s is still Wade\'s)').toEqual(['f_icon', 'f_solo']);
+  for (const q of await queueOf(page)) expect(q.notBefore, 'for 24 hours').toBeGreaterThanOrEqual(T0 + 24 * HOUR);
+  if (undo) {
+    await undoButton(page).click();
+    await titlesAre(page, 'active', ['Xena', 'Wade', 'Yuri', 'Zoe']);
+  }
+  await page.clock.runFor(6000); // the shadow copy is rewritten (5 s after the write)
+  await storeIdle(page);
+  await protectedIs(page, undo ? ['f_icon', 'f_shared', 'f_solo'] : ['f_shared']);
+}
+
+for (const undo of [false, true]) {
+  test(`${undo ? 'BT10' : 'BT9'}. ${undo ? 'Delete then Undo: after 25 hours every file record is still there and the queue is empty' : 'Delete: every file record is there at 23:59 and the freed ones (not the shared one) are deleted after 24:21, by the 20-minute tick'}`, async ({ page }) => {
+    await openFiles(page);
+    const seeded = await rawList(page);
+    await deleteAtT0(page, { undo });
+    if (undo) expect(await rawList(page), 'the Undo put the list back byte for byte').toBe(seeded);
+    await advanceTo(page, T0 + 23 * HOUR + 59 * MIN);
+    await storeIdle(page);
+    expect(await fileRecords(page), 'nothing is deleted before the 24 hours are over').toEqual(['f_icon', 'f_shared', 'f_solo']);
+    if (!undo) expect(await queuedIds(page), 'and the queue still holds them').toEqual(['f_icon', 'f_solo']);
+    await advanceTo(page, undo ? T0 + 25 * HOUR : T0 + 24 * HOUR + 21 * MIN);
+    await expect.poll(() => queueOf(page), { message: 'the tick ran the queue' }).toEqual([]);
+    expect(await fileRecords(page)).toEqual(undo ? ['f_icon', 'f_shared', 'f_solo'] : ['f_shared']);
+    if (undo) expect(await rawList(page)).toBe(seeded);
+  });
+}
+
+for (const undo of [false, true]) {
+  test(`${undo ? 'BT10c' : 'BT9c'}. classic 1.1 25 hours later (a new page of the context, no tick of A first): ${undo ? 'every record kept' : 'the freed records deleted, the shared one kept'}, the queue drained`, async ({ page, context }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'desktop only (the brief)');
+    await openFiles(page);
+    await deleteAtT0(page, { undo });
+    const c = await context.newPage();
+    await c.clock.install({ time: T0 + 25 * HOUR });
+    await c.goto(CLASSIC_URL);
+    await waitForLoaded(c);
+    expect(await c.evaluate(() => Date.now()) - (T0 + 25 * HOUR), 'the new page sees the time it was given').toBeLessThan(MIN);
+    await expect.poll(() => queueOf(c), { message: 'classic ran the due queue in its load' }).toEqual([]);
+    expect(await fileRecords(c)).toEqual(undo ? ['f_icon', 'f_shared', 'f_solo'] : ['f_shared']);
+  });
+}
