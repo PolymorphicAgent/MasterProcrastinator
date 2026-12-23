@@ -1168,7 +1168,7 @@ item's types, v1.2.5). File references follow §4.12.
   - A toolbar Search button can be switched on in Settings (off by default).
   - Drag reordering is disabled while a filter or a non-manual sort is active; so are Move to top, Move to bottom and Swap with…, and the "＋ New task here" lines are not shown (v1.4.2).
 - **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
-- **Week start:** Sunday, as in the mockup. This is the month grid's; the week strip starts today (v1.5.1).
+- **Week start:** Monday, in the month grid and in Week alike (the owner, 2026-12-23; v1.5.1). It replaces the mockup's Sunday and its week strip that starts today.
 - **Calendar (O21, U2, U7; v1.5.0, the week v1.5.1):**
   - List | Calendar stands right after "Active (n)", and only the calendar is wider than the list, so nothing in the shell moves at a switch or a load.
   - Each tab keeps its own view. The last choice is what a new or reloaded page opens with; a view that comes with an import or a restore shows after a reload.
@@ -1178,8 +1178,9 @@ item's types, v1.2.5). File references follow §4.12.
     day, struck through; an overnight event shows on the day it starts.
   - Below the month: every overdue task (only while the current month is shown), and the open items with no date.
   - On a phone a dot opens its item, and tapping the day lists it under the month. Two dots fit side by side, so their touch areas share a small strip.
-  - Week (v1.5.1) is a strip of today and the next six days. What was due earlier is in ‹, in Month or in the overdue note, and so is an event still running
-    since yesterday (in ‹ or Month). A calendar left open moves on at midnight, on another week too.
+  - Week (v1.5.1) is the week from Monday to Sunday that holds the day shown, this week at first, with today marked. ‹ and › move a week, and Today comes back. What was due
+    before Monday is in ‹, in Month or in the overdue note (shown with this week only); an event is on the day it starts. A calendar left on this week moves on when a new
+    week begins, as Month does with a new month; one left on another week stays there.
   - The notes stand below the week as below the month, undated items included. Month and Week each keep their own place while the page is open.
   - Month or Week, like the view, is each tab's own; the last choice opens a new or reloaded page, and one from an import or a restore shows after a reload.
   - At 960 px and narrower the seven days are stacked. On a phone, Month | Week and ‹ Today › take a second row under the title, in the month too.
@@ -2071,7 +2072,7 @@ chain. Merged after CP-1 sign-off, in order.
     - local-date math;
     - "due today / tomorrow / in N days / overdue N days" (F3's words: `due in N days`, `overdue 1 day`);
     - formatting (F3's fixed English formats and 12-hour clock);
-    - week grids (Sunday start) and rolling 7-day strips;
+    - week grids (Sunday start; Monday from v1.5.1) and rolling 7-day strips;
     - the all-day reminder time (`'HH:MM'`, default `09:00`) and the fire time of a lead time (whole days move the date
       and keep the wall-clock time; the rest is elapsed time).
   - `core/markdown.js`, for user text only (the project's own Markdown goes through `marked`, §3):
@@ -2631,7 +2632,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
-  - The month grid (the week starts on Sunday), navigation and Today.
+  - The month grid (the week starts on Sunday; on Monday from v1.5.1), navigation and Today.
   - Colored chips, painted through `applyUserColor()` (v1.3.6) and ordered by time; completed and dismissed styling;
     notes for undated and overdue items.
   - On phones: dots with a 26 px hit area and a tap-a-day agenda.
