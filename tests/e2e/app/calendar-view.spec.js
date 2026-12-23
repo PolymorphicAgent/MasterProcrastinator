@@ -112,10 +112,12 @@ test('CV1. Calendar is still Calendar after a reload, List still List @smoke', a
 // ---------- CV2: only a press writes ----------
 
 test('CV2. one mp.settings write per press, every other field kept; none for the pressed button, navigation, a day, a dialog or a load', async ({ page }, testInfo) => {
-  const seeded = { view: 'agenda', calendarMode: 'week', x_other: { keep: [1, 'two'] }, defaultColor: '#336699' };
+  // Changes on purpose in v1.5.1: the seed stores `calendarMode: 'month'` (v1.5.0 stored 'week', which no page read then). The week's writes are CW2's
+  // (calendar-week.spec.js).
+  const seeded = { view: 'agenda', calendarMode: 'month', x_other: { keep: [1, 'two'] }, defaultColor: '#336699' };
   await open(page, { local: { 'mp.settings': seeded } });
   const before = await settingsRaw(page);
-  // an unknown stored view shows the list, a load writes nothing, and `calendarMode: 'week'` shows the month
+  // an unknown stored view shows the list, and a load writes nothing
   await storeIdle(page);
   await expectView(page, 'list');
   expect(await settingsWrites(page), 'the load writes no mp.settings').toEqual([]);
@@ -129,7 +131,7 @@ test('CV2. one mp.settings write per press, every other field kept; none for the
   await expect.poll(() => storedSettings(page)).toEqual({ ...seeded, view: 'calendar' });
   await storeIdle(page);
   expect(await settingsWrites(page)).toHaveLength(1);
-  await expect(page.locator('#calendar table.cal-grid')).toHaveAccessibleName('December 2026'); // a stored week is not read yet (v1.5.1)
+  await expect(page.locator('#calendar table.cal-grid')).toHaveAccessibleName('December 2026');
 
   await press(page, 'calendar'); // the shown view again
   for (const name of [CALENDAR_WORDS.prev, CALENDAR_WORDS.next, CALENDAR_WORDS.next, CALENDAR_WORDS.today]) {
