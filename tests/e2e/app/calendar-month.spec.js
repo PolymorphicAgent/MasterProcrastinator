@@ -12,7 +12,7 @@
 //   CM6  the dots without their `::after`; a tap on a chip picking the day too
 //   CM7  the month not on the list's clock; a chosen month forgotten at the next day
 //   CM8  a chip opening an item with no reason to be read-only; the sentence shown whenever the list is unreadable
-//   CM9  the dots without `forced-color-adjust: none`; the notes' chips not cut at the page's width
+//   CM9  the dots without `forced-color-adjust: none`; the notes' chips not cut at the page's width; no forced-colors rule for today's number
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -542,6 +542,16 @@ test('CM8. an inline item opens read-only; an unreadable list shows the sentence
 /** How far the document can scroll sideways, in px. */
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const styleOf = (locator, names, pseudo = null) => locator.evaluate((el, [list, p]) => Object.fromEntries(list.map((n) => [n, getComputedStyle(el, p)[n]])), [names, pseudo]);
+/** The computed color of the system's Highlight as a background, from a probe that keeps it in forced colors. */
+const highlightOf = (page) => page.evaluate(() => {
+  const probe = document.createElement('div');
+  probe.style.setProperty('forced-color-adjust', 'none');
+  probe.style.setProperty('background-color', 'Highlight');
+  document.body.append(probe);
+  const color = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return color;
+});
 
 test('CM9. at 320 px there is no sideways scroll, and in forced colors the states of dots and chips still show', async ({ page }, testInfo) => {
   const long = 'L'.repeat(200);
@@ -580,5 +590,5 @@ test('CM9. at 320 px there is no sideways scroll, and in forced colors the state
   expect(line.height).toBe('2px');
   expect(line.backgroundColor, 'the line across shows').not.toBe(seeThrough);
   expect(await styleOf(late, ['outlineStyle', 'outlineWidth'])).toEqual({ outlineStyle: 'solid', outlineWidth: '2px' });
-  expect((await styleOf(todayNumber, ['backgroundColor'])).backgroundColor, 'today\'s number is filled').not.toBe(seeThrough);
+  expect((await styleOf(todayNumber, ['backgroundColor'])).backgroundColor, 'today\'s number is filled').toBe(await highlightOf(page));
 });
