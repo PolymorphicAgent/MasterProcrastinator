@@ -2614,7 +2614,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
 versions form a chain (§2.6), v1.5.0 → v1.5.3.
 
 - [ ] **v1.5.0 — Month view**
-  - **Status (2026-12-23 14:31 UTC):** building on `v1.5.0-month`: Parts 1–3, 4a (existing specs green) and 4b (calendar-view, calendar-month specs) done; 4c (calendar-tabs) running, then 4d (matrix) and Integrate.
+  - **Status (2026-12-23 14:39 UTC):** building on `v1.5.0-month`: Parts 1–3 and 4a–4c (code; existing, calendar and two-tab e2e specs) done; 4d (the screenshot matrix) running, then Integrate.
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
