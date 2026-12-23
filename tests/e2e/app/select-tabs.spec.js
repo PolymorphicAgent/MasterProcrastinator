@@ -338,7 +338,7 @@ test('BT7. A (stale) selects X and Y, B renames X, A sets a color: X keeps its n
   expect(await questionsAsked(b)).toBe(0);
 });
 
-test('BT8. classic 1.0 writes the list: A\'s bar blocks every action with the "older version" reason and a forced click writes nothing', async ({ page, context }, testInfo) => {
+test('BT8. classic 1.0 writes the list: A\'s bar blocks every action with the "older version" reason and a click on each writes nothing', async ({ page, context }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'classic 1.0 runs in Chromium only, in the desktop project (compat-live1.spec.js and store.spec.js say why)');
   await seedList(page, LIST());
   await fakes(page, {});
