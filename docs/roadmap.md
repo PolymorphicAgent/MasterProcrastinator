@@ -2599,8 +2599,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - bulk Delete, then Undo, while a `/v1/` tab edits one of the selected items: the item comes back with that edit;
     - the files of bulk-deleted items survive 24 hours (fake clock) and are freed after that, unless Undo brought
       their items back.
-- [ ] **v1.4.4 — Saved tiles and defaults** ★
-  - **Status (2026-12-23 02:22 UTC):** planning (maps, the brief, three review lenses). Then the build on `v1.4.4-tiles`. v1.4.3 merged.
+- [x] **v1.4.4 — Saved tiles and defaults** ★
   - Saved color and icon tiles (O10, O11, U5):
     - apply, "save current", and remove with × or the keyboard, with Undo;
     - color tiles are painted through `applyUserColor()` (v1.3.6);
