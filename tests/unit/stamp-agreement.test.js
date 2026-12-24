@@ -25,8 +25,9 @@ test('the version is X.Y.Z and a version; the build is 16 lowercase hex digits (
   assert.match(json.build, /^[0-9a-f]{16}$/);
 });
 
+// Changes on purpose in v1.7.1: rendered with the killSW that version.json holds, so a tree stamped with --kill-sw passes.
 test("both files are byte for byte renderStamp's text for those values", () => {
-  const want = renderStamp({ version: json.version, build: json.build });
+  const want = renderStamp({ version: json.version, build: json.build, killSW: json.killSW === true });
   for (const file of Object.keys(want)) {
     assert.equal(fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')), 'utf8'), want[file], file);
   }

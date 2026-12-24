@@ -165,7 +165,8 @@ describe('stamp(): the rules of section 2.7', () => {
       assert.equal(r.version, '1.3.1');
       assert.equal(r.build, computeBuild(fx.dir));
       assert.notEqual(r.build, PLACEHOLDER_BUILD);
-      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: r.build });
+      // Changes on purpose in v1.7.1: readStamp also tells killSW.
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: r.build, killSW: false });
       assert.equal(fx.read('src/version.js').toString(), stampedFiles(fx.dir, '1.3.1')['src/version.js']);
       assert.equal(fx.read('version.json').toString(), stampedFiles(fx.dir, '1.3.1')['version.json']);
       // an edited main.js is a changed build again
@@ -173,7 +174,7 @@ describe('stamp(): the rules of section 2.7', () => {
       const r2 = await stamp(fx.dir, '1.3.2');
       assert.equal(r2.status, 'written');
       assert.notEqual(r2.build, r.build);
-      assert.deepEqual(readStamp(fx.dir), { version: '1.3.2', build: r2.build });
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.2', build: r2.build, killSW: false });
     });
   });
 
@@ -197,7 +198,7 @@ describe('stamp(): the rules of section 2.7', () => {
       const r = await stamp(fx.dir, '2.0.0', { release: true });
       assert.equal(r.status, 'written');
       assert.equal(r.build, first.build, 'the build did not change');
-      assert.deepEqual(readStamp(fx.dir), { version: '2.0.0', build: first.build });
+      assert.deepEqual(readStamp(fx.dir), { version: '2.0.0', build: first.build, killSW: false });
     });
   });
 
@@ -262,6 +263,50 @@ describe('stamp(): the rules of section 2.7', () => {
   });
 });
 
+describe('--kill-sw (v1.7.1)', () => {
+  test('renderStamp puts one line in version.json and none in src/version.js', () => {
+    const r = renderStamp({ version: '1.3.1', build: 'abcdef0123456789', killSW: true });
+    assert.equal(r['version.json'], '{\n  "version": "1.3.1",\n  "build": "abcdef0123456789",\n  "killSW": true\n}\n');
+    assert.equal(r['src/version.js'], renderStamp({ version: '1.3.1', build: 'abcdef0123456789' })['src/version.js']);
+  });
+
+  test('a stamp with it writes the line over an unchanged build (the version stays), and the next stamp without it takes it out', async () => {
+    await withFixture({}, async (fx) => {
+      const first = await stamp(fx.dir, '1.3.1');
+      const on = await stamp(fx.dir, '1.3.2', { killSW: true });
+      assert.deepEqual(on, { status: 'written', version: '1.3.1', build: first.build });
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: first.build, killSW: true });
+      assert.deepEqual(checkStamp(fx.dir), { ok: true, problems: [] });
+      assert.deepEqual(await stamp(fx.dir, '1.3.2', { killSW: true }), { status: 'unchanged', version: '1.3.1', build: first.build });
+      const off = await stamp(fx.dir, '1.3.2');
+      assert.equal(off.status, 'written');
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: first.build, killSW: false });
+    });
+  });
+
+  test('readStamp takes the line only as the stamp writes it, and only in version.json', async () => {
+    await withFixture({}, async (fx) => {
+      await stamp(fx.dir, '1.3.1', { killSW: true });
+      const json = fx.read('version.json').toString();
+      for (const bad of [json.replace('true', 'false'), json.replace('true', '"true"'), json.replace(',\n  "killSW": true', ',\n  "killsw": true')]) {
+        fx.write('version.json', bad);
+        assert.match(readStamp(fx.dir).problem, /version\.json is not in the stamp's format/, bad);
+      }
+    });
+  });
+
+  test('the command line takes it with a version and refuses it with --check', async () => {
+    await withFixture({}, async (fx) => {
+      const w = await fx.cli(['1.3.1', '--kill-sw']);
+      assert.equal(w.code, 0, w.stderr);
+      assert.ok(fx.read('version.json').toString().includes('"killSW": true'));
+      const bad = await fx.cli(['--check', '--kill-sw']);
+      assert.equal(bad.code, 2, bad.stderr);
+      assert.match(bad.stderr, /--check takes no --kill-sw/);
+    });
+  });
+});
+
 describe('checkStamp()', () => {
   test('the placeholder fails, by name', async () => {
     await withFixture({}, (fx) => {
@@ -319,7 +364,7 @@ describe('checkStamp()', () => {
 
   test('readStamp tells a problem for a missing file and never reads a stale module cache', async () => {
     await withFixture({}, async (fx) => {
-      assert.deepEqual(readStamp(fx.dir), { version: '0.0.0', build: PLACEHOLDER_BUILD });
+      assert.deepEqual(readStamp(fx.dir), { version: '0.0.0', build: PLACEHOLDER_BUILD, killSW: false });
       await stamp(fx.dir, '1.3.1');
       assert.equal(readStamp(fx.dir).version, '1.3.1', 'the same process sees what was written');
       fs.rmSync(path.join(fx.dir, 'src', 'version.js'));

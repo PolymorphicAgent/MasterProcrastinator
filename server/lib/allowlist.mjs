@@ -104,3 +104,11 @@ export function listSiteFiles(root) {
   }
   return out.sort();
 }
+
+/**
+ * The files the service worker keeps (v1.7.1): every shipped file but sw.js itself, version.json (always asked of the server) and
+ * classic's v1/ (network only). Licenses and unused icons included: one definition of "shipped".
+ */
+export function precacheFiles(root) {
+  return listSiteFiles(root).filter((p) => p !== 'sw.js' && p !== 'version.json' && !p.startsWith('v1/'));
+}
