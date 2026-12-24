@@ -213,6 +213,7 @@ describe('a stamped copy', () => {
     await withServer({ dev: true, script }, async (srv) => {
       assert.equal((await request(srv, '/sw.js')).text, TOMBSTONE_JS);
       for (const rel of ['version.json', 'src/version.js']) assert.ok((await request(srv, `/${rel}`)).body.equals(read(root, rel)), rel);
+      assert.equal(srv.stderr(), '', 'a root without a worker is no error');
     });
   });
 
