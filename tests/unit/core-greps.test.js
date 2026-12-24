@@ -92,6 +92,7 @@
 //             is `pointermove`, `touchstart`, `touchmove`, `touchend`, `touchcancel`, `dragstart`, `dragenter`, `dragover`, `dragleave`, `dragend` or
 //             `draggable`, no `.scrollBy(` call and no `.draggable` property (comment-stripped code). `pointerdown`, `pointerup`, `pointercancel` and
 //             `drop` stay allowed. The engine file exists and holds `'pointermove'`, so the rule is not vacuous (checked below). v1.3.5 also lists the engine in PREVIEW_FILES.
+//             v1.6.0 names one exception: `'pointermove'`, and nothing else of the list, in src/ui/settings/shadow-picker.js (it follows the pointer over its own dot).
 //   list      (v1.3.6, brief "Changed, unit") every list write is a store operation with an Undo: no `mutateTasks(` call (by name or `x['mutateTasks'](`)
 //             in src/ui/. Over the eight files of the list (src/ui/{list,list-model,card,actions,searchbar,sort,md-dom}.js and src/theme/usercolor.js, which
 //             are also in PREVIEW_FILES): no `setAttribute('style'`, no `.cssText`, no `setAttribute('href'` or `setAttribute('src'`, a `.href =` assignment
@@ -749,6 +750,8 @@ function threeUses(sources) {
 
 /** The one file that may name the move, touch and HTML5 drag events, or call `scrollBy` (v1.3.5). */
 const POINTER_FILE = 'src/ui/pointer-drag.js';
+/** v1.6.0 (item 7): the one other file that may name `pointermove`, and only that: the theme editor's shadow picker, on its own svg. */
+const SHADOW_FILE = 'src/ui/settings/shadow-picker.js';
 /** A literal whose whole text is one of these names an event or an attribute that only the engine may use. */
 const POINTER_TEXTS = new Set(['pointermove', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'dragstart', 'dragenter', 'dragover', 'dragleave', 'dragend', 'draggable']);
 
@@ -759,7 +762,7 @@ function dragUses(sources) {
     if (file === POINTER_FILE) continue;
     const code = stripComments(text);
     for (const lit of literalTexts(code)) {
-      if (POINTER_TEXTS.has(lit)) found.push({ file, rule: 'literal', text: lit });
+      if (POINTER_TEXTS.has(lit) && !(lit === 'pointermove' && file === SHADOW_FILE)) found.push({ file, rule: 'literal', text: lit });
     }
     for (const m of code.matchAll(/\.\s*scrollBy\s*\(|\[\s*(['"`])scrollBy\1\s*\]\s*\(/g)) found.push({ file, rule: 'scrollBy', text: m[0] });
     for (const m of code.matchAll(/\.\s*draggable\b/g)) found.push({ file, rule: 'draggable property', text: m[0] });
@@ -767,7 +770,7 @@ function dragUses(sources) {
   return found;
 }
 
-describe('pointer: only src/ui/pointer-drag.js names the move, touch and HTML5 drag events or calls scrollBy (v1.3.5, brief item 15)', () => {
+describe('pointer: only src/ui/pointer-drag.js names the move, touch and HTML5 drag events or calls scrollBy (v1.3.5, brief item 15; one exception, v1.6.0)', () => {
   test('the real tree: no other file does', () => {
     assert.deepEqual(dragUses(readSources()), []);
   });
@@ -805,6 +808,27 @@ describe('pointer: only src/ui/pointer-drag.js names the move, touch and HTML5 d
     assert.deepEqual(dragUses({ 'src/ui/x.js': 'box\n  .scrollBy({ top: 5 });' }).map((u) => u.rule), ['scrollBy']);
     assert.deepEqual(dragUses({ 'src/ui/x.js': "win['scrollBy'](0, 5);" }).map((u) => u.rule), ['scrollBy']);
     assert.deepEqual(dragUses({ 'src/ui/x.js': 'win?.scrollBy(0, 5);' }).map((u) => u.rule), ['scrollBy']);
+  });
+
+  test("the real tree: the shadow picker exists and holds 'pointermove' (the v1.6.0 exception is not vacuous)", () => {
+    const sources = readSources();
+    assert.ok(Object.hasOwn(sources, SHADOW_FILE), SHADOW_FILE);
+    assert.ok(literalTexts(stripComments(sources[SHADOW_FILE])).includes('pointermove'), `${SHADOW_FILE} holds 'pointermove'`);
+    // and the rule sees it: the same file under another name is found
+    assert.deepEqual(dragUses({ 'src/ui/elsewhere.js': sources[SHADOW_FILE] }).map((u) => u.text), ['pointermove']);
+  });
+
+  test("planted: the shadow picker's exception is 'pointermove' in that one file and nothing else (v1.6.0)", () => {
+    const move = "svg.addEventListener('pointermove', f);";
+    assert.deepEqual(dragUses({ [SHADOW_FILE]: move }), []);
+    for (const file of ['src/ui/settings/theme-editor.js', 'src/ui/settings/appearance.js', 'src/ui/shadow-picker.js']) {
+      assert.deepEqual(dragUses({ [file]: move }), [{ file, rule: 'literal', text: 'pointermove' }], file);
+    }
+    assert.deepEqual(dragUses({ [SHADOW_FILE]: "svg.addEventListener('touchmove', f);" }), [{ file: SHADOW_FILE, rule: 'literal', text: 'touchmove' }]);
+    for (const name of [...POINTER_TEXTS].filter((n) => n !== 'pointermove')) {
+      assert.deepEqual(dragUses({ [SHADOW_FILE]: `a.addEventListener('${name}', f);` }).map((u) => u.text), [name], name);
+    }
+    assert.deepEqual(dragUses({ [SHADOW_FILE]: 'window.scrollBy(0, 5); el.draggable = true;' }).map((u) => u.rule), ['scrollBy', 'draggable property']);
   });
 
   test('planted: the pointer events the menus and the range use, a comment, an identifier, other texts and `drop` pass', () => {
