@@ -13,7 +13,7 @@
 //   UP2   no outdated gate in `processDueDeletes` or in `recomputeProtected`
 //   UP3   the tick runs its maintenance before the check answers
 //   UP4   any verdict but `same` marks the tab; the tick makes no check
-//   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file)
+//   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file); no gate in `processDueDeletes` or `dailyStep`
 //   UP5b  the same, and classic then deletes the file
 //   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; no focus move under a toast; the prompt moves into an open dialog; ✕ doesn't give the focus back
 //   UP7   `store.idle` not awaited
@@ -357,19 +357,16 @@ const EXPORT_WITH_FILE = JSON.stringify({
 test('UP5. an outdated tab beside a current one: its edit, import and deleted backup land, it unprotects nothing and leaves the maintenance to the current one', async ({ page, context }, testInfo) => {
   desktopOnly(testInfo);
   await serveVersion(context);
-  // f_orphan02 is due between the first tick and the one after the Reload
+  // f_orphan01 is due at the outdated tab's first tick, f_orphan02 between the current tab's tick and the one after the Reload
   await seedWithBackup(page, (start) => [
     { id: 'f_orphan01', notBefore: start.getTime() + 5 * 60 * 1000 },
-    { id: 'f_orphan02', notBefore: start.getTime() + 30 * 60 * 1000 },
+    { id: 'f_orphan02', notBefore: start.getTime() + 45 * 60 * 1000 },
   ]);
   const A = page;
-  await openReady(A);
-  const B = await context.newPage();
-  const readyB = await openReady(B);
+  const readyFirst = await openReady(A);
   const mine = await serveVersion(A, 'other'); // a page's route comes before the context's: only A is told of another build
   await focusCheck(A);
   expect(await outdatedOf(A)).toBe(true);
-  expect(await outdatedOf(B)).toBe(false);
 
   const before = await protectedIds(A);
   expect(before).toContain('f_onlybackup');
@@ -383,21 +380,30 @@ test('UP5. an outdated tab beside a current one: its edit, import and deleted ba
   await storeIdle(A);
   await deleteDailyBackup(A);
 
-  // all three landed, for the other tab too, and nothing lost its protection
+  // the outdated tab's tick, alone, with a daily to take and a file to delete: it does neither
+  await A.clock.runFor(10_000); // the shadow of A's last write is taken before the log starts
+  await storeIdle(A);
+  await logOps(A);
+  await runToTick(A, readyFirst);
+  expect(await opsOf(A), 'the outdated tab does neither').toEqual([]);
+  expect(await backupIds(A, 'daily'), 'no daily yet').toEqual([]);
+  expect(await fileIds(A), 'the due file is still there').toContain('f_orphan01');
+  expect(await queuedIds(A)).toContain('f_onlybackup');
+  expect(await protectedIds(A), 'nothing lost its protection').toEqual(expect.arrayContaining(before));
+
+  // all three landed, for another tab too
+  const B = await context.newPage();
+  const readyB = await openReady(B);
+  expect(await outdatedOf(B)).toBe(false);
   await expect.poll(() => titlesOf(B)).toEqual(expect.arrayContaining(['Edited in the outdated tab', 'Imported with a file']));
   const imported = (await jsonKey(B, 'hw.tasks')).find((t) => t.id === 't_imported');
   expect(await fileIds(B), 'the imported file\'s record is there').toContain(imported.attachments[0].id);
-  expect(await queuedIds(A)).toContain('f_onlybackup');
-  expect(await protectedIds(A)).toEqual(expect.arrayContaining(before));
 
-  await A.clock.runFor(10_000); // the shadow of A's last write is taken before the log starts
-  await storeIdle(A);
-  await storeIdle(B);
-  await logOps(A);
+  // the current tab, at its load or its tick, does what the outdated one left
   await runToTick(B, readyB, [A, B]);
   await expect.poll(async () => (await backupIds(B, 'daily')).length, 'the current tab takes the daily').toBe(1);
   await expect.poll(() => fileIds(B), 'and deletes the due file').not.toContain('f_orphan01');
-  expect(await opsOf(A), 'the outdated tab did neither').toEqual([]);
+  expect(await opsOf(A), 'still nothing from the outdated tab').toEqual([]);
   expect(await fileIds(B)).toEqual(expect.arrayContaining(['f_orphan02', 'f_onlybackup']));
 
   // after Reload the first tab does its maintenance again, alone
