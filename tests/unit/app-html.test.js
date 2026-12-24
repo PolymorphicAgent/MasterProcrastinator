@@ -115,7 +115,7 @@ describe('index.html, the new app', () => {
     const html = read().split(classicFooterSpan()).join('');
     const refs = htmlReferences(html);
     for (const r of [
-      'img/favicon.ico', 'img/1920.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/boot/classic.js', 'src/main.js', 'v1/',
+      'img/favicon.ico', 'img/logo-140.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/boot/classic.js', 'src/main.js', 'v1/',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
       'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
@@ -202,7 +202,8 @@ describe('index.html, the new app', () => {
       html,
       /<h1 class="typing-title">Master Procrastinator<span class="glitch-layer" aria-hidden="true" translate="no">Master Procrastinator<\/span><\/h1>/,
     );
-    assert.match(html, /<img class="logo" src="img\/1920\.png" alt="" width="70" height="70" \/>/);
+    // Changes on purpose in v1.7.0 (item 7): the small logo, with the 280 px one for dense screens; the box is the same.
+    assert.ok(html.includes('<img class="logo" src="img/logo-140.png" srcset="img/logo-140.png 2x, img/logo-280.png 4x" alt="" width="70" height="70" />'));
     assert.match(html, /<button type="button" id="new-button" class="primary-btn" aria-label="New task">＋ New <kbd>N<\/kbd><\/button>/);
     assert.match(html, /<aside class="rail rail-wide" aria-label="Upcoming events"><\/aside>/);
     assert.match(html, /<div id="app" class="app" data-view="list">/);

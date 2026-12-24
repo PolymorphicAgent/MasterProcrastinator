@@ -2054,7 +2054,8 @@ describe('buildAbout', () => {
     const [head, details, md, title, classic] = root.children;
     assert.equal(head.className, 'about-head');
     const [img, who] = head.children;
-    assert.equal(img.src, 'img/1920.png');
+    assert.equal(img.src, 'img/logo-140.png'); // changes on purpose in v1.7.0 (item 7)
+    assert.equal(img.srcset, 'img/logo-140.png 2x, img/logo-280.png 4x');
     assert.equal(img.alt, '');
     assert.equal(img.width, 56);
     assert.equal(img.height, 56);

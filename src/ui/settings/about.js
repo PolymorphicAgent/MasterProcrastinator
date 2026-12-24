@@ -127,7 +127,8 @@ export async function buildAbout(doc, options) {
 
     const head = el(doc, 'div', 'about-head');
     const logo = doc.createElement('img');
-    logo.src = 'img/1920.png';
+    logo.src = 'img/logo-140.png';
+    logo.srcset = 'img/logo-140.png 2x, img/logo-280.png 4x';
     logo.alt = '';
     logo.width = 56;
     logo.height = 56;
