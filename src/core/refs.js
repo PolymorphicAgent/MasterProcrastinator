@@ -12,6 +12,8 @@
 //     `queueFileDeletes`.
 //   - The processor `processDueDeletes` (classic's `runDueDeletes` rule for rule, plus v2's holders) and `runFileMaintenance`, which is
 //     what the load and the 20-minute tick call.
+//   - `isOutdated(env)` (v1.7.0): the store's outdated flag. An outdated tab (another build is deployed) deletes no queued file and never
+//     shrinks `mp.protectedFiles`. The flag can come at any time, so it is read at each use, in the synchronous step of what it stops.
 //
 // It is the one module that writes `mp.pendingDeletes` and `mp.protectedFiles` (the grep of tests/unit/core-greps.test.js), through the
 // local adapter it is given. Every function that reads or writes under the `mp.tasks` lock is an in-lock function: it takes the token of
@@ -72,8 +74,16 @@ function failure(err, extra = {}) {
 const isLocal = (l) => l !== null && typeof l === 'object' && ['get', 'set', 'remove', 'keys'].every((m) => typeof l[m] === 'function');
 
 /**
- * Every in-lock function starts here: a live token, an env of the shape `{ local, files }`, and a token made for the file store's mode.
- * Exported for backups.js.
+ * Is the tab of this env outdated (v1.7.0)? `env.outdated` is a function because an env outlives an `await`: call this at each use and never
+ * keep its answer over an `await`. An env without it is not outdated.
+ */
+export function isOutdated(env) {
+  return typeof env.outdated === 'function' && env.outdated() === true;
+}
+
+/**
+ * Every in-lock function starts here: a live token, an env of the shape `{ local, files, outdated? }`, and a token made for the file store's
+ * mode. Exported for backups.js.
  */
 export function assertEnv(held, env, fnName) {
   assertHeld(held, fnName);
@@ -83,6 +93,7 @@ export function assertEnv(held, env, fnName) {
     if (env.files === undefined || typeof env.files !== 'object') throw fail(fnName, 'env.files must be a file store or null');
     if (held.mode !== env.files.mode) throw fail(fnName, 'the lock token was made for another mode than env.files');
   }
+  if (env.outdated !== undefined && typeof env.outdated !== 'function') throw fail(fnName, 'env.outdated must be a function');
 }
 
 function checkOptions(fnName, options) {
@@ -227,7 +238,7 @@ const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i
 /**
  * Recompute `mp.protectedFiles` from every holder (in-lock). The backups are read first (the only awaits); then, in one synchronous step,
  * the stored set, `hw.tasks`, `mp.tiles` and `mp.settings` are read and the set is computed and written. A view that is complete (every
- * holder readable, the file store available) may shrink the set; an incomplete one, or `mayShrink: false`, only adds. An unreadable stored
+ * holder readable, the file store available) may shrink the set; an incomplete one, `mayShrink: false` or an outdated tab only adds. An unreadable stored
  * value is replaced only by a complete view with `mayShrink`; otherwise nothing is written (every processor stops on it: it protects every
  * file). Result `{ status: 'written' | 'noop' | 'failed', complete, ids, unreadable?, cause?, error? }`.
  */
@@ -259,7 +270,7 @@ export async function recomputeProtected(held, env, options = {}) {
   const stored = readProtected(storedRaw);
 
   const isComplete = backups.complete && tasks.complete && tiles.complete && settings.complete;
-  const keepStored = !isComplete || !mayShrink;
+  const keepStored = !isComplete || !mayShrink || isOutdated(env);
   const next = sortedUnique([...tiles.ids, ...settings.ids, ...backups.ids, ...tasks.ids, ...(keepStored ? stored.ids : [])]);
 
   if (!stored.ok && keepStored) return { status: 'noop', complete: isComplete, ids: next, unreadable: true };
@@ -455,11 +466,12 @@ function outcome(state, stopped, queueWrite, dropped, error) {
 }
 
 /**
- * Delete the files of every due queue entry that nothing holds (in-lock). Classic's `runDueDeletes` rule for rule, plus v2's holders:
+ * Delete the files of every due queue entry that nothing holds (in-lock). An outdated tab deletes none (`outdated`, v1.7.0): it stops before
+ * it reads anything, or, when the flag comes during a run, before the next entry. Classic's `runDueDeletes` rule for rule, plus v2's holders:
  *   1. `files` null: stop `unavailable`. 2. Read the queue; nothing due and nothing ill-formed: done; a queue that can't be planned (an
  *   ill-formed entry nested too deeply to print) stops the run: `queue`, with the error and no end write. 3. Read the backups as holders; an
  *   incomplete view stops the run (`backups`) before any delete. A stop in 1 or 3 writes nothing.
- *   4. For each due entry, in one synchronous step from the reads to the start of the delete: the token (`lock`), `mayContinue()`
+ *   4. For each due entry, in one synchronous step from the reads to the start of the delete: the token (`lock`), the flag, `mayContinue()`
  *   (`caller`), `hw.tasks` readable (`tasks`) and sealed (`seal`), the marker not within 24 h of now (`marker`), `mp.protectedFiles`
  *   readable (`protected`), `mp.tiles` and `mp.settings` complete (`tiles`, `settings`), the queue readable (`queue`); then the entry is
  *   done with no delete when a holder holds its id or the queue holds a later entry for it, else `files.delete(id)` is awaited (a failure
@@ -472,6 +484,7 @@ export async function processDueDeletes(held, env, options = {}) {
   const { mayContinue = () => true } = checkOptions('processDueDeletes', options);
   if (typeof mayContinue !== 'function') throw fail('processDueDeletes', 'options.mayContinue must be a function');
   const state = { deleted: [], done: [] };
+  if (isOutdated(env)) return outcome(state, 'outdated', 'noop', 0); // the queue stays for a tab of the current build
 
   // 1. The file store.
   if (env.files === null) return outcome(state, 'unavailable', 'noop', 0);
@@ -510,6 +523,10 @@ export async function processDueDeletes(held, env, options = {}) {
     // From here to the start of files.delete nothing is awaited: the checks and the delete's transaction share one task.
     if (!isHeld(held)) {
       stopped = 'lock';
+      break;
+    }
+    if (isOutdated(env)) {
+      stopped = 'outdated';
       break;
     }
     if (!mayContinue()) {
@@ -598,7 +615,7 @@ function readStep(local, seen) {
 /**
  * The maintenance the load and the 20-minute tick run: under the `mp.tasks` lock (`mode` and `locks` as `withTasksLock` takes them),
  * `recomputeProtected` and then `processDueDeletes` (whatever the recompute's status: the processor re-reads every holder per entry and
- * stops on what it can't read). Resolves `{ protect, process }`. `mayShrink: false` is an outdated tab's recompute; `mayContinue` stands the
+ * stops on what it can't read). Resolves `{ protect, process }`. In an outdated tab it is a recompute that only adds; `mayContinue` stands the
  * processor down while the store decides a seal mismatch. The lock is requested with `local: env.local` (v1.2.3), so every read of the two
  * functions follows `withTasksLock`'s fresh-read check; a `StaleReadError` rejects it as it is (nothing ran, nothing was written).
  */

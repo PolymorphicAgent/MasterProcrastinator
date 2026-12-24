@@ -9,6 +9,7 @@
 //     `prerelease` or `daily`, and none for an empty profile, which takes no `prerelease` either); and the pressure
 //     roll-off for a quota failure of the last two, recorded in `mp.lastRollOff` before its first deletion and at most once per build.
 //     `pre2` is a hard gate (a failure is `{ ok: false, notice }` and the store opens read-only); the other two are soft (the load continues, the failure is a `failures` entry the store shows once).
+//     In an outdated tab (v1.7.0) `prerelease`, `daily` and the roll-off don't run, and the build keys stay: the next load does them.
 //   - The `migrate` hook: `hw.schema` `'2'` (only once `pre2` exists or the profile is empty).
 //   - `dailyTick(store, fl)` and `fl.daily(held, env)`; `lastRun()` (what each hook last did, for tests and the harness); and the pure
 //     rules `isRollback`, `dailyDue`, `rollOffCandidates`, `readRollOff`, `backupCause` and `isEmptyProfile` (the one definition of an empty
@@ -28,7 +29,7 @@
 import { ReadOnlyError, isHeld } from './adapters.js';
 import { createBackup, isBackedUpKey, listBackups, removeBackups } from './backups.js';
 import { parseBackupId } from './ids.js';
-import { assertEnv, recomputeProtected } from './refs.js';
+import { assertEnv, isOutdated, recomputeProtected } from './refs.js';
 import { KEYS, isObj, parseJSON } from './schema.js';
 import { compareVersions, isVersion } from './semver.js';
 import { localDate } from './time.js';
@@ -194,11 +195,13 @@ const NEWER = () => Object.freeze({ ok: false, notice: Object.freeze({ kind: 'sc
 
 /**
  * The pressure roll-off of item 14 for the failed `createBackup` of `kind` (in-lock). `{ ran: false }` (no roll-off: the failure stays; `dead`
- * when the token died) or `{ ran: true, removed, result }`, `result` the retry's `written` result or `{ status: 'failed', cause }`.
+ * when the token died) or `{ ran: true, removed, result }`, `result` the retry's `written` result or `{ status: 'failed', cause }`. An outdated
+ * tab runs none, and a tab that becomes outdated during one ends it before the next record.
  */
 async function rollOff(held, env, ctx, kind, first) {
   const { local } = env;
   if (!isHeld(held)) return { ran: false, dead: true };
+  if (isOutdated(env)) return { ran: false };
   // 1. The record, read fresh in this step's own synchronous step.
   let raw = null;
   try {
@@ -211,7 +214,7 @@ async function rollOff(held, env, ctx, kind, first) {
   // 2. The metadata.
   const listing = await listBackups(env);
   if (!isHeld(held)) return { ran: false, dead: true };
-  if (!listing.complete) return { ran: false };
+  if (!listing.complete || isOutdated(env)) return { ran: false }; // read again: the write of step 4 is in this synchronous step
   // 3. The candidates.
   const candidates = rollOffCandidates(listing.backups, kind, Date.now());
   if (candidates.length === 0) return { ran: false };
@@ -226,6 +229,7 @@ async function rollOff(held, env, ctx, kind, first) {
   const removed = [];
   let result = { status: 'failed', cause: backupCause(first) };
   for (const id of candidates) {
+    if (isOutdated(env)) break;
     const rm = await removeBackups(held, env, [id]);
     if (!isHeld(held)) return { ran: true, removed, result: { status: 'failed', cause: 'lock' } };
     if (rm.status === 'failed') break;
@@ -262,11 +266,13 @@ async function attempt(held, env, ctx, kind) {
 }
 
 /**
- * The `daily` step on the listing of the hold (the hook's, or the tick's own): `{ status: 'skipped' }` for an empty profile (nothing to back up),
+ * The `daily` step on the listing of the hold (the hook's, or the tick's own): `{ status: 'skipped' }` in an outdated tab (v1.7.0; no notice:
+ * the next load or a current tab takes it) and for an empty profile (nothing to back up),
  * `{ status: 'unknown', cause }` for a listing that failed, `{ status: 'not-due' }`, `{ status: 'written', id, rollOff }` or `{ status: 'failed', cause, rollOff }` (`cause: 'lock'` for a dead token,
  * which is not a backup cause).
  */
 async function dailyStep(held, env, ctx, listing) {
+  if (isOutdated(env)) return { status: 'skipped' };
   // An empty profile takes no daily, on the load and on the tick alike (D4-3 and C4-5: the one definition, `emptyNow`).
   if (emptyNow(env.local)) return { status: 'skipped' };
   if (!listing.ok) return { status: 'unknown', cause: listing.cause };
@@ -363,7 +369,7 @@ export function createFirstLoad(options) {
 
     const failures = [];
     // 4. prerelease (pre2 counts as that build's).
-    if (!wrote) {
+    if (!wrote && !isOutdated(env)) { // outdated: 'skipped', and the build keys stay, so the next load takes it
       if (B === build) {
         out.prerelease = 'current';
       } else if (isRollback(app, V)) {
