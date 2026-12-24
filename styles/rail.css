@@ -1,0 +1,265 @@
+/* The rail and the block below 1200 px (F3 · Rail; roadmap §7 v1.5.3, item 4), over the DOM of src/ui/rail.js. Theme variables only: a row and a dot take their
+   color from the --c that src/theme/usercolor.js sets (--primary when the item has no color). No url().
+   From 1200 px the list and the rail are two fixed columns, centred together, in both views, so nothing in the shell moves at a switch or a load; the calendar
+   takes both and starts at the column's left edge. Below 1200 px layout.css' `.rail { display: none }` stands and the block is above the list. Both are hidden in
+   the calendar view. The 20 px is `.f-layout`'s gap.
+   Where it leaves F3:
+   - A row under the pointer has its small text in --text: on F3's 10% tint --muted is 4.40:1 in Coffee House with some colors.
+   - No `opacity` (F3's .85 on a box's note).
+   - A dot is 6 px (F3: 5) with a 1 px --muted ring inside it, so a dot of any color shows on its button; a finished one is --surface inside its ring. Four take
+     30 px and stay inside the button at 320 px and beside the rail's scrollbar.
+   newapp-contrast.test.js reads the tints below. */
+
+@media (min-width: 1200px) {
+  #app {
+    --rail: 300px;
+    --wide: calc(var(--col) + 20px + var(--rail));
+  }
+
+  .f-layout {
+    grid-template-columns: var(--col) var(--rail);
+  }
+
+  /* A rail higher than the window scrolls inside itself. The 120 px below it are the footer's (118 px from this width): at the page's end the grid the rail
+     sticks in stops above the footer and would push a taller rail up under the sticky header. In select mode the footer's bottom padding is the bulk bar's room
+     (layout.css), and 72 px is the rest of the footer. */
+  .rail {
+    display: block;
+    position: sticky;
+    top: 110px;
+    align-self: start;
+    max-height: calc(100vh - 110px - 120px);
+    overflow-y: auto;
+  }
+
+  body.selecting .rail {
+    max-height: calc(100vh - 110px - 72px - var(--bulk-room, 112px));
+  }
+
+  .rail-fold {
+    display: none;
+  }
+
+  #calendar {
+    justify-self: start;
+  }
+
+  /* The bulk bar stays centred under the column. */
+  .bulk {
+    left: calc(50% - (var(--rail) + 20px) / 2);
+  }
+}
+
+#app[data-view="calendar"] :is(.rail, .rail-fold) {
+  display: none;
+}
+
+/* ---------- the two boxes ---------- */
+.rail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-content: start;
+}
+
+.rcard {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--surface-2) 55%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.rcard h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.rcard h3 small {
+  margin-left: 4px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.rail-empty {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* The unreadable line takes the focus and fills the rail, whose `overflow: auto` would clip a ring outside the line: draw it inside. */
+.rail-body > .rail-empty:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ---------- an upcoming event's row ---------- */
+.ups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.up {
+  --c: var(--primary);
+  --on-c: var(--on-primary);
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px dashed var(--border);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.ups > li:last-child > .up {
+  border-bottom: 0;
+}
+
+/* Over base.css's `button:hover`, which would recolor the line and brighten the row. */
+.up:hover {
+  border-color: var(--border);
+  background: color-mix(in oklab, var(--c) 10%, transparent);
+  filter: none;
+}
+
+.up:hover small {
+  color: var(--text);
+}
+
+/* The date badge: the month on the item's color over the day, 14 + 24 px in the 38 px inside the border. */
+.up-date {
+  display: flex;
+  grid-row: span 2;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--c) 60%, var(--border));
+  border-radius: 12px;
+  background: var(--surface);
+  line-height: 1;
+}
+
+.up-date > span:first-child {
+  width: 100%;
+  background: var(--c);
+  color: var(--on-c);
+  font: 600 9px/14px var(--sans);
+  letter-spacing: .08em;
+  text-align: center;
+}
+
+.up-date > span:last-child {
+  color: var(--text);
+  font: 600 17px/24px var(--sans);
+}
+
+.up > b {
+  align-self: end;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.up > small {
+  align-self: start;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- this week's strip ---------- */
+.mw {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.mwd {
+  display: grid;
+  gap: 1px;
+  justify-items: center;
+  min-width: 0;
+  padding: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.mwd small {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.mwd b {
+  font-size: 14px;
+}
+
+.mwd.today {
+  border-color: var(--accent);
+}
+
+.mwd .dots {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+
+.mwd .dot {
+  --c: var(--primary);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+
+.mwd .dot.done {
+  background: var(--surface);
+}
+
+/* ---------- the block below 1200 px ---------- */
+/* `.b-acc` gives the look of Completed and Past (list.css); its 10 px above would add to the column's gap. The boxes inside have no frame. */
+.rail-fold {
+  margin-top: 0;
+}
+
+.rail-fold .rail-body {
+  padding: 0 12px 12px;
+}
+
+.rail-fold .rcard {
+  padding: 4px 4px 0;
+  border: 0;
+  background: transparent;
+}
+
+@media (forced-colors: active) {
+  .mwd.today {
+    padding: 5px 0;
+    border: 2px solid Highlight;
+  }
+
+  /* The dots are drawn with a background and a shadow: they keep them, with the system's colors for the tokens. */
+  .mwd .dot {
+    --muted: CanvasText;
+    --surface: Canvas;
+    forced-color-adjust: none;
+  }
+}

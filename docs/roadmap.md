@@ -1189,6 +1189,11 @@ item's types, v1.2.5). File references follow §4.12.
     or pen there. A live card's ⋯ has Move to date…, under any search or sort, which only sets a date; there are no arrow keys between days. A line under the calendar says
     items can be dragged or opened, unless nothing can be changed. While another tab is busy a moved item stays on its old day, and can't be moved again until it is saved.
   - At 960 px and narrower the seven days are stacked. On a phone, Month | Week and ‹ Today › take a second row under the title, in the month too.
+  - Rail (v1.5.3): from 1200 px it stands right of the list, below that it is a block above the list, closed at every load; both are hidden in Calendar view. Upcoming
+    events shows events only (today's, those of the seven days after, and one from yesterday still running; none dismissed or past), and "This week" is Monday to Sunday,
+    with up to four dots a day, finished ones hollow. A day opens Calendar › Week with that day outlined, and counts as choosing Calendar and Week. From 1200 px the list
+    stands left of the middle in both views and the calendar is 1080 px wide. The list's search, type filter and sort don't change the rail, nothing can be dragged onto
+    it, and it scrolls by itself when its events don't fit the window.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
@@ -1246,7 +1251,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 34 scenes x 3 widths of PNGs (1020; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 36 scenes x 3 widths of PNGs (1080; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2648,8 +2653,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - Keyboard alternative: "Move to date…" in the card menu.
   - A drag or "Move to date…" of an item whose inline files haven't moved (§4.4) is refused: the chip goes back to its
     day, and a toast gives the reason.
-- [ ] **v1.5.3 — F3 rail**
-  - **Status (2026-12-24 03:01 UTC):** reviewed (five minor findings: the focus after a resize below 1200 px with a dialog open, a hidden focus ring, a tall rail under the header at the page end, two test gaps; no fix loop, fixed in Finalize); finalizing (stamp 1.5.3, matrix 1080).
+- [x] **v1.5.3 — F3 rail**
   - At 1200 px and wider (A11, U9):
     - Upcoming events (the next 7 days);
     - the mini week strip, whose days open Calendar › Week on that day.
@@ -3425,7 +3429,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3460,7 +3464,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | A8 | Multi-select without "add" | v1.4.3 |
 | A9 | Calendar drag to reschedule | v1.5.2 (the drag and the card menu's Move to date…: done) |
 | A10 | Playwright dev tests | v1.1.0 |
-| A11 | Design: B, then F3 | v1.3.x, v1.5.3 |
+| A11 | Design: B, then F3 | v1.3.x, v1.5.3 (the rail: done) |
 | A12 | Classic 1.1 gets the choice to stay on 1.1 or move to the new app (2026-12-05, with D2; D26) | v1.1.4, v1.1.6 (notes), switch-over (v1.3.9: the `/v1/` patch, the boot script, About's switch: done), v1.8.2 |
 
 **UI notes (U)**
@@ -3475,7 +3479,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
 | U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement: done) |
 | U8 | Ctrl+S exports everything | v1.3.8 (Ctrl+S, toolbar ⋯) |
-| U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail) |
+| U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail: done) |
 | U10 | Particle Amount is a drag bar; Max sets its bound | v1.3.4 |
 
 **Approved suggestions (S)**

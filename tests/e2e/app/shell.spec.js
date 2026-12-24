@@ -6,7 +6,9 @@
 //   1   the glitch span without aria-hidden (the heading's name doubles); the footer text changed; `.glitch-layer` without user-select
 //   2   events counted in x / y; completed items counted in Active; `render` not wired to the store's change event
 //   3   `--col: 760px` (mobile overflows); `.rail { display: block; }`; the 380 px title rule removed (320 px overflows);
-//       v1.5.0: `#calendar { width: var(--col) }` or without `justify-self: center`; (1) the switch moved after `.b-tools`
+//       v1.5.0: `#calendar { width: var(--col) }` or without `justify-self: center`; (1) the switch moved after `.b-tools`;
+//       v1.5.3: (1, 3) rail.css without its 1200 px block (the column alone, no rail); (1) the block open at load; (3) the tracks under `[data-view="list"]`
+//       (the column moves at the switch), `#calendar` without `justify-self: start` in the 1200 px block
 //   4   `.title-slot { width: 15ch; }`
 //   4b  the viewport bound dropped from --title-size (the title is wider than its slot at 150%)
 //   4c  the keyframe's `to { width: 21ch; }` back (Firefox and WebKit: the title is wider than the slot)
@@ -27,7 +29,7 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { classicPath } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
-import { addItem, firstLoadOf, noWebGL, pixelAt, RECORDED_BOXES, seedApp, seedSeen, showCalendar, taskDialog, untestable, waitBooted } from './support.js';
+import { addItem, firstLoadOf, noWebGL, pixelAt, rail, RECORDED_BOXES, seedApp, seedSeen, showCalendar, taskDialog, untestable, waitBooted } from './support.js';
 
 // v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
 // field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
@@ -127,7 +129,21 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
   // Changes on purpose in v1.3.8: the footer gains its third hint, "Ctrl+S export" (Ctrl+S exports from anywhere)
   await expect(page.locator('.app-footer .sub')).toHaveText('N new task • Ctrl+S export • Esc close');
 
-  expect(await page.locator('aside.rail').evaluate((el) => getComputedStyle(el).display)).toBe('none');
+  // Changes on purpose in v1.5.3: from 1200 px the rail stands right of the column; below that width it is hidden and the closed block stands above the list
+  const wide = page.viewportSize().width >= 1200;
+  const fold = page.locator('details.rail-fold');
+  expect(await page.locator('aside.rail').evaluate((el) => getComputedStyle(el).display)).toBe(wide ? 'block' : 'none');
+  if (wide) await expect(fold).toBeHidden();
+  else {
+    await expect(fold.locator(':scope > summary')).toHaveText('Upcoming events & this week');
+    await expect(fold).not.toHaveAttribute('open');
+    expect(await page.evaluate(() => document.querySelector('details.rail-fold').nextElementSibling.id), 'the block is right before the list').toBe('list');
+  }
+  const content = await rail(page);
+  await expect(content.getByRole('heading', { level: 3 })).toHaveText(['Upcoming events next 7 days', 'This week press a day to open it']);
+  await expect(content.getByText('No events in the next 7 days.', { exact: true })).toBeVisible();
+  await expect(content.locator('.mwd')).toHaveCount(7);
+  for (const day of await content.locator('.mwd').all()) await expect(day).toBeVisible();
 
   const glitch = page.locator('.glitch-layer');
   await expect(glitch).toHaveAttribute('translate', 'no');
@@ -221,20 +237,30 @@ async function columnMetrics(page) {
       scrollWidth: document.documentElement.scrollWidth,
       mainWidth: main.width,
       mainLeft: main.left,
+      mainRight: main.right,
       boxes,
       rail: getComputedStyle(document.querySelector('aside.rail')).display,
+      railLeft: document.querySelector('aside.rail').getBoundingClientRect().left,
+      railWidth: document.querySelector('aside.rail').getBoundingClientRect().width,
     };
   }, RECORDED_BOXES);
 }
 
-function expectColumn(m, label, viewportWidth) {
+// Changes on purpose in v1.5.3: from 1200 px the column and the 300 px rail, 20 px apart, are centred together, in both views (the rail itself only in the list).
+function expectColumn(m, label, viewportWidth, { calendar = false } = {}) {
+  const wide = viewportWidth >= 1200;
+  const together = m.mainWidth + (wide ? 320 : 0);
   // an emulated phone zooms out to fit a too-wide page and its innerWidth grows: the page must fit the viewport it was given
   expect(m.innerWidth, `${label}: the page grew the viewport (something is wider than the screen)`).toBe(viewportWidth);
   const want = Math.min(760, Math.max(300, 0.92 * m.innerWidth));
   expect(Math.abs(m.mainWidth - want), `${label}: .f-main is ${m.mainWidth}px, expected ${want}`).toBeLessThanOrEqual(1);
   expect(m.layoutWidth, `${label}: the layout box is the viewport less at most a 24 px gutter`).toBeGreaterThanOrEqual(m.clientWidth - 24);
-  expect(Math.abs(m.mainLeft - (m.layoutLeft + (m.layoutWidth - m.mainWidth) / 2)), `${label}: .f-main is centred in the layout box`).toBeLessThanOrEqual(1);
-  expect(m.rail, `${label}: the rail`).toBe('none');
+  expect(Math.abs(m.mainLeft - (m.layoutLeft + (m.layoutWidth - together) / 2)), `${label}: .f-main${wide ? ' and the rail are' : ' is'} centred in the layout box`).toBeLessThanOrEqual(1);
+  expect(m.rail, `${label}: the rail`).toBe(wide && !calendar ? 'block' : 'none');
+  if (wide && !calendar) {
+    expect(Math.abs(m.railLeft - (m.mainRight + 20)), `${label}: the rail is 20 px right of the column`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.railWidth - 300), `${label}: the rail is ${m.railWidth}px`).toBeLessThanOrEqual(1);
+  }
   expect(m.scrollWidth, `${label}: nothing overflows`).toBeLessThanOrEqual(m.innerWidth);
   for (const b of m.boxes) {
     expect(b.left, `${label}: ${b.selector}[${b.index}] left`).toBeGreaterThanOrEqual(-0.01);
@@ -243,28 +269,31 @@ function expectColumn(m, label, viewportWidth) {
 }
 
 // Changes on purpose in v1.5.0: the calendar alone is wider than the column (`--wide`: 1100 px, at most 94% of the viewport), centred under it.
+// Changes on purpose in v1.5.3: from 1200 px it is as wide as the column and the rail together and starts at the column's left edge.
 async function expectCalendarWidth(page, label) {
   const m = await page.evaluate(() => {
     const calendar = document.querySelector('#calendar').getBoundingClientRect();
     const main = document.querySelector('.f-main').getBoundingClientRect();
-    return { width: calendar.width, centre: calendar.left + calendar.width / 2, mainCentre: main.left + main.width / 2, inner: innerWidth };
+    return { width: calendar.width, left: calendar.left, mainWidth: main.width, mainLeft: main.left, inner: innerWidth };
   });
-  const want = Math.min(1100, 0.94 * m.inner);
+  const wide = m.inner >= 1200;
+  const want = wide ? m.mainWidth + 320 : Math.min(1100, 0.94 * m.inner);
   expect(Math.abs(m.width - want), `${label}: #calendar is ${m.width}px, expected ${want}`).toBeLessThanOrEqual(1);
-  expect(Math.abs(m.centre - m.mainCentre), `${label}: #calendar is centred under the column`).toBeLessThanOrEqual(1);
+  if (wide) expect(Math.abs(m.left - m.mainLeft), `${label}: #calendar starts at the column's left edge`).toBeLessThanOrEqual(1);
+  else expect(Math.abs((m.left + m.width / 2) - (m.mainLeft + m.mainWidth / 2)), `${label}: #calendar is centred under the column`).toBeLessThanOrEqual(1);
 }
 
 /** The column as it is in the list, then in the calendar (the header rows keep the same column), then back to the list. */
 async function expectColumnInBothViews(page, label, width) {
   expectColumn(await columnMetrics(page), label, width);
   await showCalendar(page);
-  expectColumn(await columnMetrics(page), `${label}, calendar`, width);
+  expectColumn(await columnMetrics(page), `${label}, calendar`, width, { calendar: true });
   await expectCalendarWidth(page, `${label}, calendar`);
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await expect(page.locator('#calendar')).toBeHidden();
 }
 
-test('3. the column: one width variable, centred, no rail, no overflow', async ({ page }, testInfo) => {
+test('3. the column: one width variable, centred, the rail beside it from 1200 px, no overflow', async ({ page }, testInfo) => {
   await openReady(page);
   await finishTyping(page); // the typed title is the widest thing in the header
   await expectColumnInBothViews(page, `${testInfo.project.name} viewport`, page.viewportSize().width);

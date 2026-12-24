@@ -1,5 +1,5 @@
 /* The layout of the new app (F3, roadmap §7 v1.3.2; O25, U9): one width variable drives the column, the rail is hidden
-   until v1.5.3, and the footer is the original's with shortcut hints. Theme variables only. */
+   below 1200 px (rail.css shows it from there), and the footer is the original's with shortcut hints. Theme variables only. */
 /* The particle background (v1.3.4): classic's canvas rule. z-index -1 puts the field above the body's propagated background
    and below every box; it takes no pointer event, so nothing under it is covered. */
 .particles {

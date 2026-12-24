@@ -13,7 +13,10 @@
 // Sunday first; the narrow flag compared in the week. v1.5.2's (the drag): no `li` class; the classes on the button; a grip on every chip; the targets of the grid
 // only; `canStart` always true; a drop's `from` read at the drop; the same day moved; a draw during a drag; no draw after it; a draw at every end; navigation, a
 // mode press, `hide`, a picked day or `destroy` leaving the drag on; no focus at the start, or one that scrolls; the chip moved by the drop itself; busy set only
-// by a draw, or not at creation; a grip that opens nothing; the hint on a read-only store, or out of the draw's signature.
+// by a draw, or not at creation; a grip that opens nothing; the hint on a read-only store, or out of the draw's signature. v1.5.3's (openWeek): the draw or the
+// step while hidden; the step inside `draw`, after its early return; the step at every show(); the outline out of the signature; an end of the outline missing
+// (‹ Today ›, Month | Week, the shown mode's button, hide); no `change` from Week when the control says month, or one at every open; this week chosen, not
+// followed; a drag left on; no focus, or one that scrolls; no scrolls, or in the other order; a heading without `tabindex`.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -634,11 +637,12 @@ describe('createMonth', () => {
 
   test('‹ Today › move the month, drop the picked day and follow again in today\'s month; hide and show keep both', () => {
     const m = mount({ narrow: true });
-    assert.deepEqual(m.month.state(), { shown: true, following: true, month: { year: 2026, month: 12 }, picked: null, mode: 'month', week: null });
+    // Changes on purpose in v1.5.3: state() gives the outlined day
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: { year: 2026, month: 12 }, picked: null, mode: 'month', week: null, highlight: null });
     m.dayButton('2026-12-23').click();
     m.next();
     assert.equal(m.title().textContent, 'January 2027');
-    assert.deepEqual(m.month.state(), { shown: true, following: false, month: { year: 2027, month: 1 }, picked: null, mode: 'month', week: null });
+    assert.deepEqual(m.month.state(), { shown: true, following: false, month: { year: 2027, month: 1 }, picked: null, mode: 'month', week: null, highlight: null });
     assert.equal(m.pressed()[0], m.dayButton('2027-01-01'));
     m.dayButton('2027-01-05').click();
     m.month.hide();
@@ -762,7 +766,8 @@ describe('createMonth', () => {
   test('destroy ends the subscriptions and listeners; later calls and presses do nothing', () => {
     const m = mount({ list: [task('a', { title: 'A' })] });
     assert.ok(Object.isFrozen(m.month));
-    assert.deepEqual(Object.keys(m.month), ['show', 'hide', 'refresh', 'state', 'destroy']);
+    // Changes on purpose in v1.5.3: openWeek
+    assert.deepEqual(Object.keys(m.month), ['show', 'hide', 'refresh', 'openWeek', 'state', 'destroy']);
     assert.ok(Object.isFrozen(m.month.state()));
     assert.equal(m.s.listenerCount(), 2);
     assert.equal(m.media.listenerCount(), 1);
@@ -797,7 +802,8 @@ describe('the week', () => {
     assert.equal(m.root.byTag('td').length, 0);
     assert.equal(m.one('cal-grid'), null);
     // Changes on purpose in v1.5.1: weeks start on Monday (the clock is at a Saturday)
-    assert.deepEqual(m.month.state(), { shown: true, following: true, month: null, picked: null, mode: 'week', week: '2026-12-14' });
+    // Changes on purpose in v1.5.3: state() gives the outlined day
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: null, picked: null, mode: 'week', week: '2026-12-14', highlight: null });
     assert.equal(m.title().textContent, 'Dec 14 – Dec 20');
     m.next();
     assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
@@ -1194,6 +1200,238 @@ describe('the week', () => {
     n.s.block('unreadable');
     assert.equal(n.row('A'), a);
     assert.equal(n.one('cal-empty'), null);
+  });
+});
+
+// ---------- openWeek (v1.5.3): the rail's way into a week ----------
+
+describe('openWeek', () => {
+  // today is Sat, Dec 19; Wed, Dec 23 is in the next week
+  const list = () => [task('a', { title: 'A', due: '2026-12-23' }), task('b', { title: 'B', due: '2026-12-19' })];
+  const hl = (m) => m.root.byClass('hl').map((li) => li.getAttribute('data-date'));
+  const h4 = (m, date) => m.day(date).byTag('h4')[0];
+  const kinds = (m) => m.scrolls.map((s) => s[0]);
+  /** The scrolls of one step: to the page's top, then the day into view. */
+  const assertStep = (m, date, from = 0) => {
+    assert.deepEqual(kinds(m).slice(from), ['scrollTo', 'scrollIntoView']);
+    assert.deepEqual(m.scrolls[from].slice(1), [0, 0]);
+    assert.equal(m.scrolls[from + 1][1], m.day(date), 'the day itself');
+    assert.deepEqual(m.scrolls[from + 1][2], { block: 'nearest' });
+  };
+
+  test('hidden, from Month: nothing drawn until show(), no month grid ever, then the week with its day outlined, focused and brought into view', () => {
+    const m = mount({ list: list(), show: false });
+    m.month.openWeek('2026-12-23');
+    assert.equal(m.root.byTag('td').length, 0);
+    assert.equal(m.one('week'), null);
+    assert.equal(m.s.reads, 0, 'no draw while hidden');
+    assert.deepEqual(m.control.calls, ['week']);
+    assert.deepEqual(m.scrolls, []);
+    assert.equal(m.focused(), m.doc.body);
+    m.month.show();
+    assert.ok(!m.built.includes('td'), 'the month grid was never built');
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
+    assert.deepEqual(hl(m), ['2026-12-23']);
+    assert.equal(m.day('2026-12-23').className, 'wday hl');
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: null, picked: null, mode: 'week', week: '2026-12-21', highlight: '2026-12-23' });
+    assert.equal(m.focused(), h4(m, '2026-12-23'));
+    assertStep(m, '2026-12-23');
+    assert.deepEqual(m.days().map((li) => li.byTag('h4')[0].getAttribute('tabindex')), Array(7).fill('-1'));
+    assert.deepEqual(m.one('seg').children.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
+    assert.deepEqual(m.navs().map((b) => b.getAttribute('aria-label')), ['Previous week', null, 'Next week']);
+  });
+
+  test('once: not at the next show() or refresh(), and hide() before show() drops the step and the outline', () => {
+    const m = mount({ list: list(), show: false });
+    m.month.openWeek('2026-12-23');
+    m.month.show();
+    assert.equal(m.scrolls.length, 2);
+    m.month.refresh();
+    m.month.show();
+    assert.equal(m.scrolls.length, 2, 'a second show() does it no more');
+    m.month.hide();
+    m.month.show();
+    assert.equal(m.scrolls.length, 2);
+    assert.deepEqual(hl(m), [], 'hide ended the outline, and show() drew it away');
+
+    const n = mount({ list: list(), show: false });
+    n.month.openWeek('2026-12-23');
+    n.month.hide();
+    n.month.show();
+    assert.deepEqual(n.scrolls, []);
+    assert.deepEqual(hl(n), []);
+    assert.equal(n.month.state().highlight, null);
+  });
+
+  test('shown, from Week: drawn at once; the heading takes the focus without scrolling, before the page scrolls; no change() when it says week', () => {
+    const m = mount({ list: list(), mode: 'week' });
+    const order = [];
+    const heading = h4(m, '2026-12-19');
+    const real = heading.focus.bind(heading);
+    heading.focus = (options) => { order.push(['focus', options]); real(options); order.push(...m.scrolls.map((s) => [s[0]])); };
+    m.month.openWeek('2026-12-19');
+    assert.deepEqual(order, [['focus', { preventScroll: true }]], 'the focus before any scroll');
+    assert.deepEqual(hl(m), ['2026-12-19']);
+    assert.equal(m.day('2026-12-19').className, 'wday today hl');
+    assert.equal(m.focused(), heading);
+    assertStep(m, '2026-12-19');
+    assert.deepEqual(m.control.calls, []);
+    m.month.openWeek('2026-12-30');
+    assert.equal(m.title().textContent, 'Dec 28 – Jan 3, 2027');
+    assert.deepEqual(hl(m), ['2026-12-30']);
+    assert.equal(m.focused(), h4(m, '2026-12-30'));
+    assert.deepEqual(m.control.calls, []);
+  });
+
+  test('from Week when the control says month (another tab chose Month): change() stores week again, once', () => {
+    const m = mount({ list: list(), mode: 'week' });
+    void m.control.change('month'); // the other tab's choice; this page stays in Week
+    m.control.calls.length = 0;
+    m.month.openWeek('2026-12-23');
+    assert.deepEqual(m.control.calls, ['week']);
+  });
+
+  test('shown, from Month: the week is drawn and stored once', () => {
+    const m = mount({ list: list() });
+    m.month.openWeek('2026-12-23');
+    assert.equal(m.one('cal-grid'), null);
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
+    assert.equal(m.focused(), h4(m, '2026-12-23'));
+    assert.deepEqual(m.control.calls, ['week']);
+  });
+
+  test('a write that fails says so, once', async () => {
+    const m = mount({ list: list(), result: { status: 'failed', cause: 'quota' } });
+    m.month.openWeek('2026-12-23');
+    await settle();
+    assert.deepEqual(m.toastTexts(), [MODE_NOT_SAVED]);
+  });
+
+  test('this week is followed (it moves on at Monday); another week stays', () => {
+    const m = mount({ show: false, mode: 'week' });
+    m.month.openWeek('2026-12-19'); // this week
+    mock.timers.setTime(at(2026, 12, 21));
+    m.month.show();
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27', 'it follows');
+    assert.equal(m.focused(), m.title(), 'the asked day is not in this week: the title');
+    assert.deepEqual(kinds(m), ['scrollTo']);
+
+    mock.timers.setTime(NOW);
+    const n = mount({ show: false, mode: 'week' });
+    n.month.openWeek('2026-12-30');
+    mock.timers.setTime(at(2026, 12, 21));
+    n.month.show();
+    assert.equal(n.title().textContent, 'Dec 28 – Jan 3, 2027', 'a chosen week stays');
+    mock.timers.setTime(NOW);
+    const chosen = mount({ mode: 'week' });
+    chosen.month.openWeek('2026-12-30');
+    chosen.month.openWeek('2026-12-19'); // back to this week: followed again
+    mock.timers.setTime(at(2026, 12, 21));
+    chosen.month.refresh();
+    assert.equal(chosen.title().textContent, 'Dec 21 – Dec 27');
+  });
+
+  test('the same day opened, hidden and opened again: the focus and scrolls happen again with no element touched', () => {
+    const m = mount({ list: list(), mode: 'week' });
+    m.month.openWeek('2026-12-23');
+    m.month.hide();
+    m.doc.activeElement = m.doc.body;
+    m.month.openWeek('2026-12-23');
+    const before = m.changes();
+    m.month.show();
+    assert.equal(m.changes(), before, 'the draw found nothing to change');
+    assert.equal(m.scrolls.length, 4);
+    assertStep(m, '2026-12-23', 2);
+    assert.equal(m.focused(), h4(m, '2026-12-23'));
+    assert.deepEqual(hl(m), ['2026-12-23']);
+    m.doc.activeElement = m.doc.body;
+    m.month.openWeek('2026-12-23'); // and while shown
+    assert.equal(m.changes(), before);
+    assert.equal(m.scrolls.length, 6);
+    assert.equal(m.focused(), h4(m, '2026-12-23'));
+  });
+
+  test('another day of the week that is drawn moves the outline', () => {
+    const m = mount({ list: list(), mode: 'week' });
+    m.month.openWeek('2026-12-16');
+    m.month.openWeek('2026-12-18');
+    assert.deepEqual(hl(m), ['2026-12-18']);
+    assert.equal(m.month.state().highlight, '2026-12-18');
+  });
+
+  test('the outline ends at ‹ Today ›, at a press of Week or Month, and when the calendar is left', () => {
+    const open = () => {
+      const m = mount({ list: list(), mode: 'week' });
+      m.month.openWeek('2026-12-19'); // this week: ‹ Today › from it change the model or not
+      assert.deepEqual(hl(m), ['2026-12-19']);
+      return m;
+    };
+    for (const press of ['prev', 'today', 'next']) {
+      const m = open();
+      m[press]();
+      assert.deepEqual(hl(m), [], press);
+      assert.equal(m.month.state().highlight, null, press);
+      m.today();
+      assert.deepEqual(hl(m), [], `${press}: it doesn't come back`);
+    }
+    const shownMode = open();
+    shownMode.weekButton().click(); // the shown mode: the model is the same, only the outline goes
+    assert.deepEqual(hl(shownMode), []);
+    assert.equal(shownMode.month.state().highlight, null);
+    assert.deepEqual(shownMode.control.calls, []);
+    const other = open();
+    other.monthButton().click();
+    assert.equal(other.month.state().highlight, null);
+    other.weekButton().click();
+    assert.deepEqual(hl(other), []);
+    const left = open();
+    left.month.hide();
+    assert.equal(left.month.state().highlight, null);
+    left.month.show();
+    assert.deepEqual(hl(left), []);
+  });
+
+  test('a store change, a midnight and a drag keep the outline', () => {
+    const m = mount({ list: list(), mode: 'week' });
+    m.month.openWeek('2026-12-18');
+    m.s.set([...list(), task('c', { title: 'C', due: '2026-12-18' })]);
+    assert.deepEqual(hl(m), ['2026-12-18']);
+    mock.timers.setTime(at(2026, 12, 20));
+    m.month.refresh();
+    assert.deepEqual(hl(m), ['2026-12-18']);
+    assert.equal(m.drag.start(m.row('C').parent), true);
+    m.drag.end();
+    assert.deepEqual(hl(m), ['2026-12-18']);
+  });
+
+  test('it ends a drag first', () => {
+    const m = mount({ list: list(), mode: 'week' });
+    m.drag.start(m.row('B').parent);
+    m.month.openWeek('2026-12-23');
+    assert.deepEqual([m.drag.cancelled, m.drag.phase], [1, 'idle']);
+    assert.notEqual(m.row('A'), null, 'and draws');
+  });
+
+  test('a day that is not there gives the title the focus: an unreadable list with no items', () => {
+    const m = mount({ mode: 'week', readOnly: 'unreadable', show: false });
+    m.month.openWeek('2026-12-23');
+    m.month.show();
+    assert.equal(m.focused(), m.title());
+    assert.deepEqual(kinds(m), ['scrollTo']);
+  });
+
+  test('a wrong date is a TypeError; after destroy() nothing happens', () => {
+    const m = mount({ list: list() });
+    for (const bad of [undefined, null, '', '2026-13-01', 'today', 20261223, new Date()]) {
+      assert.throws(() => m.month.openWeek(bad), /^TypeError: openWeek: date/, String(bad));
+    }
+    assert.deepEqual(m.control.calls, []);
+    m.month.destroy();
+    const before = m.changes();
+    m.month.openWeek('2026-12-23');
+    assert.equal(m.changes(), before);
+    assert.deepEqual(m.control.calls, []);
+    assert.deepEqual(m.scrolls, []);
   });
 });
 

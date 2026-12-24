@@ -1184,6 +1184,8 @@ export function calendarTokensOf(css) {
     today: part('.wday.today h4', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
     grip: part('.agenda .cal-grip', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
     hint: part('.cal-hint', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
+    // v1.5.3: the share of --primary-500 in the opened day's outline (the rest is --text)
+    hl: Number(part('.wday.hl:not([data-drop-target])', /outline:\s*2px solid color-mix\(in oklab, var\(--primary-500\) (\d+)%, var\(--text\)\)\s*;/)) / 100,
   });
 }
 
@@ -1212,6 +1214,10 @@ export function chipPairsOf(theme, tokens) {
   for (const [where, bg] of cells) out.push([`the picked day's ring (${tokens.ring}) on ${where}`, 3, c(tokens.ring), bg]);
   out.push([`the week's heading of today (${tokens.today}) on --surface`, 4.5, c(tokens.today), surface]);
   out.push([`the drag's hint (${tokens.hint}) on the panel`, 4.5, c(tokens.hint), over(c('--surface-2'), tokens.panel, c('--bg'))]);
+  // v1.5.3: the opened day's outline is inside its box, over --surface, with the panel outside
+  const outline = mixOklab(c('--primary-500'), tokens.hl, c('--text'));
+  out.push([`the opened day's outline on --surface`, 3, outline, surface]);
+  out.push([`the opened day's outline on the panel`, 3, outline, over(c('--surface-2'), tokens.panel, c('--bg'))]);
   return out;
 }
 
@@ -1227,14 +1233,15 @@ export function chipFailuresOf(themes, tokens) {
   return out;
 }
 
-describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
+describe('the calendar (v1.5.0, item 6; v1.5.1, item 5; v1.5.3, item 4)', () => {
   const tokensCss = readSheet('tokens.css');
   const presets = presetThemesOf(tokensCss);
   const modes = themesOf(tokensCss);
   const sheet = calendarTokensOf(readSheet('calendar.css'));
 
   test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8%, the picked day's ring and today's heading in the week are --accent, a row's grip --text and the hint --muted", () => {
-    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent', grip: '--text', hint: '--muted' });
+    // Changes on purpose in v1.5.3: the opened day's outline
+    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent', grip: '--text', hint: '--muted', hl: 0.6 });
   });
 
   test('the ten presets and both modes pass every calendar pair, for every item color', () => {
@@ -1243,8 +1250,16 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
     assert.deepEqual(chipFailuresOf(modes, sheet), []);
   });
 
-  test("each theme is judged on 88 pairs: five for each of 15 colors, nine on the three grounds, the ring twice, today's heading and the drag's hint", () => {
-    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 88);
+  // Changes on purpose in v1.5.3: the opened day's outline on two grounds
+  test("each theme is judged on 90 pairs: five for each of 15 colors, nine on the three grounds, the ring twice, today's heading, the drag's hint and the opened day twice", () => {
+    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 90);
+  });
+
+  test("planted: F3's plain --primary-500 outline of the opened day is under 3:1 in Midnight; a sheet without the mix throws", () => {
+    const f = chipFailuresOf(presets, { ...sheet, hl: 1 });
+    assert.ok(f.some((l) => l.startsWith("Midnight: the opened day's outline on --surface is 2.89:1")), f.join('\n'));
+    const css = readSheet('calendar.css');
+    assert.throws(() => calendarTokensOf(css.replace('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)')), /\.wday\.hl:not\(\[data-drop-target\]\) is not/);
   });
 
   test("planted: --muted on a chip's own 22% tint fails, and F3's --primary-500 ring is under 3:1 in Midnight", () => {
@@ -1283,5 +1298,107 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
     assert.throws(() => calendarTokensOf(css.replace('inset 0 0 0 2px var(--accent)', 'inset 0 0 0 2px #0f0')), /ring/);
     assert.throws(() => calendarTokensOf(css.replace('.cal-grid td.out:not([data-drop-target]) {', '.cal-grid td.away {')), /no rule for \.cal-grid td\.out/);
     assert.throws(() => calendarTokensOf(css.replace('.agenda .cal-grip {', '.agenda .cal-hold {')), /no rule for \.agenda \.cal-grip/);
+  });
+});
+
+// ---------- v1.5.3: the rail and the block (item 4) ----------
+
+/** The numbers of rail.css, or a throw when a rule is gone or not made of them (a changed rule is not judged on a stale number). */
+export function railTokensOf(css) {
+  const body = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^{}]*)\\}`).exec(css);
+    if (m === null) throw new Error(`no rule for ${selector}`);
+    return m[1];
+  };
+  const part = (selector, re) => {
+    const m = re.exec(body(selector));
+    if (m === null) throw new Error(`${selector} is not ${re.source}`);
+    return m[1];
+  };
+  return Object.freeze({
+    box: Number(part('.rcard', /background:\s*color-mix\(in oklab, var\(--surface-2\) (\d+)%, transparent\)\s*;/)) / 100,
+    hover: Number(part('.up:hover', /background:\s*color-mix\(in oklab, var\(--c\) (\d+)%, transparent\)\s*;/)) / 100,
+    hovered: part('.up:hover small', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
+    day: part('.mwd', /background:\s*var\((--[a-z0-9-]+)\)\s*;/),
+    ring: part('.mwd .dot', /box-shadow:\s*inset 0 0 0 1px var\((--[a-z0-9-]+)\)\s*;/),
+    today: part('.mwd.today', /border-color:\s*var\((--[a-z0-9-]+)\)\s*;/),
+  });
+}
+
+/**
+ * The rail's pairs for one theme: [label, ratio needed, foreground, background]. A box is --surface-2 at its alpha over --bg, in the rail and in the block (the
+ * block's own tint is the same, and its boxes have none); a hovered row is the item's color at the hover alpha over the box.
+ */
+export function railPairsOf(theme, tokens) {
+  const c = (name) => colorOf(theme, name);
+  const box = over(c('--surface-2'), tokens.box, c('--bg'));
+  const day = c(tokens.day);
+  const out = [
+    ['--text on a rail box', 4.5, c('--text'), box],
+    ['--muted on a rail box', 4.5, c('--muted'), box],
+    ['--focus ring on a rail box', 3, c('--focus'), box],
+    ['--focus ring on a day button', 3, c('--focus'), day],
+    ['--muted on a day button', 4.5, c('--muted'), day],
+    ['--text on a day button', 4.5, c('--text'), day],
+    [`a dot's ring (${tokens.ring}) on a day button`, 3, c(tokens.ring), day],
+    [`today's border (${tokens.today}) on a rail box`, 3, c(tokens.today), box],
+    [`today's border (${tokens.today}) on the day button`, 3, c(tokens.today), day],
+  ];
+  for (const color of [...CHIP_COLORS.map(hexOf), c('--primary')]) {
+    const label = `#${color.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    const tint = over(color, tokens.hover, box);
+    out.push([`--text on a row hovered in ${label}`, 4.5, c('--text'), tint]);
+    out.push([`a hovered row's small text (${tokens.hovered}) on ${label}`, 4.5, c(tokens.hovered), tint]);
+  }
+  return out;
+}
+
+/** The rail's pairs of the themes that miss their ratio, as strings. */
+export function railFailuresOf(themes, tokens) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of railPairsOf(theme, tokens)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the rail and the block (v1.5.3, item 4)', () => {
+  const tokensCss = readSheet('tokens.css');
+  const presets = presetThemesOf(tokensCss);
+  const sheet = railTokensOf(readSheet('rail.css'));
+
+  test("the sheet's numbers: a box 55%, a hover 10% with --text small text, a day on --surface, a --muted dot ring and an --accent today", () => {
+    assert.deepEqual({ ...sheet }, { box: 0.55, hover: 0.1, hovered: '--text', day: '--surface', ring: '--muted', today: '--accent' });
+  });
+
+  test('the ten presets and both modes pass every rail pair, for every item color', () => {
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(railFailuresOf(presets, sheet), []);
+    assert.deepEqual(railFailuresOf(themesOf(tokensCss), sheet), []);
+  });
+
+  test('each theme is judged on 39 pairs: nine on the boxes and the strip, two for each of 15 hover colors', () => {
+    for (const theme of Object.values(presets)) assert.equal(railPairsOf(theme, sheet).length, 39);
+  });
+
+  test("planted: a hovered row's small text left --muted is 4.40:1 in Coffee House; a --border ring and today fail; a heavy box and hover fail", () => {
+    const muted = railFailuresOf(presets, { ...sheet, hovered: '--muted' });
+    assert.ok(muted.some((l) => /^Coffee House: a hovered row's small text \(--muted\) on #[0-9a-f]{6} is 4\.40:1/.test(l)), muted.join('\n'));
+    const border = railFailuresOf(presets, { ...sheet, ring: '--border', today: '--border' });
+    assert.ok(border.some((l) => /a dot's ring \(--border\)/.test(l)), border.join('\n'));
+    assert.ok(border.some((l) => /today's border \(--border\)/.test(l)), border.join('\n'));
+    const heavy = railFailuresOf(presets, { ...sheet, hover: 0.6 });
+    assert.ok(heavy.some((l) => /--text on a row hovered in/.test(l)), heavy.join('\n'));
+  });
+
+  test('a sheet whose box, hover or dot is not made of tokens throws, so a changed rule is not judged on a stale number', () => {
+    const css = readSheet('rail.css');
+    assert.throws(() => railTokensOf(css.replace('var(--c) 10%, transparent', 'var(--c) 10%, var(--surface)')), /\.up:hover is not/);
+    assert.throws(() => railTokensOf(css.replace('.up:hover small {', '.up:hover em {')), /no rule for \.up:hover small/);
+    assert.throws(() => railTokensOf(css.replace('var(--surface-2) 55%, transparent', 'var(--surface-2) 55%, var(--bg)')), /\.rcard is not/);
   });
 });

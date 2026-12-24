@@ -29,7 +29,7 @@ import { readLocal } from '../../helpers/seed.js';
 import { spyLog } from '../classic/store-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  bar, cardOfApp, cardTitles, completedSummary, mixedList, noWebGL, openSelectList, plainItem, selectBoxOf, selectButton, selectCard, selectMode, seedApp, seedList, selectedTitles,
+  bar, cardOfApp, cardTitles, completedSummary, mixedList, noWebGL, openSelectList, plainItem, selectBoxOf, scrollToTop, selectButton, selectCard, selectMode, seedApp, seedList, selectedTitles,
   settingsWriteLog, shiftSelect, storeIdle, untestable, waitBooted,
 } from './support.js';
 import { STORAGE_SPY } from '../classic/store-support.js';
@@ -121,7 +121,9 @@ test('SL1. ☑ Select and ⋯ › Select items turn select mode on, Cancel, ⋯,
   await page.keyboard.press('Tab');
   await expect(b.complete, 'Tab from the toolbar reaches the bar before any card').toBeFocused();
   // (WebKit's Tab skips checkboxes, as Safari's does without Full Keyboard Access: its walk ends at Cancel)
-  for (const next of [b.move, b.color, b.remove, b.cancel, ...(browserName === 'webkit' ? [] : [selectBoxOf(page, 'Alpha')])]) {
+  // Changes on purpose in v1.5.3: below 1200 px the block above the list stays in select mode, and its summary is one more stop between the bar and the first card
+  const summary = page.viewportSize().width < 1200 ? [page.locator('details.rail-fold > summary')] : [];
+  for (const next of [b.move, b.color, b.remove, b.cancel, ...summary, ...(browserName === 'webkit' ? [] : [selectBoxOf(page, 'Alpha')])]) {
     await page.keyboard.press('Tab');
     await expect(next).toBeFocused();
   }
@@ -315,6 +317,7 @@ test('SL4. the selection holds only what is shown: a search drops what it hides 
   await expect(b.count).toHaveText(WORDS.selectedCount(3));
 
   // a search for Bravo hides Alpha and Charlie: they leave the selection
+  await scrollToTop(page); // v1.5.3: the block above the list
   await moreButton(page).click();
   await page.getByRole('menuitem', { name: /^Search tasks…/ }).click();
   const field = page.getByRole('searchbox', { name: 'Search tasks', exact: true });

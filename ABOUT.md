@@ -31,6 +31,8 @@ To keep opening the classic version in this browser, turn on **Always open class
 - **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week with a row for each item; both start their weeks on Monday. A chip or a row opens its item. ‹ **Today** › move by a month or a week, and overdue and undated items are listed below.
 - Drag an item to another day to change its date: its time stays, and the message has Undo. On a narrow page a finger drags a row by its **⋮⋮**; **Move to date…** on a card and the item's own dialog change the date without a drag.
 - The calendar shows every item, whatever the search, type filter or sort say. On a phone the month's chips are dots, and tapping a day lists it under the month; on a narrow page the week's days stand under each other. The page remembers List or Calendar, and Month or Week.
+- Beside the list (from 1200 pixels wide), or in **Upcoming events & this week** above it, are the events of today and the next 7 days, and this week, Monday to Sunday. An event opens from there, and a day opens its week in the calendar.
+- A day pressed there is outlined in the week. The search, type filter and sort don't change what is listed.
 
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.

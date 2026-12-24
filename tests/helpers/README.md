@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1020 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1080 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1131,6 +1131,11 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   nothing autoscrolls under a held pointer. Unit side: `createFakeUiDom({ live: true })` also answers `querySelectorAll` of one `[attr]` presence selector, in document
   order (any other selector gives `[]`), which the calendar's drag targets need; a `createMonth` test passes a fake `drag` and `reschedule` (the fake window has no `Element`,
   so the real engine throws there).
+- **The rail's helpers (v1.5.3).** In `tests/e2e/app/support.js`: `rail(page)` resolves `.rail-body`, opening the block above the list first when the width is below
+  1200 px and it is closed (call it in the List view of a booted page). `scrollToTop(page)` scrolls to the top and waits two frames: the closed block pushes the
+  cards down, so on a phone an earlier step can leave the page scrolled, and Playwright scrolling back to a toolbar button would then close the menu that button
+  opens; call it before such a press. Unit side: `createFakeUiDom({ live: true })` records `defaultView.scrollTo` and `el.scrollIntoView` in `w.scrolls` (nothing
+  moves) and `doc.querySelector` answers one `tag.class` selector (the rail's `aside.rail` has no id).
 - **The page gives up its lock** by a `pagehide` with `persisted`: tests dispatch it themselves
   (`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`), and its `pageshow` the same way (the page reloads).
   `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,
@@ -1197,7 +1202,10 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.5.2 it is nine tests per preset per project (270 runs, 34 scenes, 1020 PNGs: v1.5.2 added `move-date` to the list scenes (a card's ⋯ › Move to date…, the date emptied, Move pressed: the error) and
+  Since v1.5.3 it is nine tests per preset per project (270 runs, 36 scenes, 1080 PNGs: v1.5.3 added `rail` to the event scenes (the rail at 1440 px, the opened block above the list below 1200 px; a shot of the whole
+  page) and `rail-week` to the calendar scenes (from the list, the strip's Dec 20 pressed: the week with that day outlined; a shot of the screen), both on a list the spec builds (`railList()`: events from Dec 19 to 26
+  in white, black, no color and others, tasks in the week of Dec 14 to 20); on a phone `drag-cards` now scrolls its last card out of the engine's 64 px edge zone before the drag, and asserts the page stays put under the held card.
+  v1.5.2, 34 scenes and 1020 PNGs, added `move-date` to the list scenes (a card's ⋯ › Move to date…, the date emptied, Move pressed: the error) and
   `cal-drag` to the calendar scenes (Month, a chip held over another day by `dragChip(…, { hold: true })`, so nothing scrolls during the shot; a viewport shot, then Esc), dropped the harness page's `drag-cells`, and
   `calendarList()` gained a long title on Dec 14 that reaches the week's grip at 390 px. v1.5.1, 33 scenes and 990 PNGs, added `cal-week` to the calendar scenes (`mp.settings.calendarMode: 'week'`, the whole page: this week, Dec 14 to 20,
   today's ring on Saturday; `calendarList()` gained a completed task on Dec 16 and a timed event on Dec 20, which `cal-month` and `cal-day` show too). v1.5.0, 32 scenes and 960 PNGs, added the calendar scenes, `cal-month` (December 2026 with every chip state, user colors, a full day and both notes) and

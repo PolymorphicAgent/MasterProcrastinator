@@ -57,9 +57,9 @@ import { APP_PAGE, REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'calendar.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
+const SHEETS = ['base.css', 'calendar.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'rail.css', 'settings.css', 'task.css', 'tokens.css'];
 /** The order index.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'calendar.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'calendar.css', 'rail.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -117,7 +117,10 @@ const usedVars = (css) => [...new Set([...css.matchAll(/var\(\s*(--[a-z0-9-]+)/g
 /** The custom properties a stylesheet declares. */
 const declaredVars = (css) => new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
 const TOKENS = () => declaredVars(readSheet('tokens.css'));
-/** v1.4.3: the variables a sheet may use without declaring: `--col` is #app's (layout.css), `--bulk-room` is set on <html> by src/ui/select-mode.js and used only with a fallback. */
+/**
+ * v1.4.3: the variables a sheet may use without declaring: `--col` is #app's (layout.css; list.css and, v1.5.3, rail.css read it), `--bulk-room` is set on <html>
+ * by src/ui/select-mode.js and used only with a fallback. rail.css' `--rail` and `--wide` are declared in that sheet.
+ */
 const ELSEWHERE = new Set(['--col', '--bulk-room']);
 
 /** The font weights a sheet writes that are not 400, 600 or 800 (the vendored Inter weights), as strings. */
@@ -154,7 +157,8 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the twelve sheets, and index.html links them in order after the vendored fonts', () => {
+  // Changes on purpose in v1.5.3: rail.css is the thirteenth.
+  test('holds exactly the thirteen sheets, and index.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -617,7 +621,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
     assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
   });
 
-  test('the twelve sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
+  test('the thirteen sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
@@ -2078,7 +2082,7 @@ const exactMediaBlocks = (css, query) => {
   return mediaBlocks(css, `${query} {`).slice(0, marked);
 };
 
-/** What the briefs of v1.5.0 (item 6), v1.5.1 (item 5) and v1.5.2 (item 7) fix in calendar.css: [] when all hold. `css` has its comments removed. */
+/** What the briefs of v1.5.0 (item 6), v1.5.1 (item 5), v1.5.2 (item 7) and v1.5.3 (item 4) fix in calendar.css: [] when all hold. `css` has its comments removed. */
 function calendarCssProblems(css) {
   const out = [];
   const rules = rulesOf(css);
@@ -2142,8 +2146,10 @@ function calendarCssProblems(css) {
   // v1.5.1: the week
   needIn(plain, '', '.week', ['display: grid', 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'gap: 8px', 'margin: 0', 'padding: 0', 'list-style: none']);
   needIn(plain, '', '.wday', ['min-width: 0', 'min-height: 150px', 'padding: 8px', 'border: 1px solid var(--border)', 'border-radius: 12px',
-    'background: var(--surface)']);
+    'background: var(--surface)', 'scroll-margin: 130px 0 16px']); // v1.5.3: openWeek's day clears the sticky header
   needIn(plain, '', '.wday.today', ['border-color: var(--accent)', 'box-shadow: 0 0 0 1px var(--accent)']);
+  // v1.5.3: the opened day; a held drag's day shows the drag's own look
+  needIn(plain, '', '.wday.hl:not([data-drop-target])', ['outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'outline-offset: -2px']);
   needIn(plain, '', '.wday h4', ['margin: 0', 'color: var(--muted)', 'font: 13px var(--mono)', 'text-transform: uppercase']);
   needIn(plain, '', '.wday.today h4', ['color: var(--accent)']);
   needIn(plain, '', '.week .wev small', ['white-space: normal']);
@@ -2216,6 +2222,12 @@ function calendarCssProblems(css) {
     needIn(forced, at, '.cal-grid td.sel:not([data-drop-target])', ['outline: 2px solid Highlight']);
     needIn(forced, at, '.cal-cell.today .dn', ['forced-color-adjust: none', 'background: Highlight', 'color: HighlightText']);
     needIn(forced, at, '.wday.today', ['outline: 2px solid Highlight']);
+    // v1.5.3: the opened day is a double line; today keeps an outline of its own
+    needIn(forced, at, '.wday.hl', ['padding: 6px', 'border: 3px double CanvasText']);
+    needIn(forced, at, '.wday.hl:not(.today):not([data-drop-target])', ['outline: none']);
+    needIn(forced, at, '.wday.today.hl:not([data-drop-target])', ['outline: 2px solid Highlight', 'outline-offset: 0']);
+    const inOrder = forced.map((r) => squash(r.selector));
+    if (inOrder.indexOf('.wday.hl') < inOrder.indexOf('.wday.today')) out.push('forced colors: .wday.hl comes before .wday.today');
   }
   if (dotBlocks.length !== 1) out.push('the forced-colors block of the dots is missing or repeated');
   else {
@@ -2376,7 +2388,21 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
       .includes('.week lacks grid-template-columns: repeat(7, minmax(0, 1fr))'));
     assert.ok(problems(swap('  min-height: 150px;\n', '')).includes('.wday lacks min-height: 150px'));
     assert.ok(problems(swap('  box-shadow: 0 0 0 1px var(--accent);\n', '')).includes('.wday.today lacks box-shadow: 0 0 0 1px var(--accent)'));
-    assert.ok(problems(swap('    outline: 2px solid Highlight;\n  }\n}', '  }\n}')).includes('forced colors: .wday.today has no rule'));
+    // Changes on purpose in v1.5.3: the opened day's rules follow it, so it is no longer the block's last
+    assert.ok(problems(swap('  .wday.today {\n    outline: 2px solid Highlight;\n  }\n', '')).includes('forced colors: .wday.today has no rule'));
+  });
+
+  test("v1.5.3: a day without its margin, an opened day in plain --primary-500 or over a drag's look, and a forced-colors rule that is lost or first fail", () => {
+    assert.ok(problems(swap('  scroll-margin: 130px 0 16px;\n', '')).includes('.wday lacks scroll-margin: 130px 0 16px'));
+    assert.ok(problems(swap('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)'))
+      .includes('.wday.hl:not([data-drop-target]) lacks outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text))'));
+    assert.ok(problems(swap('.wday.hl:not([data-drop-target]) {\n  outline', '.wday.hl {\n  outline')).includes('.wday.hl:not([data-drop-target]) has no rule'));
+    assert.ok(problems(swap('    border: 3px double CanvasText;\n', '')).includes('forced colors: .wday.hl lacks border: 3px double CanvasText'));
+    assert.ok(problems(swap('    outline: none;\n', '')).includes('forced colors: .wday.hl:not(.today):not([data-drop-target]) has no rule'));
+    assert.ok(problems(swap('    outline-offset: 0;\n', '')).includes('forced colors: .wday.today.hl:not([data-drop-target]) lacks outline-offset: 0'));
+    const hl = '  .wday.hl {\n    padding: 6px;\n    border: 3px double CanvasText;\n  }\n\n';
+    const first = swap(hl, '').replace('  .wday.today {\n    outline: 2px solid Highlight;', `${hl}  .wday.today {\n    outline: 2px solid Highlight;`);
+    assert.ok(problems(first).includes('forced colors: .wday.hl comes before .wday.today'));
   });
 
   test('v1.5.2: a one-class touch-action rule, one outside the 960 px block, a grip or a row that loses its rule and a ghost that shows the hidden states fail', () => {
@@ -2401,5 +2427,163 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('  .cal-grid td.sel[data-drop-target] {\n    box-shadow: none;\n  }\n', '')).includes('640 px: .cal-grid td.sel[data-drop-target] has no rule'));
     assert.ok(problems(swap('  .cal-grid td.sel:not([data-drop-target]) {', '  .cal-grid td.sel {'))
       .includes('forced colors: .cal-grid td.sel:not([data-drop-target]) has no rule'));
+  });
+});
+
+// ---------- v1.5.3: the rail's layout (item 4, Part 2a: the tracks, what shows where, the calendar's edge and the bulk bar) ----------
+
+/** What the brief's item 4 fixes in rail.css for the layout: [] when all hold. `css` has its comments removed. */
+function railLayoutProblems(css) {
+  const out = [];
+  const need = (where, list, selector, decls) => {
+    const found = rulesOf(list).filter((r) => squash(r.selector) === selector).map((r) => squash(r.body));
+    if (found.length === 0) {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${found.join(' ')}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  const wide = exactMediaBlocks(css, '(min-width: 1200px)');
+  if (wide.length !== 1) out.push('the 1200 px block is missing or repeated');
+  const block = wide.join('\n');
+  need('1200 px: ', block, '#app', ['--rail: 300px', '--wide: calc(var(--col) + 20px + var(--rail))']);
+  need('1200 px: ', block, '.f-layout', ['grid-template-columns: var(--col) var(--rail)']);
+  // Changes on purpose at v1.5.3's Finalize (review U18-3; the brief's item 4 had calc(100vh - 126px)): the rail leaves the footer's height free below it, so
+  // at the page's end, where its grid ends above the footer, it isn't pushed up under the sticky header. In select mode the footer's room is the bulk bar's.
+  need('1200 px: ', block, '.rail', ['display: block', 'position: sticky', 'top: 110px', 'align-self: start', 'max-height: calc(100vh - 110px - 120px)', 'overflow-y: auto']);
+  need('1200 px: ', block, 'body.selecting .rail', ['max-height: calc(100vh - 110px - 72px - var(--bulk-room, 112px))']);
+  need('1200 px: ', block, '.rail-fold', ['display: none']);
+  need('1200 px: ', block, '#calendar', ['justify-self: start']);
+  need('1200 px: ', block, '.bulk', ['left: calc(50% - (var(--rail) + 20px) / 2)']);
+  // Both views: the tracks don't depend on the view (F3's rule would move the strip and the toolbar at every switch); the one rule that names the view hides both.
+  const hidden = '#app[data-view="calendar"] :is(.rail, .rail-fold)';
+  const outside = css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, '');
+  need('', outside, hidden, ['display: none']);
+  for (const r of rulesOf(css)) {
+    const selector = squash(r.selector);
+    if (/data-view/.test(selector) && selector !== hidden) out.push(`${selector} is another rule of the views`);
+    if (/grid-template-columns/.test(r.body) && /\.f-layout/.test(selector) && selector !== '.f-layout') out.push(`${selector} takes the tracks`);
+  }
+  return out;
+}
+
+describe('the rail sheet\'s layout (v1.5.3, item 4)', () => {
+  const good = readSheet('rail.css');
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('rail.css holds the two tracks from 1200 px in both views, what shows where, the calendar\'s edge and the bulk bar', () => {
+    assert.deepEqual(railLayoutProblems(good), []);
+    assert.deepEqual(sheetProblems('rail.css', good, TOKENS()), []);
+    assert.doesNotMatch(good, /(?<![a-z-])opacity\s*:/);
+  });
+
+  test('planted: F3\'s tracks under data-view, another query, a rail that is not sticky, the calendar centred and a lost view rule fail', () => {
+    const cases = [
+      [swap('  .f-layout {\n', '  #app[data-view="list"] .f-layout {\n'), /\.f-layout has no rule/, /takes the tracks/, /another rule of the views/],
+      [swap('@media (min-width: 1200px)', '@media (min-width: 1100px)'), /1200 px block is missing/],
+      [swap('    position: sticky;\n', '    position: static;\n'), /\.rail lacks position: sticky/],
+      [swap('    max-height: calc(100vh - 110px - 120px);', '    max-height: calc(100vh - 126px);'), /^1200 px: \.rail lacks max-height/],
+      [swap('  body.selecting .rail {', '  body.picking .rail {'), /body\.selecting \.rail has no rule/],
+      [swap('    justify-self: start;', '    justify-self: center;'), /#calendar lacks justify-self: start/],
+      [swap('    left: calc(50% - (var(--rail) + 20px) / 2);', '    left: 50%;'), /\.bulk lacks left/],
+      [swap('#app[data-view="calendar"] :is(.rail, .rail-fold) {', '#app[data-view="calendar"] .rail {'), /rail-fold\) has no rule/, /another rule of the views/],
+      [swap('    --wide: calc(var(--col) + 20px + var(--rail));\n', ''), /lacks --wide/],
+    ];
+    for (const [css, ...res] of cases) {
+      const problems = railLayoutProblems(css);
+      for (const re of res) assert.ok(problems.some((p) => re.test(p)), `${re}: ${JSON.stringify(problems)}`);
+    }
+  });
+});
+
+// ---------- v1.5.3: the rail's looks (item 4, Part 2b) ----------
+
+/** What the brief's item 4 fixes in rail.css for the boxes, rows, badge and strip: [] when all hold. `css` has its comments removed. */
+function railLookProblems(css) {
+  const out = [];
+  const outside = css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, '');
+  const plain = rulesOf(outside);
+  const forced = rulesOf(exactMediaBlocks(css, '(forced-colors: active)').join('\n'));
+  const need = (where, list, selector, decls) => {
+    const found = list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body));
+    if (found.length === 0) {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${found.join(' ')}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  for (const r of rulesOf(css)) if (/(?<![a-z-])opacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+
+  need('', plain, '.rail-body', ['display: grid', 'grid-template-columns: minmax(0, 1fr)', 'gap: 14px']);
+  need('', plain, '.rcard', ['min-width: 0', 'border: 1px solid var(--border)', 'border-radius: 16px', 'background: color-mix(in oklab, var(--surface-2) 55%, transparent)']);
+  need('', plain, '.rcard h3', ['color: var(--muted)', 'text-transform: uppercase', 'font-size: 12px']);
+  need('', plain, '.rcard h3 small', ['text-transform: none', 'letter-spacing: 0']);
+  need('', plain, '.rail-empty', ['color: var(--muted)']);
+  // the unreadable line fills the rail, which scrolls (overflow: auto) and would clip a ring outside the line
+  need('', plain, '.rail-body > .rail-empty:focus-visible', ['outline-offset: -2px']);
+  need('', plain, '.ups', ['margin: 0', 'padding: 0', 'list-style: none']);
+  need('', plain, '.up', ['--c: var(--primary)', '--on-c: var(--on-primary)', 'grid-template-columns: 40px minmax(0, 1fr)', 'width: 100%', 'border: 0',
+    'border-bottom: 1px dashed var(--border)', 'background: transparent', 'text-align: left']);
+  need('', plain, '.ups > li:last-child > .up', ['border-bottom: 0']);
+  // over base.css's `button:hover`: its border color and its brightness
+  need('', plain, '.up:hover', ['border-color: var(--border)', 'filter: none', 'background: color-mix(in oklab, var(--c) 10%, transparent)']);
+  need('', plain, '.up:hover small', ['color: var(--text)']);
+  need('', plain, '.up-date', ['grid-row: span 2', 'width: 40px', 'height: 40px', 'background: var(--surface)']);
+  need('', plain, '.up-date > span:first-child', ['background: var(--c)', 'color: var(--on-c)']);
+  need('', plain, '.up-date > span:last-child', ['color: var(--text)']);
+  need('', plain, '.up > b', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('', plain, '.up > small', ['color: var(--muted)', 'overflow-wrap: anywhere']);
+
+  // seven columns that can shrink, and dots that fit: four of 6 px, 2 px apart, take 30 px
+  need('', plain, '.mw', ['display: grid', 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'gap: 4px']);
+  need('', plain, '.mwd', ['min-width: 0', 'padding: 6px 0', 'border: 1px solid var(--border)', 'background: var(--surface)']);
+  need('', plain, '.mwd small', ['color: var(--muted)']);
+  need('', plain, '.mwd.today', ['border-color: var(--accent)']);
+  need('', plain, '.mwd .dots', ['display: flex', 'gap: 2px', 'height: 6px']);
+  need('', plain, '.mwd .dot', ['--c: var(--primary)', 'width: 6px', 'height: 6px', 'border-radius: 50%', 'background: var(--c)', 'box-shadow: inset 0 0 0 1px var(--muted)']);
+  need('', plain, '.mwd .dot.done', ['background: var(--surface)']);
+
+  // the block: no extra margin, frameless boxes
+  need('', plain, '.rail-fold', ['margin-top: 0']);
+  need('', plain, '.rail-fold .rail-body', ['padding: 0 12px 12px']);
+  need('', plain, '.rail-fold .rcard', ['border: 0', 'background: transparent']);
+
+  need('forced colors: ', forced, '.mwd.today', ['border: 2px solid Highlight', 'padding: 5px 0']);
+  need('forced colors: ', forced, '.mwd .dot', ['--muted: CanvasText', '--surface: Canvas', 'forced-color-adjust: none']);
+  return out;
+}
+
+describe('the rail sheet\'s looks (v1.5.3, item 4)', () => {
+  const good = readSheet('rail.css');
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('rail.css holds F3\'s boxes, rows, badge and strip with the departures the brief names, and the forced-colors block', () => {
+    assert.deepEqual(railLookProblems(good), []);
+  });
+
+  test('planted: an opacity, the block\'s 10 px margin, a hover that base.css recolors, a --muted hovered small and a fifth dot\'s room fail', () => {
+    const cases = [
+      [swap('  letter-spacing: 0;\n  text-transform: none;\n', '  letter-spacing: 0;\n  text-transform: none;\n  opacity: .85;\n'), /sets an opacity/],
+      [swap('  margin-top: 0;\n', ''), /\.rail-fold (has no rule|lacks margin-top: 0)/],
+      [swap('  outline-offset: -2px;\n', '  outline-offset: 2px;\n'), /\.rail-empty:focus-visible lacks outline-offset/],
+      [swap('  border-color: var(--border);\n  background: color-mix(in oklab, var(--c) 10%, transparent);\n  filter: none;\n', '  background: color-mix(in oklab, var(--c) 10%, transparent);\n'), /\.up:hover lacks border-color/, /\.up:hover lacks filter: none/],
+      [swap('.up:hover small {\n  color: var(--text);\n}\n', ''), /\.up:hover small has no rule/],
+      [swap('  grid-template-columns: repeat(7, minmax(0, 1fr));', '  grid-template-columns: repeat(7, 1fr);'), /\.mw lacks grid-template-columns/],
+      [swap('  width: 6px;\n  height: 6px;\n', '  width: 8px;\n  height: 8px;\n'), /\.mwd \.dot lacks width: 6px/],
+      [swap('  box-shadow: inset 0 0 0 1px var(--muted);\n', ''), /\.mwd \.dot lacks box-shadow/],
+      [swap('.ups > li:last-child > .up {', '.up:last-child {'), /last-child > \.up has no rule/],
+      [swap('  .mwd.today {\n    padding: 5px 0;\n    border: 2px solid Highlight;\n  }\n', ''), /forced colors: \.mwd\.today has no rule/],
+      [swap('    forced-color-adjust: none;\n', ''), /forced colors: \.mwd \.dot lacks forced-color-adjust/],
+    ];
+    for (const [css, ...res] of cases) {
+      const problems = railLookProblems(css);
+      for (const re of res) assert.ok(problems.some((p) => re.test(p)), `${re}: ${JSON.stringify(problems)}`);
+    }
   });
 });

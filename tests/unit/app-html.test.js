@@ -21,6 +21,8 @@
 // Changes on purpose in v1.5.0 (items 4 to 6): `<section id="calendar" class="cal" aria-label="Calendar">` right after #list, empty (src/ui/calendar/month.js
 // fills it); layout.css hides it until the calendar view (newapp-css.test.js). A thirteenth stylesheet link: `styles/calendar.css`, after `task.css` and before
 // `overlays.css` (twelve sheets and the fonts).
+// Changes on purpose in v1.5.3: a thirteenth sheet, `styles/rail.css`, after `calendar.css` and before `overlays.css` (fourteen stylesheet links with the fonts).
+// The markup is otherwise unchanged: the aside stays empty (src/ui/rail.js fills it).
 // Changes on purpose in v1.5.0 (item 7): the List | Calendar switch, `div#view-switch.seg` with two buttons, between the h2 and .b-tools (18 buttons; still 8
 // `hidden` attributes); `switchProblems` below judges it, on planted pages too.
 
@@ -349,7 +351,7 @@ describe('the page judge, on planted pages (it can fail)', () => {
 
 // ---------- v1.3.6: the list's section and sheet ----------
 
-const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'calendar', 'overlays', 'settings', 'data', 'preview'];
+const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'calendar', 'rail', 'overlays', 'settings', 'data', 'preview'];
 
 /** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function listProblems(page) {
@@ -370,7 +372,8 @@ function listProblems(page) {
 }
 
 describe('the list section (v1.3.6, item 20)', () => {
-  test('the real page holds #list after #boot-fallback and the twelve sheets (thirteen stylesheet links with the fonts) in order', () => {
+  // Changes on purpose in v1.5.3: a thirteenth sheet, `styles/rail.css`.
+  test('the real page holds #list after #boot-fallback and the thirteen sheets (fourteen stylesheet links with the fonts) in order', () => {
     assert.deepEqual(listProblems(read()), []);
   });
 
@@ -395,7 +398,11 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.ok(html.includes(calendar));
     assert.ok(listProblems(html.replace(calendar, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'calendar.css is required');
     assert.ok(listProblems(html.replace(calendar, '').replace(task, `${calendar}${task}`)).some((p) => p.startsWith('the sheets are not linked in order')), 'calendar.css before task.css fails');
-    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 13, 'the fonts and the twelve sheets');
+    const rail = '  <link rel="stylesheet" href="styles/rail.css" />\n';
+    assert.ok(html.includes(rail));
+    assert.ok(listProblems(html.replace(rail, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'rail.css is required');
+    assert.ok(listProblems(html.replace(rail, '').replace(calendar, `${rail}${calendar}`)).some((p) => p.startsWith('the sheets are not linked in order')), 'rail.css before calendar.css fails');
+    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 14, 'the fonts and the thirteen sheets');
   });
 
   test('planted: a seventeenth button or a ninth hidden attribute fails', () => {

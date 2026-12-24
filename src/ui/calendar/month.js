@@ -1,4 +1,4 @@
-// src/ui/calendar/month.js (v1.5.0, item 5; v1.5.1, item 3; v1.5.2, item 6; roadmap section 7): the one owner of the static `<section id="calendar">`: the Calendar view's head,
+// src/ui/calendar/month.js (v1.5.0, item 5; v1.5.1, item 3; v1.5.2, item 6; v1.5.3, item 3; roadmap section 7): the one owner of the static `<section id="calendar">`: the Calendar view's head,
 // the month grid, the week (its days are drawn by week.js), the notes, the chips, the focus rules, the draws and the subscriptions. What it shows is decided by
 // src/ui/calendar/model.js; this module only puts it in the page. It draws only while shown, reads the clock once per draw and writes nothing itself: a press of
 // Month or Week goes to the control, which stores it, and a chip dropped on another day goes to `reschedule.move`, the list's `reschedule`.
@@ -10,8 +10,9 @@
 //                              // a test seam): the engine's functions, `{ createPointerDrag }`
 //   month.show()      draws from now on, and at once          month.hide()    stops drawing (the places and the picked day stay)
 //   month.refresh()   draws when shown (the page's clock)     month.destroy() ends every subscription and listener; later calls do nothing
+//   month.openWeek(date)  v1.5.3, the calendar's way in: the week of `date`, with that day outlined (TypeError unless a date; see below)
 //   month.state()     frozen { shown, following, month: { year, month } of the last month draw or null, picked: a date or null, mode: 'month' or 'week',
-//                     week: the Monday of the last week draw or null }
+//                     week: the Monday of the last week draw or null, highlight: the outlined day's date or null }
 //
 // The DOM (styles/calendar.css styles these classes; a chip's `li` has `cal-item drag-handle` at every place, and a row's `li` also a
 // span.cal-grip.drag-handle[aria-hidden] `⋮⋮` after its button):
@@ -43,6 +44,13 @@
 // place and key, else to a chip of that key (for an `@` key only one with the same model), else to the title; a day button by its date. The same rule runs when the
 // dialog a chip opened has closed. A draw never throws: its error is thrown again from a timer, as the list's.
 //
+// **openWeek** (v1.5.3, the rail's day press) ends a drag, chooses the week of `date` (this week: following), sets the highlight and makes the mode Week. It calls
+// `control.change('week')` when the page's mode was Month or the stored one (`control.state().mode`) isn't Week, since another tab may have chosen Month. It draws
+// at once only when shown; else the next `show()` draws, so a page in Month never builds the grid first. After that draw, once, also when it found nothing to
+// change: the focus on the day's heading (no scroll of its own), the page to its top, then the day brought into view; with no such day, the focus on the title. The
+// highlight (`li.wday.hl`, part of the draw's comparison) ends at ‹ Today ›, at a press of Month or Week and at `hide()`; a store change, the clock and a drag
+// leave it. It is not stored.
+//
 // **Dragging** (v1.5.2): one engine of src/ui/pointer-drag.js for the page's life, over `#calendar`: an item is a chip's `li`, a target a `[data-date]` element (a
 // day of the grid or of the week). The `li` is the handle and the item, not the button, whose classes are rebuilt at each draw. Everything the calendar shows can be
 // dragged. `canStart` asks `reschedule.check`, so an item that can't move never leaves its day and the toast says why; `from` is the date `check` gave there. A drop
@@ -53,7 +61,7 @@
 // `aria-busy="true"` and the class `busy`, set at once by the `state` listener, outside the draw.
 
 import { CALENDAR_MODES } from '../../core/schema.js';
-import { localDate, monthOf, weekStart } from '../../core/time.js';
+import { isDate, localDate, monthOf, weekStart } from '../../core/time.js';
 import { applyUserColor } from '../../theme/usercolor.js';
 import { keepFlags } from '../list.js';
 import { WORDS, storeReason } from '../list-model.js';
@@ -75,6 +83,19 @@ const typeError = (what) => new TypeError(`createMonth: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
 const throwLater = (err) => setTimeout(() => { throw err; }, 0);
 const sameMonth = (a, b) => a.year === b.year && a.month === b.month;
+
+/** Make `wanted` the children of `parent`, in order, moving only those out of order (a longest increasing run stays). The rail's rows use it too (rail.js). */
+export function setChildren(parent, wanted) {
+  const keeping = new Set(wanted);
+  for (const child of Array.from(parent.children)) if (!keeping.has(child)) child.remove();
+  const at = new Map(Array.from(parent.children).map((child, i) => [child, i]));
+  const stays = keepFlags(wanted.map((child) => at.get(child) ?? -1));
+  let ref = null;
+  for (let i = wanted.length - 1; i >= 0; i--) {
+    if (!stays[i]) parent.insertBefore(wanted[i], ref);
+    ref = wanted[i];
+  }
+}
 
 export function createMonth(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
@@ -113,6 +134,9 @@ export function createMonth(doc, options = {}) {
   let drawnMonth = null;
   let drawnWeek = null; // the Monday of the last week draw
   let drawn = null; // what the last draw depended on, as one string
+  let highlight = null; // the date of the outlined day (openWeek), until ‹ Today ›, Month | Week or hide
+  /** openWeek's date whose focus and scroll step is still to be done, or null. */
+  let opening = null;
   /** place -> key -> { li, btn, signature }: the chips in the page. */
   const chips = Object.fromEntries(PLACES.map((place) => [place, new Map()]));
   /** date -> { td, dn, name, dayButton, list }: the cells of the drawn grid. */
@@ -201,19 +225,6 @@ export function createMonth(doc, options = {}) {
   root.replaceChildren(head);
 
   // ---------- the chips ----------
-
-  /** Make `wanted` the children of `parent`, in order, moving only those out of order (a longest increasing run stays). */
-  function setChildren(parent, wanted) {
-    const keeping = new Set(wanted);
-    for (const child of Array.from(parent.children)) if (!keeping.has(child)) child.remove();
-    const at = new Map(Array.from(parent.children).map((child, i) => [child, i]));
-    const stays = keepFlags(wanted.map((child) => at.get(child) ?? -1));
-    let ref = null;
-    for (let i = wanted.length - 1; i >= 0; i--) {
-      if (!stays[i]) parent.insertBefore(wanted[i], ref);
-      ref = wanted[i];
-    }
-  }
 
   function buildChip(place, key) {
     const li = el('li', 'cal-item drag-handle');
@@ -389,7 +400,7 @@ export function createMonth(doc, options = {}) {
       sections.push(unreadableLine);
     } else {
       if (mode === 'week') {
-        week.draw(model, { today, year, used });
+        week.draw(model, { today, year, used, highlight });
         sections.push(week.node);
       } else {
         drawGrid(model, { today, year, narrow, used });
@@ -447,7 +458,7 @@ export function createMonth(doc, options = {}) {
     const state = store.state();
     const unreadable = state.readOnly === 'unreadable';
     const movable = storeReason(state) === null; // else every drag is refused, and the hint isn't shown
-    const signature = JSON.stringify([model, narrow, unreadable, movable]);
+    const signature = JSON.stringify([model, narrow, unreadable, movable, highlight]);
     if (signature === drawn) return;
     drawn = null; // a draw that fails half way is done again by the next one
     const probe = focusProbe();
@@ -473,6 +484,18 @@ export function createMonth(doc, options = {}) {
     }
     safeDraw();
   };
+
+  /** openWeek's step, once, after the draw request (also when that draw found nothing to change); see the header. */
+  function showOpened() {
+    if (opening === null || !shown) return;
+    const date = opening;
+    opening = null;
+    const day = week.dayAt(date);
+    const there = day !== null && day.li.isConnected === true;
+    (there ? day.heading : title).focus({ preventScroll: true });
+    doc.defaultView.scrollTo(0, 0);
+    if (there) day.li.scrollIntoView({ block: 'nearest' });
+  }
 
   /** `aria-busy` and the class `busy` on `#calendar` while the store waits for the lock, as `#list` has; written only when it changes. */
   function showBusy() {
@@ -538,6 +561,7 @@ export function createMonth(doc, options = {}) {
   function navigate(delta) {
     if (destroyed || !shown) return;
     endDrag();
+    highlight = null;
     const today = localDate(Date.now());
     if (mode === 'week') {
       chosenWeek = delta === 0 ? null : stepWeek(drawnWeek, delta, today);
@@ -551,10 +575,17 @@ export function createMonth(doc, options = {}) {
 
   const save = createSaveAndTell(doc, control, MODE_NOT_SAVED);
 
-  /** A press of Month or Week: the other one is drawn, then stored; the shown one does nothing. */
+  /** A press of Month or Week: the other one is drawn, then stored; the shown one only ends the highlight. */
   function choose(next) {
-    if (destroyed || !shown || next === mode) return;
+    if (destroyed || !shown) return;
+    if (next === mode) {
+      if (highlight === null) return;
+      highlight = null;
+      update();
+      return;
+    }
     endDrag();
+    highlight = null;
     mode = next;
     showMode();
     safeDraw();
@@ -590,15 +621,35 @@ export function createMonth(doc, options = {}) {
       if (destroyed) return;
       shown = true;
       update();
+      showOpened();
     },
     hide() {
       if (destroyed) return;
       endDrag();
       shown = false;
+      highlight = null;
+      opening = null;
     },
     refresh: update,
+    openWeek(date) {
+      if (destroyed) return;
+      if (!isDate(date)) throw new TypeError('openWeek: date must be a date');
+      endDrag();
+      const monday = weekStart(date);
+      chosenWeek = monday === weekStart(localDate(Date.now())) ? null : monday; // this week is followed, as `modelNow` does
+      highlight = date;
+      opening = date;
+      const wasMonth = mode !== 'week';
+      if (wasMonth) {
+        mode = 'week';
+        showMode(); // only when it changes: an open of the same day again touches no element
+      }
+      update();
+      showOpened();
+      if (wasMonth || control.state().mode !== 'week') save('week');
+    },
     state() {
-      return Object.freeze({ shown, following: chosen === null, month: drawnMonth, picked, mode, week: drawnWeek });
+      return Object.freeze({ shown, following: chosen === null, month: drawnMonth, picked, mode, week: drawnWeek, highlight });
     },
     destroy() {
       if (destroyed) return;

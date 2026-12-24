@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`): every preset in thirty-four scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-four PNGs per preset per project: 1020), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`): every preset in thirty-six scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-six PNGs per preset per project: 1080), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -8,7 +8,7 @@
 // `<outputDir>/matrix/<preset>-<scene>-<project>.png`. The test asserts only that each scene reached its state (the dialog or tab is shown, the preset
 // is the page's theme) and the guard's cleanliness: the PNGs are what it is for. **The clock is fixed** (`page.clock.setFixedTime('2026-12-19T10:00')`, set
 // before each scene's `goto`), so a due label such as "Today • due today" reads the same in every run, and
-// every scene but the calendar's shows cards, whose pictures (`imagesSettled`) are in before
+// every scene but the calendar's (`rail-week` among them) shows cards, whose pictures (`imagesSettled`) are in before
 // the shot.
 //
 // The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
@@ -38,7 +38,7 @@
 // deterministic seed can not reach beside those three is left out: the first-load, read-only, write-failed, `backup-failed` and old-tab notices (data-notices.spec.js and
 // data-foreign.spec.js have them).
 //
-// The fifth (`... in the event scenes`, v1.4.0) has three, at `/` on `v2-events` (dated around the matrix's own clock, 2026-12-19 10:00): `event-cards` (the list with the Past & dismissed events section opened: the event
+// The fifth (`... in the event scenes`, v1.4.0; `rail` v1.5.3, below) has four, three at `/` on `v2-events` (dated around the matrix's own clock, 2026-12-19 10:00): `event-cards` (the list with the Past & dismissed events section opened: the event
 // cards, their badge, tag and ◷ or ⊘, the over, dismissed and undated ones), `event-new` (＋ Event, the title `Team sync`, the date cleared, Save pressed: the date's error under the date) and `event-filter` (a stored
 // `mp.settings: { filterType: 'events' }`, so the search bar opens at load with the type select showing Events and nothing written, then the ⋯ menu opened with its `Filter… by type` item). The `completed` and
 // `data-import` scenes seed `filterType: 'all'`, so a type another fixture stores can never change them.
@@ -63,7 +63,7 @@
 // the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` (it stores `toolbarSearch: true` in its own `mp.settings`, which replaces the
 // fixture's, so 🔍 Search shows in the toolbar; no other scene seeds it on: `data-import` seeds `mp.settings` itself without it), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
 //
-// The ninth (`... in the calendar scenes`, v1.5.0; `cal-week` v1.5.1; `cal-drag` v1.5.2) has four, at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens,
+// The ninth (`... in the calendar scenes`, v1.5.0; `cal-week` v1.5.1; `cal-drag` v1.5.2; `rail-week` v1.5.3, below) has five, four at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens,
 // Nov 30 to Jan 3 since weeks start on Monday:
 // event, finished and overdue chips, white, black, uncolored and other user colors, a full day of seven on Dec 21, the overdue and the undated note; at 390 px the dots and today's agenda) and `cal-day` (the mobile
 // project, 390 px: Dec 21 picked by its day button, its dots, a white, a black and an uncolored one among them, and its agenda; 1440 and 1024 px: August 2026, Jul 27 to Sep 6, a month of six weeks, ‹ pressed four times, with an
@@ -72,6 +72,13 @@
 // `Concert` chip of Thu 24 held over Thu 17, and at 390 px over today, the picked day: the ghost and the marked day, then Escape). The first three are shots of the whole page (`fullPage`), so the notes under the grid or
 // the week are in them; `cal-drag` is a shot of the screen, so nothing scrolls during it. What changes by design in v1.5.0 and is for Finalize's look review: every scene that shows the toolbar (List | Calendar stands after Active (n), and at 390 px the tools take a row of their own).
 // In v1.5.1: every calendar scene (Month | Week in the head, weeks from Monday). In v1.5.2: every calendar scene (the hint under the notes; the ⋮⋮ grips at 390 px).
+//
+// **The rail** (v1.5.3) has two scenes, the last of the event scenes and the last of the calendar's, both at `/` on a list built here (`railList()`: events from
+// Dec 19 to 26, among them a white, a black and an uncolored one, and tasks in the week of Dec 14 to 20): `rail` (the rail at 1440 px; below 1200 px the block above
+// the list, opened; a shot of the whole page) and `rail-week` (the stored view `list`, the strip's Dec 20 pressed: the week with that day outlined beside today's; a
+// shot of the screen, so on a phone it is what the press scrolls to). What changes by design in v1.5.3 and is for Finalize's look review: **every List shot** (from
+// 1200 px the list stands left of the middle, with the rail beside it; below, the closed block is above the list, so the cards are lower) and every calendar shot
+// at 1440 px (the calendar is as wide as the list and the rail). On a phone `drag-cards` scrolls its last card out of the engine's edge zone before the drag.
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -92,11 +99,12 @@ import { NOTES_MINORS, compareMinors, minorOf } from '../../../src/core/whatsnew
 import { WORDS } from '../../../src/ui/list-model.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
+import { EDGE } from '../../../src/ui/pointer-drag.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
   bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
   cellOf, chipOf, dayOf, dragChip, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
-  defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile,
+  defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile, rail, scrollToTop,
 } from './support.js';
 
 guard();
@@ -292,9 +300,17 @@ const LIST_SCENES = [
     reach: async (page) => {
       expect(await page.locator('#list .active-cards .card .drag-handle').count(), 'at least three Active cards have a handle').toBeGreaterThanOrEqual(3);
       await page.evaluate(() => window.scrollTo(0, 0));
+      // v1.5.3: on a phone the closed block above the list pushes the cards down. The drag ends just above the last card's bottom: in the engine's 64 px edge
+      // zone the page would scroll under the held card, so that card is scrolled clear of the zone first
+      await page.locator('#list .active-cards .card').last().evaluate((el, edge) => {
+        const over = el.getBoundingClientRect().bottom - (window.innerHeight - edge);
+        if (over > 0) window.scrollBy(0, Math.ceil(over));
+      }, EDGE);
+      const at = await page.evaluate(() => window.scrollY);
       await dragCard(page, 'Shares icon and attachment (copy)', null, { hold: true });
       await expect(page.locator('.drop-line')).toBeVisible();
       await expect(page.locator('.drag-ghost')).toHaveCount(1);
+      expect(await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(window.scrollY))))), 'the page did not scroll under the held card').toBe(at);
     },
     finish: async (page) => {
       await page.keyboard.press('Escape');
@@ -571,6 +587,33 @@ const EVENT_SCENES = [
       await expect(menu.getByRole('menuitem', { name: /^Filter…/ })).toHaveText('Filter…by type');
     },
   },
+  {
+    // v1.5.3: the rail at 1440, the opened block above the list at 1024 and 390 px, on `railList()`
+    name: 'rail',
+    fullPage: true,
+    seedIt: (page, id) => seedRail(page, id),
+    reach: async (page) => {
+      const body = await rail(page); // below 1200 px this opens the block
+      const wide = page.viewportSize().width >= 1200;
+      await expect(page.locator(wide ? 'aside.rail .rail-body' : 'details.rail-fold[open] .rail-body')).toHaveCount(1);
+      await expect(page.locator(wide ? 'details.rail-fold' : 'aside.rail')).toBeHidden();
+      // today and the seven days after it, in due order
+      await expect(body.locator('button.up > b')).toHaveText(RAIL_EVENTS);
+      for (const [title, color] of [['Black tie gala', '#000000'], ['Snow day', '#ffffff'], ['Team sync', '']]) {
+        const row = body.locator('button.up').filter({ has: page.locator(`b:text-is("${title}")`) });
+        await expect(row).toBeVisible();
+        expect(await row.evaluate((el) => el.style.getPropertyValue('--c')), `the color of ${title}`).toBe(color);
+      }
+      await expect(body.locator('button.mwd')).toHaveCount(7);
+      await expect(body.locator('button.mwd.today')).toHaveAttribute('data-date', '2026-12-19');
+      await expect(body.locator('button.mwd.today .dot')).toHaveCount(4); // of today's five
+      expect(await body.locator('button.mwd .dot.done').count(), 'a finished dot').toBeGreaterThan(0);
+      await expect(body.locator('button.mwd').last()).toBeVisible();
+      if (wide) expect(await page.locator('aside.rail').evaluate((el) => el.scrollHeight <= el.clientHeight), 'the whole rail is in the shot').toBe(true);
+      await scrollToTop(page);
+      await page.mouse.move(2, 2); // the press on the summary left the pointer on it
+    },
+  },
 ];
 
 /**
@@ -779,6 +822,31 @@ const calendarList = () => [
 ];
 const seedCalendar = (page, id, settings = {}) => seedList(page, calendarList(), { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ view: 'calendar', ...settings }) } });
 
+/**
+ * The rail's two scenes (v1.5.3): `rail` (the last of the event scenes) and `rail-week` (the last of the calendar's), the matrix's clock. Events from today to
+ * Dec 26, the seventh day after it, in white, black, uncolored and other colors, with places and a long title; the week of Dec 14 to 20 holds tasks, five items on
+ * today (four dots show) and finished ones (hollow dots).
+ */
+const railList = () => [
+  due('t_abstract', 'Send the abstract', '2026-12-14', { color: '#f59e0b' }),
+  due('t_water', 'Water the plants', '2026-12-15', { color: '#14b8a6', ...done }),
+  due('t_poster', 'Print the poster', '2026-12-16', { color: '#ffffff' }),
+  due('t_ink', 'Black ink', '2026-12-16', { color: '#000000' }),
+  due('t_form', 'Submit the form', '2026-12-19', { color: '#ffffff', dueTime: '09:00' }),
+  due('t_pens', 'Buy pens', '2026-12-19', { color: '#000000' }),
+  due('t_desk', 'Tidy the desk', '2026-12-19', { color: '#84cc16', ...done }),
+  due('t_ticket', 'Pay the parking ticket', '2026-12-19', { color: '#f59e0b' }),
+  due('t_gifts', 'Wrap the gifts', '2026-12-20', { color: '#0ea5e9' }),
+  event('t_sync', 'Team sync', '2026-12-19', { dueTime: '14:00', endTime: '16:00', color: '' }),
+  event('t_hike', 'Morning hike', '2026-12-20', { dueTime: '08:00', endTime: '11:30', color: '#16a34a' }),
+  event('t_gala', 'Black tie gala', '2026-12-21', { dueTime: '19:00', color: '#000000', location: 'City hall' }),
+  event('t_snow', 'Snow day', '2026-12-22', { color: '#ffffff' }),
+  event('t_seminar', 'Comparative literature seminar: the long discussion of the reading list', '2026-12-23', { dueTime: '10:00', endTime: '11:30', color: '#db2777', location: 'Room 204, Hall of Languages' }),
+  event('t_sale', 'Winter sale', '2026-12-26', { color: '#f97316' }),
+];
+const RAIL_EVENTS = ['Team sync', 'Morning hike', 'Black tie gala', 'Snow day', 'Comparative literature seminar: the long discussion of the reading list', 'Winter sale'];
+const seedRail = (page, id, settings = {}) => seedList(page, railList(), { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ filterType: 'all', ...settings }) } });
+
 const calendarChips = (page, selector) => page.locator(`#calendar td button.chip${selector}`);
 const calendarTitle = (page) => page.locator('#calendar .cal-title');
 const BUSY_DAY = '2026-12-21';
@@ -868,6 +936,26 @@ const CALENDAR_SCENES = [
       await page.mouse.up();
     },
   },
+  {
+    // v1.5.3: a day of the strip pressed (tomorrow, the last stacked day on a phone), from the list: the week with that day outlined, beside today's mark. A shot
+    // of the screen: what the press leaves in view.
+    name: 'rail-week',
+    seedIt: (page, id) => seedRail(page, id, { view: 'list' }),
+    reach: async (page) => {
+      await expect(page.locator('#app')).toHaveAttribute('data-view', 'list');
+      const body = await rail(page);
+      await body.locator('button.mwd[data-date="2026-12-20"]').click();
+      await expect(page.locator('#app')).toHaveAttribute('data-view', 'calendar');
+      await expect(calendarTitle(page)).toHaveText('Dec 14 – Dec 20');
+      const day = dayOf(page, '2026-12-20');
+      await expect(day).toHaveClass('wday hl');
+      await expect(page.locator('#calendar li.wday.hl')).toHaveCount(1);
+      await expect(day.locator('h4')).toBeFocused();
+      await expect(day).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(page.viewportSize().width >= 1200 ? 'aside.rail' : 'details.rail-fold')).toBeHidden();
+      await page.mouse.move(2, 2); // the press left the pointer where the button was
+    },
+  },
 ];
 
 /** The field's first frame: its texture is loaded and a frame was drawn (a static one under reduced motion). */
@@ -933,8 +1021,8 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the event scenes @matrix`, async ({ page }, testInfo) => {
-    // three scenes of one load each (the cards with Past opened, the new-event dialog with its date error, the stored type filter with the ⋯ menu)
-    test.setTimeout(110_000);
+    // four scenes of one load each (the cards with Past opened, the new-event dialog with its date error, the stored type filter with the ⋯ menu, the rail)
+    test.setTimeout(150_000);
     await prepare(page);
     for (const scene of EVENT_SCENES) await appScene(page, testInfo, id, scene);
   });
@@ -968,8 +1056,9 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the calendar scenes @matrix`, async ({ page }, testInfo) => {
-    // four scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two; the week; a held drag)
-    test.setTimeout(180_000);
+    // five scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two; the week; a held drag;
+    // the week a day of the rail opened)
+    test.setTimeout(220_000);
     await prepare(page);
     for (const scene of CALENDAR_SCENES) await appScene(page, testInfo, id, scene);
   });
