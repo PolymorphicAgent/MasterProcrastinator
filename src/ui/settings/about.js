@@ -1,7 +1,7 @@
 // Settings > About (roadmap section 7 v1.3.3; the brief's item 15): the head row, "What's new in <minor>", the new app's About text and the
 // link to the classic version. The two Markdown files are the project's own and go through `project-md.js`; every other text is `textContent`.
 //
-//   const content = await buildAbout(document, { version, mode, build, updates, local, signal });
+//   const content = await buildAbout(document, { version, mode, build, updates, local, signal, place });
 //
 // v1.7.0 (item 8): the head, the lines under it and the "Classic version" block never depend on a fetch: a failed one (the site down, the device offline,
 // just when a failed update check sends the user here) replaces only the two Markdown texts, by one line saying so. Under the head's line stand
@@ -20,8 +20,10 @@
 // a throw puts the checkbox back and shows ALWAYS_CLASSIC_FAILED as an error toast. The switch is never gated by the store's state and never navigates:
 // the choice takes effect from the next visit. `toast` is a test seam.
 //
-// It resolves with the panel's content (a `div.about`; a fetch or a render that fails puts ABOUT_FAILED_TEXT in the place of the two texts, never a
-// rejection). A failed fetch is not cached, so opening Settings again retries. The headings: the dialog's title is the h2, the notes' and ABOUT's `##` are h3 (`headingOffset: 1`, their `#` title dropped), and
+// About never waits for its texts: the whole `div.about` is built first and handed to `place` (the panel gets it at once), with a hidden placeholder
+// where the two texts go. They take its place when the fetches settle (each has project-md.js' deadline, so a request that never answers ends too).
+// It then resolves with that same `div.about`; a fetch or a render that fails puts ABOUT_FAILED_TEXT in the place of the two texts, never a
+// rejection. A failed fetch is not cached, so opening Settings again retries. The headings: the dialog's title is the h2, the notes' and ABOUT's `##` are h3 (`headingOffset: 1`, their `#` title dropped), and
 // "Classic version" is an h3, so no level is skipped.
 
 import { KEYS } from '../../core/schema.js';
@@ -164,11 +166,32 @@ function buildUpdateLine(doc, { updates, signal }) {
   return element;
 }
 
+/** The two texts: the minor's notes (when it has some) and ABOUT, or the one line saying they could not be loaded. Never rejects. */
+async function loadTexts(doc, minor) {
+  try {
+    const wantsNotes = NOTES_MINORS.includes(minor);
+    const [about, notes] = await Promise.all([fetchAbout(), wantsNotes ? fetchNotes(minor) : Promise.resolve(null)]);
+    const texts = [];
+    if (notes !== null) {
+      const details = doc.createElement('details');
+      details.className = 'whatsnew';
+      details.open = true;
+      details.append(el(doc, 'summary', '', `What's new in ${minor}`), renderProjectMarkdown(doc, notes, { headingOffset: 1, dropTitle: true }));
+      texts.push(details);
+    }
+    texts.push(renderProjectMarkdown(doc, about, { headingOffset: 1, dropTitle: true }));
+    return texts;
+  } catch {
+    return [el(doc, 'p', 'hint-line', ABOUT_FAILED_TEXT)];
+  }
+}
+
 export async function buildAbout(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
   const { version, mode, build, updates, local, signal } = options;
   const toast = options.toast ?? showToast;
+  const place = options.place ?? (() => {});
   if (typeof version !== 'string') throw fail('version must be a string');
   const minor = minorOf(version); // a TypeError for a string that is not a version
   if (mode !== 'real' && mode !== 'preview') throw fail('mode must be real or preview');
@@ -179,24 +202,7 @@ export async function buildAbout(doc, options) {
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   if (signal !== undefined && (signal === null || typeof signal !== 'object' || typeof signal.addEventListener !== 'function')) throw fail('signal must be an AbortSignal');
   if (typeof toast !== 'function') throw fail('toast must be a function');
-
-  // The two texts first; they alone depend on the network.
-  let texts;
-  try {
-    const wantsNotes = NOTES_MINORS.includes(minor);
-    const [about, notes] = await Promise.all([fetchAbout(), wantsNotes ? fetchNotes(minor) : Promise.resolve(null)]);
-    texts = [];
-    if (notes !== null) {
-      const details = doc.createElement('details');
-      details.className = 'whatsnew';
-      details.open = true;
-      details.append(el(doc, 'summary', '', `What's new in ${minor}`), renderProjectMarkdown(doc, notes, { headingOffset: 1, dropTitle: true }));
-      texts.push(details);
-    }
-    texts.push(renderProjectMarkdown(doc, about, { headingOffset: 1, dropTitle: true }));
-  } catch {
-    texts = [el(doc, 'p', 'hint-line', ABOUT_FAILED_TEXT)];
-  }
+  if (typeof place !== 'function') throw fail('place must be a function');
 
   const root = el(doc, 'div', 'about');
 
@@ -215,7 +221,10 @@ export async function buildAbout(doc, options) {
   root.append(head);
 
   if (mode === 'preview') root.append(el(doc, 'p', 'hint-line', ABOUT_PREVIEW_NOTE));
-  root.append(...texts);
+  // Only the two texts depend on the network: everything else is in the page before the first await.
+  const slot = el(doc, 'div', 'about-texts');
+  slot.hidden = true;
+  root.append(slot);
 
   const classic = el(doc, 'div', 'classic');
   const link = el(doc, 'a', 'button-link', CLASSIC_LINK_TEXT);
@@ -224,5 +233,7 @@ export async function buildAbout(doc, options) {
   if (mode === 'real') classic.append(buildChoiceSwitch(doc, { local, signal, toast }).element);
   classic.append(link);
   root.append(el(doc, 'h3', 'sec-title', 'Classic version'), classic);
+  place(root);
+  slot.replaceWith(...(await loadTexts(doc, minor)));
   return root;
 }

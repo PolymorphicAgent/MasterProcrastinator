@@ -372,7 +372,7 @@ export function openSettings(doc, options) {
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode, build, updates, local, signal: closing.signal }).then((content) => panels.about.replaceChildren(content));
+    buildAbout(doc, { version, mode, build, updates, local, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
   }
 
   const tabs = createTabs(doc, {

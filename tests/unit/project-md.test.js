@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import { NOTES_MINORS } from '../../src/core/whatsnew.js';
 import { DATA_WORDS } from '../../src/ui/data-model.js';
 import {
-  POLICY_NAME, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
+  POLICY_NAME, TEXT_DEADLINE_MS, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
 } from '../../src/ui/project-md.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
@@ -274,6 +274,30 @@ describe('fetchAbout and fetchNotes', () => {
       globalThis.fetch = async () => answer(status, 'x');
       await assert.rejects(fetchAbout(), String(status));
     }
+  });
+
+  test('a request that never answers is abandoned at the deadline, for each file, and is not cached (v1.7.0)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const signals = [];
+    // As a browser's fetch: it settles only when the signal aborts it.
+    globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+      signals.push(signal);
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+    for (const request of [() => fetchAbout(), () => fetchNotes('1.3')]) {
+      let ended = false;
+      const done = assert.rejects(request()).then(() => { ended = true; });
+      t.mock.timers.tick(TEXT_DEADLINE_MS - 1);
+      for (let i = 0; i < 10; i++) await null;
+      assert.equal(ended, false);
+      assert.equal(signals.at(-1).aborted, false);
+      t.mock.timers.tick(1);
+      assert.equal(signals.at(-1).aborted, true);
+      await done;
+    }
+    assert.equal(TEXT_DEADLINE_MS, 10_000);
+    globalThis.fetch = async () => answer(200, 'ok');
+    assert.equal(await fetchAbout(), 'ok');
   });
 
   test('fetchNotes takes only a minor of NOTES_MINORS: anything else is a TypeError at once, and nothing is asked', () => {

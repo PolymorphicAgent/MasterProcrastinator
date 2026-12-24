@@ -28,7 +28,7 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { REPO_ROOT } from '../helpers/paths.js';
 import { PRESETS, SWATCHES, presetById } from '../../src/theme/presets.js';
 import { THEME_NOT_SAVED, swatchesOf } from '../../src/theme/engine.js';
-import { forgetFetched } from '../../src/ui/project-md.js';
+import { TEXT_DEADLINE_MS, forgetFetched } from '../../src/ui/project-md.js';
 import { NARROW_QUERY, createTabs, tabStep } from '../../src/ui/tabs.js';
 import { CUSTOM_BADGE_TEXT, buildAppearance } from '../../src/ui/settings/appearance.js';
 import { FORCED_ID, REASON_ID, THEME_WORDS } from '../../src/ui/settings/theme-model.js';
@@ -60,6 +60,12 @@ UiEl.prototype.remove = function remove() {
   const doc = this.ownerDocument;
   if (doc.activeElement !== null && this.contains(doc.activeElement)) doc.activeElement = doc.body;
   detach.call(this);
+};
+UiEl.prototype.replaceWith = function replaceWith(...items) {
+  const { parent } = this;
+  for (const item of items) item.parent = parent;
+  parent.nodes.splice(parent.nodes.indexOf(this), 1, ...items);
+  this.parent = null;
 };
 UiEl.prototype.insertBefore = function insertBefore(child, ref) {
   if (child.parent !== null) child.remove();
@@ -98,8 +104,13 @@ class FakeEl {
   remove() { this.removed = true; }
   contains() { return false; }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
-  append(...items) { this.nodes.push(...items); }
-  replaceChildren(...items) { this.nodes = [...items]; }
+  append(...items) { for (const i of items) { if (typeof i !== 'string') i.parentNode = this; this.nodes.push(i); } }
+  replaceChildren(...items) { this.nodes = []; this.append(...items); }
+  replaceWith(...items) {
+    const parent = this.parentNode;
+    for (const i of items) i.parentNode = parent;
+    parent.nodes.splice(parent.nodes.indexOf(this), 1, ...items);
+  }
   addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
   focus() { this.ownerDocument.activeElement = this; }
   fire(type, event = {}) {
@@ -2065,6 +2076,27 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     assert.equal(u.listeners.size + u.storeListeners.size, 0);
   });
 
+  test('v1.7.0: About is in its panel without waiting for the texts', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const realFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = realFetch; });
+    forgetFetched();
+    globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html';
+    const d = openSettings(w.doc, base({ local: fakeChoice(), tab: 'about' }));
+    const panel = w.doc.getElementById('settings-panel-about');
+    assert.equal(panel.byClass('pill')[0].textContent, 'v1.3.9');
+    assert.equal(panel.byClass('about-update').length, 1);
+    assert.equal(panel.byClass('hint-line').filter((p) => p.textContent === `Build ${BUILD}`).length, 1);
+    assert.equal(panel.byClass('md-doc').length, 0);
+    d.close();
+    await d.result;
+    t.mock.timers.tick(TEXT_DEADLINE_MS);
+  });
+
   test('a dialog closed before About was ever built builds no switch and subscribes to nothing', async () => {
     const w = createFakeUiDom();
     w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
@@ -2209,6 +2241,53 @@ describe('buildAbout', () => {
   });
 
   // ---------- v1.7.0, item 8: the build and the update check ----------
+
+  /** A fetch that answers nothing, ever: as a browser's, it ends only when the deadline aborts it. */
+  const hang = () => {
+    globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  };
+
+  test('About does not wait for its texts: with requests that never answer the panel has the head, the build, the update line, Reload and Classic at once', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    hang();
+    const u = fakeAbout();
+    u.mark();
+    const placed = [];
+    let ended = false;
+    const built = buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about(u), place: (root) => placed.push(root) });
+    built.then(() => { ended = true; });
+    assert.equal(placed.length, 1, 'placed in the same step as the call');
+    const [root] = placed;
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'about-texts', 'sec-title', 'classic']);
+    assert.equal(root.children[1].hidden, true, 'the placeholder takes no room');
+    const who = root.children[0].children[1];
+    assert.equal(who.children[1].textContent, 'v1.3.3');
+    assert.equal(who.children[3].textContent, `Build ${BUILD}`);
+    const [line, button] = root.byClass('about-update')[0].children;
+    assert.equal(line.textContent, 'A new version is available.');
+    assert.equal(button.hidden, false);
+    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'A']);
+    button.fire('click');
+    assert.equal(u.reloads, 1, 'Reload works while the texts are awaited');
+    for (let i = 0; i < 20; i++) await null;
+    assert.equal(ended, false);
+    t.mock.timers.tick(TEXT_DEADLINE_MS);
+    assert.equal(await built, root);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic']);
+    assert.equal(root.children[1].textContent, ABOUT_FAILED_TEXT);
+  });
+
+  test('the texts take the placeholder\'s place when they arrive, in the root that was placed; `place` must be a function', async () => {
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    const placed = [];
+    const options = { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() };
+    const root = await buildAbout(fakeDoc(), { ...options, place: (r) => placed.push(r) });
+    assert.deepEqual(placed, [root]);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'whatsnew', 'md-doc', 'sec-title', 'classic']);
+    await assert.rejects(buildAbout(fakeDoc(), { ...options, place: 'panel' }), { name: 'TypeError', message: 'buildAbout: place must be a function' });
+  });
 
   /** A built real-mode About with its update line and Reload button. */
   async function aboutOf(updates, extra = {}) {

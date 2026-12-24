@@ -19,6 +19,7 @@
 //   UP7   `store.idle` not awaited
 //   UP7b  no look for a dialog after the wait; no offline refusal
 //   UP8   the About head built only when the texts load; an `offline` verdict counted as a failure; the toast shown over another one
+//   UP8b  About placed only once its texts have settled
 //   UP9   `look()` with no 60 s limit; no `look()` in `lookAgain`
 //   UP10  the maskable icon with the logo at 400 px; a manifest icon that is not there
 
@@ -724,6 +725,24 @@ test('UP8. three failed checks in a row are said once, offline never counts, an 
   await expect(aboutLine(page)).toHaveText(`${UPDATE_WORDS.failed}${when}.`);
   await expect(about.locator('.md-doc')).toHaveCount(0);
   expect(server.hits, 'the offline checks sent nothing').toBe(5);
+});
+
+test('UP8b. About never waits for its texts: with ABOUT.md and the notes unanswered it shows the version, the build, the update line and Reload', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await serveVersion(context, 'other');
+  await seedList(page, [item('t_a', 'Alpha')]);
+  await openReady(page);
+  const asked = [];
+  await page.route((url) => url.pathname === '/ABOUT.md' || url.pathname.startsWith('/version-readmes/'), (route) => { asked.push(route.request().url()); }); // never answered
+  await openAbout(page);
+  await expect.poll(() => asked.length, 'the texts are asked for and nothing answers').toBeGreaterThan(0);
+  const about = page.locator('#settings-panel-about .about');
+  await expect(about.locator('.pill')).toHaveText(`v${STAMP.version}`);
+  await expect(about.getByText(`Build ${STAMP.build}`, { exact: true })).toBeVisible();
+  await expect(aboutLine(page)).toHaveText(/^A new version is available\. Last check: .+\.$/);
+  await expect(about.locator('.about-update button')).toBeVisible();
+  await expect(about.getByRole('link', { name: 'Open classic version', exact: true })).toBeVisible();
+  await expect(about.locator('.md-doc')).toHaveCount(0);
 });
 
 test('UP9. About\'s line follows the checks while it is open; a second focus within a minute sends nothing, a visible or restored page does', async ({ page, context }, testInfo) => {
