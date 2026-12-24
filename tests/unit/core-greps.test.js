@@ -672,6 +672,8 @@ const PREVIEW_FILES = [
   'src/ui/calendar/week.js',
   // v1.5.2: Move to date…'s dialog
   'src/ui/dialog-date.js',
+  // v1.5.3: the rail's model
+  'src/ui/rail-model.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -2046,14 +2048,15 @@ describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // v1.3.6 (Part 3): the list rules.
 
-/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI, (v1.4.3) select mode, (v1.4.4) the tiles' words and row, (v1.5.0, v1.5.1) the calendar and (v1.5.2) the date dialog. */
+/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI, (v1.4.3) select mode, (v1.4.4) the tiles' words and row, (v1.5.0, v1.5.1) the calendar, (v1.5.2) the date dialog and (v1.5.3) the rail. */
 const LIST_FILES = ['src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
   'src/theme/usercolor.js', 'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js',
   'src/ui/select-mode.js', // v1.4.3: select mode (item 11)
   'src/ui/tile-model.js', 'src/ui/tiles.js', // v1.4.4: the saved tiles (items 6 and 7)
   'src/ui/calendar/model.js', 'src/ui/calendar/month.js', 'src/ui/view.js', // v1.5.0: the calendar (items 3, 5 and 9)
   'src/ui/calendar/week.js', // v1.5.1: the week (item 4)
-  'src/ui/dialog-date.js']; // v1.5.2: Move to date… (item 4)
+  'src/ui/dialog-date.js', // v1.5.2: Move to date… (item 4)
+  'src/ui/rail-model.js']; // v1.5.3: the rail's model (item 1)
 /** The files that may assign an element's `href` and `src` (by property): md-dom.js for a description's link, card.js for a pill and the pictures. */
 const HREF_FILES = ['src/ui/md-dom.js', 'src/ui/card.js'];
 const SRC_FILES = ['src/ui/card.js'];
@@ -2242,7 +2245,9 @@ describe('list: every write is a store operation, and the list files put no mark
     const sources = readSources();
     // Changes on purpose in v1.4.4: the tiles' words and row join the list.
     // Changes on purpose in v1.5.0: the calendar joins the list. Changes on purpose in v1.5.1: the week joins it. Changes on purpose in v1.5.2: the date dialog.
-    assert.equal(LIST_FILES.length, 19, 'v1.4.4 adds src/ui/tile-model.js and src/ui/tiles.js to the twelve, v1.5.0 src/ui/calendar/model.js, month.js and src/ui/view.js, v1.5.1 calendar/week.js, v1.5.2 dialog-date.js');
+    // Changes on purpose in v1.5.3: the rail.
+    assert.equal(LIST_FILES.length, 20, 'v1.4.4 adds src/ui/tile-model.js and src/ui/tiles.js to the twelve, v1.5.0 src/ui/calendar/model.js, month.js and src/ui/view.js, v1.5.1 calendar/week.js, v1.5.2 dialog-date.js, v1.5.3 rail-model.js');
+    assert.ok(LIST_FILES.includes('src/ui/rail-model.js'));
     assert.ok(LIST_FILES.includes('src/ui/dialog-date.js'));
     assert.ok(LIST_FILES.includes('src/ui/calendar/model.js') && LIST_FILES.includes('src/ui/calendar/month.js') && LIST_FILES.includes('src/ui/view.js'));
     assert.ok(LIST_FILES.includes('src/ui/calendar/week.js'));
