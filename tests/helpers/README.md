@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1020 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1080 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1197,7 +1197,10 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.5.2 it is nine tests per preset per project (270 runs, 34 scenes, 1020 PNGs: v1.5.2 added `move-date` to the list scenes (a card's ⋯ › Move to date…, the date emptied, Move pressed: the error) and
+  Since v1.5.3 it is nine tests per preset per project (270 runs, 36 scenes, 1080 PNGs: v1.5.3 added `rail` to the event scenes (the rail at 1440 px, the opened block above the list below 1200 px; a shot of the whole
+  page) and `rail-week` to the calendar scenes (from the list, the strip's Dec 20 pressed: the week with that day outlined; a shot of the screen), both on a list the spec builds (`railList()`: events from Dec 19 to 26
+  in white, black, no color and others, tasks in the week of Dec 14 to 20); on a phone `drag-cards` now scrolls its last card out of the engine's 64 px edge zone before the drag, and asserts the page stays put under the held card.
+  v1.5.2, 34 scenes and 1020 PNGs, added `move-date` to the list scenes (a card's ⋯ › Move to date…, the date emptied, Move pressed: the error) and
   `cal-drag` to the calendar scenes (Month, a chip held over another day by `dragChip(…, { hold: true })`, so nothing scrolls during the shot; a viewport shot, then Esc), dropped the harness page's `drag-cells`, and
   `calendarList()` gained a long title on Dec 14 that reaches the week's grip at 390 px. v1.5.1, 33 scenes and 990 PNGs, added `cal-week` to the calendar scenes (`mp.settings.calendarMode: 'week'`, the whole page: this week, Dec 14 to 20,
   today's ring on Saturday; `calendarList()` gained a completed task on Dec 16 and a timed event on Dec 20, which `cal-month` and `cal-day` show too). v1.5.0, 32 scenes and 960 PNGs, added the calendar scenes, `cal-month` (December 2026 with every chip state, user colors, a full day and both notes) and
