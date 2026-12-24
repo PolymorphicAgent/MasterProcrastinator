@@ -9,6 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { BEACON_SAMPLE, MIXED_LINE } from '../../server/lib/fault.mjs';
+import { NEWAPP_CSP } from '../../server/lib/headers.mjs';
+import { BEACON_FORMS } from '../../server/lib/swblock.mjs';
+import { TOMBSTONE_JS } from '../../server/lib/tombstone.mjs';
 import { V1_PAGE } from '../../server/lib/v1page.mjs';
 import { request, rawRequest, startServer } from '../helpers/mpserver.js';
 
@@ -344,5 +348,97 @@ describe('the v1-missing fault in production is no route', () => {
     const r = await request(srv, '/v1/');
     assert.equal(r.status, 200);
     assert.match(r.text, /<title>classic<\/title>/);
+  });
+});
+
+// v1.7.1: the four faults of the service worker's tests, each with a fixed target. The worker installs what it asks for with a
+// query `b=`, so the two faults about its download touch only such a request.
+describe('the v1.7.1 faults', () => {
+  const ABOUT = 'About.\n';
+  const INDEX = '<!doctype html><title>x</title><body>\n</body>\n';
+  const WORKER = 'self.own = 1;\n';
+  let site;
+  let srv;
+  before(async () => {
+    site = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fault-sw-'));
+    fs.writeFileSync(path.join(site, 'index.html'), INDEX);
+    fs.writeFileSync(path.join(site, 'ABOUT.md'), ABOUT);
+    fs.writeFileSync(path.join(site, 'sw.js'), WORKER);
+    srv = await startServer({ dev: true, root: site });
+  });
+  after(async () => {
+    await srv.stop();
+    fs.rmSync(site, { recursive: true, force: true });
+  });
+  const set = async (mode, on) => assert.equal((await post(srv, body(mode, on))).status, 204, mode);
+  async function during(mode, run) {
+    await set(mode, true);
+    try {
+      await run();
+    } finally {
+      await set(mode, false);
+    }
+  }
+
+  test('sw-404: /sw.js is a 404, whatever else would have been served there; off gives it back', async () => {
+    const before = await request(srv, '/sw.js');
+    assert.equal(before.text, WORKER);
+    await during('sw-404', async () => {
+      for (const method of ['GET', 'HEAD']) assert.equal((await request(srv, '/sw.js', { method })).status, 404, method);
+      await during('dummy-sw', async () => assert.equal((await request(srv, '/sw.js')).status, 404, 'it wins over a fault worker'));
+      assert.equal((await request(srv, '/sw.js', { headers: { 'If-None-Match': before.headers.etag } })).status, 404);
+      assert.equal((await request(srv, '/')).status, 200);
+      assert.equal((await request(srv, '/ABOUT.md?b=1')).text, ABOUT);
+    });
+    assert.equal((await request(srv, '/sw.js')).text, WORKER);
+    // and without a sw.js of its own the server still answers the tombstone when the switch is off
+    assert.notEqual(before.text, TOMBSTONE_JS);
+  });
+
+  test('precache-mixed: /ABOUT.md with b= has one line more, with another ETag; without b= it is the file', async () => {
+    const plain = await request(srv, '/ABOUT.md?b=1');
+    await during('precache-mixed', async () => {
+      const r = await request(srv, '/ABOUT.md?b=0123456789abcdef');
+      assert.equal(r.status, 200);
+      assert.equal(r.text, ABOUT + MIXED_LINE);
+      assert.equal(r.headers['content-type'], 'text/markdown; charset=utf-8');
+      assert.equal(r.headers['cache-control'], 'no-cache');
+      assert.notEqual(r.headers.etag, plain.headers.etag);
+      for (const p of ['/ABOUT.md', '/ABOUT.md?x=1']) assert.equal((await request(srv, p)).text, ABOUT, p);
+      assert.equal((await request(srv, '/index.html?b=1')).text, INDEX, 'only ABOUT.md');
+      assert.equal((await request(srv, '/sw.js?b=1')).text, WORKER);
+    });
+    assert.equal((await request(srv, '/ABOUT.md?b=1')).text, ABOUT);
+  });
+
+  test('precache-fail: /ABOUT.md with b= is a 503, and it wins over precache-mixed', async () => {
+    await during('precache-fail', async () => {
+      assert.equal((await request(srv, '/ABOUT.md?b=1')).status, 503);
+      await during('precache-mixed', async () => assert.equal((await request(srv, '/ABOUT.md?b=1')).status, 503));
+      for (const p of ['/ABOUT.md', '/ABOUT.md?x=1']) assert.equal((await request(srv, p)).text, ABOUT, p);
+      assert.equal((await request(srv, '/index.html?b=1')).status, 200);
+    });
+    assert.equal((await request(srv, '/ABOUT.md?b=1')).status, 200);
+  });
+
+  test('beacon: / and /index.html carry the tag under the same policy, and taking it out gives the file; off gives it back', async () => {
+    const plain = await request(srv, '/');
+    await during('beacon', async () => {
+      for (const p of ['/', '/index.html', '/index.html?b=1']) {
+        const r = await request(srv, p);
+        assert.equal(r.status, 200, p);
+        assert.ok(r.text.includes(BEACON_SAMPLE), p);
+        assert.ok(BEACON_FORMS.some((form) => r.text.replace(new RegExp(form, 'i'), '') === INDEX), `${p}: stripped, it is the file`);
+        assert.equal(r.headers['content-security-policy'], NEWAPP_CSP, p);
+        assert.equal(r.headers['content-type'], 'text/html; charset=utf-8', p);
+        assert.equal(Number(r.headers['content-length']), r.body.length, p);
+        assert.notEqual(r.headers.etag, plain.headers.etag, p);
+      }
+      const head = await request(srv, '/', { method: 'HEAD' });
+      assert.equal(Number(head.headers['content-length']), INDEX.length + BEACON_SAMPLE.length + 1);
+      assert.equal((await request(srv, '/ABOUT.md')).text, ABOUT);
+    });
+    assert.equal((await request(srv, '/')).text, INDEX);
+    assert.equal((await request(srv, '/')).headers.etag, plain.headers.etag);
   });
 });

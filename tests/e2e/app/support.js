@@ -13,6 +13,7 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { sealOf, sealedLocal } from '../../helpers/seal.js';
 import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
+import { readStamp, stampedFiles } from '../../../tools/stamp.mjs';
 import { backupFileIds } from '../../../src/core/backups.js';
 import { backupIdOf } from '../../../src/core/ids.js';
 import { localDate } from '../../../src/core/time.js';
@@ -44,13 +45,19 @@ export function noWebGL(target) {
   });
 }
 
-/** `src/version.js`'s values, read from disk (they change at Finalize's stamp: never a literal in a test). */
+let stamp = null; // computed once per worker process: it hashes every shipped file
+
+/**
+ * The version and build the page is served with (never a literal in a test). The --dev server sends `src/version.js` as a stamp of the
+ * files on disk would write it (v1.7.1, server/lib/live.mjs), so it is computed the same way: the disk's `src/version.js` is not what a
+ * branch serves. The version is `version.json`'s.
+ */
 export function stampOf() {
-  const text = fs.readFileSync(path.join(REPO_ROOT, 'src', 'version.js'), 'utf8');
-  return {
-    version: /export const version = '([^']*)'/.exec(text)[1],
-    build: /export const build = '([^']*)'/.exec(text)[1],
-  };
+  if (stamp === null) {
+    const { version, killSW } = readStamp(REPO_ROOT);
+    stamp = { version, build: JSON.parse(stampedFiles(REPO_ROOT, version, { killSW })['version.json']).build };
+  }
+  return { ...stamp };
 }
 
 /**

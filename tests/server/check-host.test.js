@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { DEV_ONLY } from '../../server/lib/allowlist.mjs';
 import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, probesFromHtml, runChecks, urlPathOf } from '../../tools/check-host.mjs';
+import { stampedRepo } from '../helpers/deploy.js';
 import { REPO_ROOT, copyServer, request, startServer } from '../helpers/mpserver.js';
 
 const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over'];
@@ -68,10 +69,10 @@ const copyOf = (...probes) => Object.fromEntries(probes.map((pr) => [pr.file, pr
  * Like check(), and the status of every probed path as the server answered it, asked before the server stops: the verdict's detail names
  * only the first three problems, so the paths are judged here one by one. `expected` is { probed path: status }, 404 for any other probe.
  */
-async function checkProbes(startOptions, expected) {
+async function checkProbes(startOptions, expected, { repo = REPO_ROOT } = {}) {
   const srv = await startServer(startOptions);
   try {
-    const results = await runChecks({ mode: 'origin', base: srv.url, repo: REPO_ROOT });
+    const results = await runChecks({ mode: 'origin', base: srv.url, repo });
     const problems = [];
     for (const { path: probePath } of PROBES) {
       const want = expected[probePath] ?? 404;
@@ -136,12 +137,15 @@ describe('check-host --origin on a production server over the repository', () =>
 
 describe('check-host --origin: each negative case fails exactly its ids', () => {
   test('a --dev server over the repository: hsts, security-headers, private-paths', async () => {
+    // Changes on purpose in v1.7.1: a --dev server sends sw.js, version.json and src/version.js as a stamp of the files would write them,
+    // so what it is judged against is a stamped copy of the repository, whose bytes are the ones it sends. It still serves the repository.
+    const { root: repo } = stampedRepo(path.join(tmp, 'stamped-repo'));
     const { results: r, problems } = await checkProbes({ dev: true }, {
       [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ (src/ is in SITE since v1.3.1, so it is no probe)
       '/__dev/fault': 405,
       '/__dev/ref/live1.0/': 200, // git is available here, so the copy of 1.0 is served
       // Changes on purpose at the switch-over (v1.3.9): /real.html is retired (a 404 in every mode), so it is no longer a 200 probe here.
-    });
+    }, { repo });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
     assert.equal(problems.length, 3, 'the probed harness file, /__dev/fault and the copy of 1.0 (/real.html, /js/app.js and /css/styles.css are 404s since the switch-over)');

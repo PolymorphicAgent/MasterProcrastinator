@@ -3,14 +3,18 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { DUMMY_SW_JS, FAULT_BODY_LIMIT, FAULT_MODES, createFaultState, hasDevHeader, parseFaultBody } from '../../server/lib/fault.mjs';
+import {
+  BEACON_SAMPLE, DUMMY_SW_JS, FAULT_BODY_LIMIT, FAULT_MODES, MIXED_LINE, createFaultState, hasBuildQuery, hasDevHeader, parseFaultBody, withBeacon,
+} from '../../server/lib/fault.mjs';
+import { BEACON_FORMS } from '../../server/lib/swblock.mjs';
 import { TOMBSTONE_JS } from '../../server/lib/tombstone.mjs';
 
 describe('the mode table', () => {
-  test('two rows: dummy-sw, whose worker only skips waiting and never claims, and v1-missing (v1.3.9), which has no worker', () => {
-    assert.deepEqual(FAULT_MODES.map((m) => m.name), ['dummy-sw', 'v1-missing']);
+  // Changes on purpose in v1.7.1: four rows more, for the service worker's tests; only dummy-sw has a worker.
+  test('six rows: dummy-sw, whose worker only skips waiting and never claims, v1-missing (v1.3.9) and the four of v1.7.1, which have no worker', () => {
+    assert.deepEqual(FAULT_MODES.map((m) => m.name), ['dummy-sw', 'v1-missing', 'sw-404', 'precache-mixed', 'precache-fail', 'beacon']);
     assert.equal(FAULT_MODES[0].swScript, DUMMY_SW_JS);
-    assert.equal('swScript' in FAULT_MODES[1], false, 'v1-missing serves no worker at /sw.js');
+    for (const m of FAULT_MODES.slice(1)) assert.equal('swScript' in m, false, `${m.name} serves no worker at /sw.js`);
     assert.match(DUMMY_SW_JS, /addEventListener\('install'/);
     assert.match(DUMMY_SW_JS, /skipWaiting\(\)/);
     assert.doesNotMatch(DUMMY_SW_JS.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'), /claim|fetch|activate/);
@@ -141,5 +145,29 @@ describe('parseFaultBody', () => {
     for (const bad of ['', 'x', '{', 'null', '[]', '[{"mode":"a","on":true}]', '"mode"', '5', '{}', '{"mode":"a"}', '{"on":true}', '{"mode":1,"on":true}', '{"mode":"a","on":"true"}', '{"mode":"a","on":1}', '{"mode":null,"on":false}', '﻿{"mode":"a","on":true}']) {
       assert.deepEqual(parse(bad), { ok: false }, JSON.stringify(bad));
     }
+  });
+});
+
+describe('what the v1.7.1 faults put in a response', () => {
+  const TAGGED = `<html><body>\n<p>x</p>\n${BEACON_SAMPLE}\n</body></html>\n`;
+
+  test('the beacon goes before the last </body> with a line break, or at the end of a text without one', () => {
+    assert.equal(withBeacon('<html><body>\n<p>x</p>\n</body></html>\n'), TAGGED);
+    assert.equal(withBeacon('a</body>b</body>'), `a</body>b${BEACON_SAMPLE}\n</body>`);
+    assert.equal(withBeacon('abc'), `abc${BEACON_SAMPLE}\n`);
+  });
+
+  test("the sample is a tag the worker and check-host know: one of BEACON_FORMS takes it out and leaves the file's own bytes", () => {
+    const original = '<html><body>\n<p>x</p>\n</body></html>\n';
+    assert.ok(BEACON_FORMS.some((form) => TAGGED.replace(new RegExp(form, 'i'), '') === original));
+  });
+
+  test('precache-mixed adds one line', () => {
+    assert.match(MIXED_LINE, /^[^\n]+\n$/);
+  });
+
+  test('hasBuildQuery: a parameter named b, with or without a value', () => {
+    for (const query of ['b=0123456789abcdef', 'b=', 'b', 'x=1&b=2']) assert.equal(hasBuildQuery(query), true, query);
+    for (const query of ['', 'x=1', 'bb=1', 'x=b', 'B=1']) assert.equal(hasBuildQuery(query), false, query);
   });
 });
