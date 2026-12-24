@@ -1,7 +1,7 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, tab, focus });   the handle of `openDialog`
+//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, tab, focus });   the handle of `openDialog`
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
 // the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles (with the delete of a custom
@@ -26,6 +26,10 @@
 // v1.3.9: `local` (the page's local adapter; required in real mode by `buildAbout`, which checks it when About is built) goes to About's "Always open
 // classic" switch, and an `AbortController` made here ends that switch's `onChange` subscription when the dialog closes.
 //
+// v1.7.0 (item 8): `build` (the page's build) and `updates` ({ state, onChange, reload, store }, required in real mode, null in preview mode) go to About's
+// build line, update line and Reload; both are checked here, after `local`, so a late TypeError of `buildAbout` is never an unhandled rejection. Settings holds
+// nothing that a close would keep, so a Reload from it loses nothing.
+//
 // v1.3.8: `data` (required) is `{ store, io, exporter, storage, copy }` (`copy` null in preview mode; the test seams `dialogs`, `toast` and `save` of
 // settings/data.js pass through): the Data tab is `buildData(doc, { ...data, mode })`, and its `dispose` joins the teardown. `tab` (an id of `SETTINGS_TABS`) and
 // `focus` (`'storage' | 'export' | 'import' | 'backups'`; it implies `tab: 'data'`) are optional deep links: the tab is selected (`lastTab` follows) and the focus goes to the section's
@@ -39,7 +43,7 @@ import {
 import { SWATCHES } from '../../theme/presets.js';
 import { openDialog } from '../dialogs.js';
 import { createTabs } from '../tabs.js';
-import { buildAbout } from './about.js';
+import { buildAbout, isAboutUpdates } from './about.js';
 import { buildAppearance } from './appearance.js';
 import { buildData } from './data.js';
 import { buildParticles } from './particles.js';
@@ -316,7 +320,7 @@ function buildDefaults(doc, { store, files }) {
 export function openSettings(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
-  const { theme, version, mode, local } = options;
+  const { theme, version, mode, local, build, updates } = options;
   if (theme === null || typeof theme !== 'object') throw fail('theme must be a theme engine');
   if (typeof version !== 'string') throw fail('version must be a string');
   if (mode !== 'real' && mode !== 'preview') throw fail('mode must be real or preview');
@@ -346,6 +350,8 @@ export function openSettings(doc, options) {
   if (mode === 'real' && (local === null || typeof local !== 'object' || ['get', 'set', 'remove', 'onChange'].some((m) => typeof local[m] !== 'function'))) {
     throw fail('local must be the local adapter in real mode'); // About's switch needs it; a late TypeError would be an unhandled rejection
   }
+  if (typeof build !== 'string') throw fail('build must be a string');
+  if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   if (open !== null && open.element.isConnected) {
     if (openTabs !== null) goTo(doc, openTabs, tab, focus);
     return open;
@@ -366,7 +372,7 @@ export function openSettings(doc, options) {
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode, local, signal: closing.signal }).then((content) => panels.about.replaceChildren(content));
+    buildAbout(doc, { version, mode, build, updates, local, signal: closing.signal }).then((content) => panels.about.replaceChildren(content));
   }
 
   const tabs = createTabs(doc, {

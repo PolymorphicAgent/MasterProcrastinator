@@ -175,6 +175,44 @@ function fakeChoice(initial, { failSet = false, failRemove = false, failGet = fa
   };
 }
 
+const BUILD = '0123456789abcdef';
+
+/**
+ * A fake of About's `updates` ({ state, onChange, reload, store }): `say(verdict)` moves the check and calls its listeners, `mark()` sets the store's flag and
+ * emits `state`, `reload()` counts its calls and resolves with what `answer(result)` gives.
+ */
+function fakeAbout() {
+  const listeners = new Set();
+  const storeListeners = new Set();
+  let last = null;
+  let outdated = false;
+  let resolve = null;
+  const u = {
+    reloads: 0,
+    listeners,
+    storeListeners,
+    state: () => ({ last, failures: 0 }),
+    onChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    reload: () => { u.reloads += 1; return new Promise((r) => { resolve = r; }); },
+    store: {
+      state: () => ({ outdated }),
+      on: (type, fn) => { assert.equal(type, 'state'); storeListeners.add(fn); return () => { storeListeners.delete(fn); }; },
+    },
+    say(verdict, at = new Date(2026, 11, 24, 14, 3).getTime()) {
+      last = { at, verdict };
+      for (const fn of [...listeners]) fn({ last, failures: 0 });
+    },
+    mark() {
+      outdated = true;
+      for (const fn of [...storeListeners]) fn({ outdated });
+    },
+    answer: async (result) => { resolve(result); await Promise.resolve(); await Promise.resolve(); },
+  };
+  return u;
+}
+/** The options every real-mode About needs since v1.7.0 (item 8). */
+const about = (updates = fakeAbout()) => ({ build: BUILD, updates });
+
 // ---------- tabStep and createTabs ----------
 
 describe('tabStep', () => {
@@ -1503,7 +1541,7 @@ describe('openSettings and the created control (v1.4.1, item 11)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const options = (created, extra = {}) => ({ theme: fakeEngine(), version: '1.4.1', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search: fakeCreated(), defaults: fakeDefaults(), tab: 'general', ...extra });
+  const options = (created, extra = {}) => ({ theme: fakeEngine(), version: '1.4.1', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search: fakeCreated(), defaults: fakeDefaults(), tab: 'general', ...about(), ...extra });
   const switchOf = (w) => w.doc.getElementById('settings-panel-general').byClass('switch')[0];
   const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -1652,7 +1690,7 @@ describe('openSettings and the toolbar Search control (v1.4.3, item 9)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const options = (search, created = fakeCreated(), extra = {}) => ({ theme: fakeEngine(), version: '1.4.3', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search, defaults: fakeDefaults(), tab: 'general', ...extra });
+  const options = (search, created = fakeCreated(), extra = {}) => ({ theme: fakeEngine(), version: '1.4.3', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search, defaults: fakeDefaults(), tab: 'general', ...about(), ...extra });
   const switches = (w) => w.doc.getElementById('settings-panel-general').byClass('switch');
   const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -1804,7 +1842,8 @@ describe('the exported texts are the brief\'s', () => {
   // Changes on purpose in v1.6.0: the D16 note and its three exports are gone (item 8).
   test('theme, About, Classic and the panels', () => {
     assert.equal(THEME_NOT_SAVED, "Couldn't save this theme, so it applies to this page only.");
-    assert.equal(ABOUT_FAILED_TEXT, "About couldn't be loaded. Reload the page to try again.");
+    // Changes on purpose in v1.7.0 (item 8): only the two texts can be missing, and reopening Settings retries.
+    assert.equal(ABOUT_FAILED_TEXT, "The rest of About couldn't be loaded. Open Settings again to retry.");
     assert.equal(ABOUT_PREVIEW_NOTE, 'This is the preview: it works on a copy of your tasks.');
     assert.equal(CLASSIC_TEXT_REAL, 'The classic version stays at /v1/. Both versions use the same tasks on this device.');
     assert.equal(CLASSIC_TEXT_PREVIEW, 'The classic version stays at /v1/ and shows your real tasks. This preview works on a copy of them, and its changes never reach them.');
@@ -1866,7 +1905,7 @@ describe('openSettings with the Data tab', () => {
       },
     };
   };
-  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: s.data, ...extra });
+  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: s.data, ...about(), ...extra });
   const hiddenPanels = (w) => Object.fromEntries(SETTINGS_TABS.map((t) => [t.id, w.doc.getElementById(`settings-panel-${t.id}`).hidden]));
 
   test('the Data panel is the built tab; tab and focus select Data and focus the section heading; lastTab follows; close disposes it', async () => {
@@ -1953,7 +1992,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: surfaces(), ...extra });
+  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: surfaces(), ...about(), ...extra });
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
 
   test('the local passed to openSettings is the one About\'s switch reads and writes, once About is selected', async () => {
@@ -2006,6 +2045,26 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     assert.equal(local.log.filter((c) => c[0] === 'off').length, 1);
   });
 
+  test('v1.7.0: build and updates are checked in real mode and reach About, whose subscriptions end with the dialog', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html';
+    const local = fakeChoice();
+    assert.equal(problem(() => openSettings(w.doc, base({ local, build: undefined }))), 'openSettings: build must be a string');
+    assert.equal(problem(() => openSettings(w.doc, base({ local, updates: null }))), 'openSettings: updates must be the update check in real mode');
+    assert.equal(problem(() => openSettings(w.doc, base({ local, updates: {} }))), 'openSettings: updates must be the update check in real mode');
+    const u = fakeAbout();
+    const d = openSettings(w.doc, base({ local, tab: 'about', updates: u }));
+    await settle();
+    const panel = w.doc.getElementById('settings-panel-about');
+    assert.equal(panel.byClass('hint-line').filter((p) => p.textContent === `Build ${BUILD}`).length, 1);
+    u.mark();
+    assert.equal(panel.byClass('about-update')[0].children[0].textContent, 'A new version is available.');
+    assert.equal(u.listeners.size, 1);
+    d.close();
+    await d.result;
+    assert.equal(u.listeners.size + u.storeListeners.size, 0);
+  });
+
   test('a dialog closed before About was ever built builds no switch and subscribes to nothing', async () => {
     const w = createFakeUiDom();
     w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
@@ -2049,7 +2108,7 @@ describe('buildAbout', () => {
 
   test('the head row, the notes of the current minor, ABOUT, then the Classic version block', async () => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() });
     assert.equal(root.className, 'about');
     const [head, details, md, title, classic] = root.children;
     assert.equal(head.className, 'about-head');
@@ -2089,12 +2148,12 @@ describe('buildAbout', () => {
 
   test('preview mode adds the preview note right after the head row and says the preview texts, never the real one', async () => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' });
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD });
     assert.equal(root.children[1].className, 'hint-line');
     assert.equal(root.children[1].textContent, ABOUT_PREVIEW_NOTE);
     const classic = root.byClass('classic')[0];
     assert.equal(classic.children[0].textContent, CLASSIC_TEXT_PREVIEW);
-    const real = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
+    const real = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() });
     assert.equal(real.byClass('hint-line').filter((p) => p.textContent === ABOUT_PREVIEW_NOTE).length, 0);
   });
 
@@ -2103,33 +2162,150 @@ describe('buildAbout', () => {
   // Changes on purpose in v1.6.0: 1.6 gets notes in this version, so the minor without a file is 1.7 (it was 1.6).
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.7.0', mode: 'real', local: fakeChoice() });
+    const root = await buildAbout(fakeDoc(), { version: '1.7.0', mode: 'real', local: fakeChoice(), ...about() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['ABOUT.md']);
     assert.equal(root.children[0].children[1].children[1].textContent, 'v1.7.0');
   });
 
-  test('a failed ABOUT fetch, a failed notes fetch and a text with a problem give the failed text and never reject', async () => {
+  // Changes on purpose in v1.7.0 (item 8): a failed fetch replaces only the two texts; the head, the build, the update line and the Classic block stay.
+  /** The panel after a fetch or a render failed: the head with its lines, the one sentence, the Classic version block. */
+  function assertFailed(root) {
+    assert.equal(root.className, 'about');
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic']);
+    assert.equal(root.children[1].textContent, ABOUT_FAILED_TEXT);
+    const who = root.children[0].children[1];
+    assert.deepEqual(who.children.map((c) => c.className), ['', 'pill', 'hint-line', 'hint-line', 'about-update']);
+    assert.equal(who.children[0].textContent, 'Master Procrastinator');
+    assert.equal(who.children[1].textContent, 'v1.3.3');
+    assert.equal(who.children[3].textContent, `Build ${BUILD}`);
+    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'A']);
+    assert.equal(root.byClass('md-doc').length, 0);
+  }
+  const realAbout = () => buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() });
+
+  test('a failed ABOUT fetch, a failed notes fetch, a text with a problem and no network replace the two texts by one line and never reject', async () => {
     stub({ 'version-readmes/1.3.md': NOTES });
-    let root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
-    assert.equal(root.tagName, 'P');
-    assert.equal(root.className, 'hint-line');
-    assert.equal(root.textContent, ABOUT_FAILED_TEXT);
+    assertFailed(await realAbout());
     forgetFetched();
     stub({ 'ABOUT.md': ABOUT });
-    root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
-    assert.equal(root.textContent, ABOUT_FAILED_TEXT);
+    assertFailed(await realAbout());
     forgetFetched();
     stub({ 'ABOUT.md': 'x <script>alert(1)</script>', 'version-readmes/1.3.md': NOTES });
-    root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
-    assert.equal(root.textContent, ABOUT_FAILED_TEXT);
+    assertFailed(await realAbout());
+    forgetFetched();
+    globalThis.fetch = async () => { throw new TypeError('offline'); };
+    assertFailed(await realAbout());
   });
 
-  test('a failure is not remembered: a second call, with the files back, builds the panel', async () => {
+  test('a failure is not remembered: a second call, with the files back, builds the texts', async () => {
     stub({});
-    assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() })).textContent, ABOUT_FAILED_TEXT);
+    assertFailed(await realAbout());
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() })).className, 'about');
+    const root = await realAbout();
+    assert.equal(root.byClass('md-doc').length, 2);
+    assert.equal(root.byClass('hint-line').filter((p) => p.textContent === ABOUT_FAILED_TEXT).length, 0);
+  });
+
+  // ---------- v1.7.0, item 8: the build and the update check ----------
+
+  /** A built real-mode About with its update line and Reload button. */
+  async function aboutOf(updates, extra = {}) {
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about(updates), ...extra });
+    const box = root.byClass('about-update')[0];
+    const [line, button] = box.children;
+    return { root, box, line, button, text: () => line.textContent };
+  }
+
+  test('the build stands under the head\'s line, and the update line under it, not a live region', async () => {
+    const a = await aboutOf(fakeAbout());
+    const who = a.root.children[0].children[1];
+    assert.equal(who.children[2].textContent, 'Runs in your browser · open source');
+    assert.equal(who.children[3].textContent, `Build ${BUILD}`);
+    assert.equal(who.children[4], a.box);
+    assert.equal(a.text(), 'Not checked for updates yet.');
+    assert.equal(a.button.hidden, true);
+    assert.equal(a.button.type, 'button');
+    assert.equal(a.button.textContent, 'Reload');
+    for (const e of [a.line, a.box]) {
+      assert.equal(e.getAttribute('aria-live'), null);
+      assert.equal(e.getAttribute('role'), null);
+    }
+  });
+
+  test('preview mode shows the build only', async () => {
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    const u = fakeAbout();
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', ...about(u) }); // an update check given all the same is not used
+    assert.equal(root.byClass('hint-line').filter((p) => p.textContent === `Build ${BUILD}`).length, 1);
+    assert.equal(root.byClass('about-update').length, 0);
+    assert.equal(u.listeners.size + u.storeListeners.size, 0);
+  });
+
+  test('the line follows the checks and the store while it is open; Reload shows once the tab is outdated', async () => {
+    const u = fakeAbout();
+    const a = await aboutOf(u);
+    const when = 'Dec 24, 2026, 14:03';
+    u.say('same');
+    assert.equal(a.text(), `Up to date. Last check: ${when}.`);
+    u.say('failed');
+    assert.equal(a.text(), `The last check for updates failed: ${when}.`);
+    u.say('offline');
+    assert.equal(a.text(), `This device was offline at the last check for updates: ${when}.`);
+    assert.equal(a.button.hidden, true);
+    u.mark(); // the store's `state` alone redraws it
+    assert.equal(a.text(), `A new version is available. Last check: ${when}.`);
+    assert.equal(a.button.hidden, false);
+    u.say('same');
+    assert.equal(a.text(), `A new version is available. Last check: ${when}.`);
+  });
+
+  test('its subscriptions end with the signal, and an aborted one makes none', async () => {
+    const u = fakeAbout();
+    const closing = new AbortController();
+    const a = await aboutOf(u, { signal: closing.signal });
+    assert.equal(u.listeners.size, 1);
+    assert.equal(u.storeListeners.size, 1);
+    closing.abort();
+    assert.equal(u.listeners.size, 0);
+    assert.equal(u.storeListeners.size, 0);
+    u.say('same');
+    assert.equal(a.text(), 'Not checked for updates yet.');
+    const late = fakeAbout();
+    await aboutOf(late, { signal: closing.signal });
+    assert.equal(late.listeners.size + late.storeListeners.size, 0);
+  });
+
+  test('Reload: aria-disabled with the waiting line while it runs, one call; offline says so until the next `different`', async () => {
+    const u = fakeAbout();
+    const a = await aboutOf(u);
+    u.say('different');
+    u.mark();
+    const available = a.text();
+    a.button.fire('click');
+    assert.equal(a.button.getAttribute('aria-disabled'), 'true');
+    assert.equal(a.text(), 'Reloading when your changes are saved…');
+    a.button.fire('click');
+    assert.equal(u.reloads, 1);
+    u.say('failed');
+    assert.equal(a.text(), 'Reloading when your changes are saved…', 'a check during the wait leaves it');
+    await u.answer('offline');
+    assert.equal(a.button.getAttribute('aria-disabled'), null);
+    assert.equal(a.text(), "This device is offline. Reload when it's connected again.");
+    u.say('offline');
+    u.say('same');
+    assert.equal(a.text(), "This device is offline. Reload when it's connected again.");
+    u.say('different');
+    assert.equal(a.text(), available);
+    a.button.fire('click');
+    await u.answer('dialog');
+    assert.equal(a.button.getAttribute('aria-disabled'), null);
+    assert.equal(a.text(), available);
+    a.button.fire('click');
+    assert.equal(u.reloads, 3);
+    await u.answer('reloading');
+    assert.equal(a.text(), 'Reloading when your changes are saved…', 'the page goes');
   });
 
   // ---------- v1.3.9, item 12: "Always open classic" ----------
@@ -2138,7 +2314,7 @@ describe('buildAbout', () => {
   const inputOf = (root) => switchOf(root).all((n) => n.tagName === 'INPUT')[0];
   const built = async (local, extra = {}, doc = fakeDoc()) => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    return buildAbout(doc, { version: '1.3.9', mode: 'real', local, toast: () => {}, ...extra });
+    return buildAbout(doc, { version: '1.3.9', mode: 'real', local, toast: () => {}, ...about(), ...extra });
   };
 
   test('the texts are the brief\'s', () => {
@@ -2270,28 +2446,36 @@ describe('buildAbout', () => {
 
   test('preview mode shows no switch, needs no local and never reads the key', async () => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' });
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD });
     assert.equal(root.byClass('switch').length, 0);
     assert.deepEqual(root.byClass('classic')[0].children.map((c) => c.tagName), ['P', 'A']);
     forgetFetched();
     const local = fakeChoice('1');
-    const again = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', local });
+    const again = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', local, build: BUILD });
     assert.equal(again.byClass('switch').length, 0);
     assert.deepEqual(local.log, []);
   });
 
   test('real mode without a usable local is a TypeError naming local, before anything is fetched', async () => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' }), { name: 'TypeError', message: /buildAbout: local/ });
-    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: null }), /buildAbout: local/);
-    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: { get() {}, set() {}, remove() {} } }), /buildAbout: local/);
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', ...about() }), { name: 'TypeError', message: /buildAbout: local/ });
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: null, ...about() }), /buildAbout: local/);
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: { get() {}, set() {}, remove() {} }, ...about() }), /buildAbout: local/);
     assert.deepEqual(calls, []);
   });
 
   test('a bad argument is a TypeError naming buildAbout (a rejection, never the failed text)', async () => {
     await assert.rejects(buildAbout(null, { version: '1.3.3', mode: 'real', local: fakeChoice() }), /buildAbout: doc/);
-    await assert.rejects(buildAbout(fakeDoc(), { version: 'x', mode: 'real', local: fakeChoice() }), TypeError);
-    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'other' }), /buildAbout: mode/);
+    await assert.rejects(buildAbout(fakeDoc(), { version: 'x', mode: 'real', local: fakeChoice(), ...about() }), TypeError);
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'other', ...about() }), /buildAbout: mode/);
+    // v1.7.0: the build in both modes, the update check's members in real mode
+    const real = { version: '1.3.3', mode: 'real', local: fakeChoice() };
+    await assert.rejects(buildAbout(fakeDoc(), { ...real, updates: fakeAbout() }), /buildAbout: build/);
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' }), /buildAbout: build/);
+    const u = fakeAbout();
+    for (const updates of [undefined, null, {}, { ...u, state: 1 }, { ...u, onChange: undefined }, { ...u, reload: undefined }, { ...u, store: undefined }, { ...u, store: { state: u.store.state } }]) {
+      await assert.rejects(buildAbout(fakeDoc(), { ...real, build: BUILD, updates }), /buildAbout: updates/);
+    }
   });
 });
 
@@ -2476,7 +2660,7 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     const ui = createFakeUiDom();
     const d = openSettings(ui.doc, {
       theme: fakeEngine(), version: '1.4.4', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created: fakeCreated(),
-      search: fakeCreated(), defaults: { store, files: cache }, tab: 'general',
+      search: fakeCreated(), defaults: { store, files: cache }, tab: 'general', ...about(),
     });
     dialogs.push(d);
     d.element.querySelector = (sel) => (sel === '.toast-host' ? d.element.byClass('toast-host')[0] : null);
@@ -2800,7 +2984,7 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     const ui = createFakeUiDom();
     const d = openSettings(ui.doc, {
       theme: fakeEngine(), version: '1.4.4', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created: fakeCreated(), search: fakeCreated(),
-      defaults: { store: { ...store, run: (...a) => { calls.push(a[0]); return real.run(...a); } }, files: { scope: () => ({ file: async () => null, close() {} }) } }, tab: 'general',
+      defaults: { store: { ...store, run: (...a) => { calls.push(a[0]); return real.run(...a); } }, files: { scope: () => ({ file: async () => null, close() {} }) } }, tab: 'general', ...about(),
     });
     dialogs.push(d);
     d.element.querySelector = (sel) => (sel === '.toast-host' ? d.element.byClass('toast-host')[0] : null);

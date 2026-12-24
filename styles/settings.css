@@ -438,6 +438,19 @@ h3.sec-title {
   flex-wrap: wrap;
 }
 
+/* v1.7.0 (item 8): the update check's line and its Reload. */
+.about-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.about-update button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: default;
+}
+
 .pill {
   font: 12px var(--mono);
   border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--border));

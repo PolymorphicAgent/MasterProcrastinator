@@ -24,6 +24,7 @@ import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
+import { build } from '../../../src/version.js';
 import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
 import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
@@ -426,8 +427,15 @@ test('S6. a failed About fetch: the panel says so and nothing throws', async ({ 
   await openReal(page);
   const dialog = await openSettings(page);
   await tab(page, 'About').click();
-  await expect(dialog.locator('#settings-panel-about .hint-line')).toHaveText(ABOUT_FAILED_TEXT);
-  await expect(dialog.locator('.about')).toHaveCount(0);
+  // Changes on purpose in v1.7.0 (item 8): the panel keeps its head, its build and update lines and the Classic version block; only the two texts are missing
+  const about = dialog.locator('#settings-panel-about .about');
+  await expect(about.locator('.hint-line').filter({ hasText: ABOUT_FAILED_TEXT })).toHaveText(ABOUT_FAILED_TEXT);
+  await expect(about.locator('.pill')).toBeVisible();
+  await expect(about.locator('.about-head .hint-line').filter({ hasText: `Build ${build}` })).toBeVisible();
+  await expect(about.locator('.about-update .hint-line')).toHaveText(/^Up to date\. Last check: .+\.$/);
+  await expect(about.locator('.about-update button')).toBeHidden();
+  await expect(about.getByRole('heading', { name: 'Classic version' })).toBeVisible();
+  await expect(about.locator('.md-doc')).toHaveCount(0);
   // the other panels still work
   await tab(page, 'General').click();
   // Changes on purpose in v1.4.4: General has more than one hint line (the default icon's and the defaults' too), so the shortcuts' line is named by its text
