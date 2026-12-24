@@ -2668,7 +2668,7 @@ v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
 - [ ] **v1.6.0 — Theme editor** ★ (O1, R5). The first new-app UI that saves, overwrites and deletes entries in the
   shared `hw.mp_custom_themes_v1` while `/v1/` tabs may be open, so it gets the Opus review and the data safety and
   classic coexistence dimension. The classic e2e cases below are acceptance criteria.
-  - **Status (2026-12-24 03:37 UTC):** planned (no owner questions, 10 told fills; found B39, fixed here); building on `v1.6.0-themes`: brief commit, Parts 1a (preview layer, B39), 1b (the themes writer, Opus), 2 (tiles), 3a (shadow picker), 3b (editor), 4a, 4b (e2e, the classic cases), 5 (notes, matrix), then Integrate.
+  - **Status (2026-12-24 05:31 UTC):** building on `v1.6.0-themes`: brief, Parts 1a (preview layer, B39), 1b (the themes writer), 2 (tiles) and 3a (shadow picker) done; 3b (the editor) running after a usage-limit pause, then 4a, 4b (e2e, the classic cases), 5 (notes, matrix) and Integrate.
   - All 11 variables, the particle color, the opacity slider, the shadow-direction picker (the math from
     `shadowPicker.js`) and the shadow color. The shadow is saved in the theme's top-level `shadow` field (B12, §4.7).
   - Live preview; Save as custom (✦ tiles, deleted with Undo); Reset.
