@@ -91,3 +91,28 @@ export const updatesAsked = (page) => page.evaluate(() => window.__updates);
 export async function waitWaiting(page) {
   await expect.poll(async () => (await workerOf(page)).waiting, 'a new worker waits').toBe('installed');
 }
+
+/** The last answer of the page's update check, as plain data. */
+export const lastOf = (page) => page.evaluate(async () => (await (await import('/src/main.js')).boot).updates.state().last);
+
+/** The build the page's controller (`which` 'controller') or waiting worker ('waiting') says it has, or null where there is none. */
+export const workerBuild = (page, which) => page.evaluate(async (name) => {
+  const worker = name === 'controller' ? navigator.serviceWorker.controller : (await navigator.serviceWorker.getRegistration())?.waiting;
+  if (!worker) return null;
+  const { port1, port2 } = new MessageChannel();
+  const answer = new Promise((resolve) => { port1.onmessage = (e) => resolve(e.data.build); });
+  worker.postMessage({ type: 'mp-build' }, [port2]);
+  return answer;
+}, which);
+
+/** Count the page's own calls of `register()`, on every document of the context from now on: `registersAsked(page)` gives the current document's. */
+export const countRegisters = (context) => context.addInitScript(() => {
+  if (typeof ServiceWorkerContainer !== 'function') return;
+  window.__registers = 0;
+  const { register } = ServiceWorkerContainer.prototype;
+  ServiceWorkerContainer.prototype.register = function (...args) {
+    window.__registers += 1;
+    return register.apply(this, args);
+  };
+});
+export const registersAsked = (page) => page.evaluate(() => window.__registers);
