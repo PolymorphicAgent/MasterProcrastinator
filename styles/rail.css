@@ -20,14 +20,20 @@
     grid-template-columns: var(--col) var(--rail);
   }
 
-  /* A rail higher than the window scrolls inside itself. */
+  /* A rail higher than the window scrolls inside itself. The 120 px below it are the footer's (118 px from this width): at the page's end the grid the rail
+     sticks in stops above the footer and would push a taller rail up under the sticky header. In select mode the footer's bottom padding is the bulk bar's room
+     (layout.css), and 72 px is the rest of the footer. */
   .rail {
     display: block;
     position: sticky;
     top: 110px;
     align-self: start;
-    max-height: calc(100vh - 126px);
+    max-height: calc(100vh - 110px - 120px);
     overflow-y: auto;
+  }
+
+  body.selecting .rail {
+    max-height: calc(100vh - 110px - 72px - var(--bulk-room, 112px));
   }
 
   .rail-fold {
@@ -87,6 +93,11 @@
   color: var(--muted);
   font-size: 14px;
   text-align: center;
+}
+
+/* The unreadable line takes the focus and fills the rail, whose `overflow: auto` would clip a ring outside the line: draw it inside. */
+.rail-body > .rail-empty:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ---------- an upcoming event's row ---------- */

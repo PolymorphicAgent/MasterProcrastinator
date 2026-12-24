@@ -1,4 +1,4 @@
-// The rail right of the list at 1200 px and wider, and below that width the block above the list (v1.5.3, the brief's RL1 to RL9; roadmap section 7): the upcoming
+// The rail right of the list at 1200 px and wider, and below that width the block above the list (v1.5.3, the brief's RL1 to RL9 and RL10 of the review; roadmap section 7): the upcoming
 // events and this week as a strip of seven days. It only reads; a press of a row opens the item's dialog, a press of a day opens Calendar > Week on that day, which
 // stores `mp.settings.view` and `calendarMode`. Real mode at `REAL_URL`, no WebGL, the clock at Wednesday 2026-12-23 10:00 local unless a test says (RL6 and RL7
 // install their own). Below 1200 px (tablet and mobile) `rail(page)` opens the block; the content is the same element. Lists are built here. Playwright's WebKit
@@ -14,6 +14,7 @@
 //   RL7  the rail drawn from the clock hook too (the row goes under a held card); no `onDrawn`
 //   RL8  a rail that follows the search or the type filter; a day press that does not leave select mode
 //   RL9  a toast for every failed write; "No events" for an unreadable list
+//   RL10 the rail's max-height as it was first written (100vh - 126px); no select-mode rule for it
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -397,6 +398,47 @@ test('RL4. the rail or the block, never both, with the content in it across live
   await last.focus();
   await expect(last).toBeInViewport({ ratio: 1 });
   expect(await aside(page).evaluate((el) => el.scrollHeight > el.clientHeight), 'the rail scrolls').toBe(true);
+});
+
+// ---------- RL10: the page's end (the review's U18-3) ----------
+
+test('RL10. a rail taller than the window stays below the header at the end of the page, also in select mode', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the rail is shown from 1200 px; the desktop project resizes over its sizes');
+  const many = Array.from({ length: 16 }, (_, i) => event(`t_many${i}`, `Meeting ${i}`, `2026-12-${23 + (i % 7)}`, { location: 'Room 9' }));
+  const filler = Array.from({ length: 20 }, (_, i) => item(`t_fill${i}`, `Filler ${i}`));
+  await open(page, { list: [...many, ...filler] });
+
+  /** Scrolled to the end of the page: the rail is below the header, with its heading where a pointer reaches it, and still scrolls inside itself. */
+  async function expectAtEnd(where) {
+    await page.evaluate(() => new Promise((done) => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+    }));
+    const found = await aside(page).evaluate((el) => {
+      const head = el.querySelector('h3').getBoundingClientRect();
+      const at = document.elementFromPoint(head.left + head.width / 2, head.top + head.height / 2);
+      return {
+        under: document.querySelector('.app-header').getBoundingClientRect().bottom - el.getBoundingClientRect().top,
+        headingReached: el.contains(at),
+        scrolls: el.scrollHeight > el.clientHeight,
+        atEnd: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1,
+      };
+    });
+    expect(found.atEnd, `${where}: the page is at its end`).toBe(true);
+    expect(found.scrolls, `${where}: the rail is at its greatest height`).toBe(true);
+    expect(found.under, `${where}: the header covers none of the rail`).toBeLessThanOrEqual(0);
+    expect(found.headingReached, `${where}: the heading is not covered`).toBe(true);
+  }
+
+  for (const [width, height] of [[1440, 900], [1200, 500]]) {
+    await page.setViewportSize({ width, height });
+    await expectAtEnd(`${width} x ${height}`);
+    await scrollToTop(page);
+    await selectMode(page, true);
+    await expectAtEnd(`${width} x ${height}, select mode`);
+    await scrollToTop(page);
+    await selectMode(page, false);
+  }
 });
 
 // ---------- RL5: the block ----------

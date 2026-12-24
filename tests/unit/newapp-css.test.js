@@ -2448,7 +2448,10 @@ function railLayoutProblems(css) {
   const block = wide.join('\n');
   need('1200 px: ', block, '#app', ['--rail: 300px', '--wide: calc(var(--col) + 20px + var(--rail))']);
   need('1200 px: ', block, '.f-layout', ['grid-template-columns: var(--col) var(--rail)']);
-  need('1200 px: ', block, '.rail', ['display: block', 'position: sticky', 'top: 110px', 'align-self: start', 'max-height: calc(100vh - 126px)', 'overflow-y: auto']);
+  // Changes on purpose at v1.5.3's Finalize (review U18-3; the brief's item 4 had calc(100vh - 126px)): the rail leaves the footer's height free below it, so
+  // at the page's end, where its grid ends above the footer, it isn't pushed up under the sticky header. In select mode the footer's room is the bulk bar's.
+  need('1200 px: ', block, '.rail', ['display: block', 'position: sticky', 'top: 110px', 'align-self: start', 'max-height: calc(100vh - 110px - 120px)', 'overflow-y: auto']);
+  need('1200 px: ', block, 'body.selecting .rail', ['max-height: calc(100vh - 110px - 72px - var(--bulk-room, 112px))']);
   need('1200 px: ', block, '.rail-fold', ['display: none']);
   need('1200 px: ', block, '#calendar', ['justify-self: start']);
   need('1200 px: ', block, '.bulk', ['left: calc(50% - (var(--rail) + 20px) / 2)']);
@@ -2482,6 +2485,8 @@ describe('the rail sheet\'s layout (v1.5.3, item 4)', () => {
       [swap('  .f-layout {\n', '  #app[data-view="list"] .f-layout {\n'), /\.f-layout has no rule/, /takes the tracks/, /another rule of the views/],
       [swap('@media (min-width: 1200px)', '@media (min-width: 1100px)'), /1200 px block is missing/],
       [swap('    position: sticky;\n', '    position: static;\n'), /\.rail lacks position: sticky/],
+      [swap('    max-height: calc(100vh - 110px - 120px);', '    max-height: calc(100vh - 126px);'), /^1200 px: \.rail lacks max-height/],
+      [swap('  body.selecting .rail {', '  body.picking .rail {'), /body\.selecting \.rail has no rule/],
       [swap('    justify-self: start;', '    justify-self: center;'), /#calendar lacks justify-self: start/],
       [swap('    left: calc(50% - (var(--rail) + 20px) / 2);', '    left: 50%;'), /\.bulk lacks left/],
       [swap('#app[data-view="calendar"] :is(.rail, .rail-fold) {', '#app[data-view="calendar"] .rail {'), /rail-fold\) has no rule/, /another rule of the views/],
@@ -2517,6 +2522,8 @@ function railLookProblems(css) {
   need('', plain, '.rcard h3', ['color: var(--muted)', 'text-transform: uppercase', 'font-size: 12px']);
   need('', plain, '.rcard h3 small', ['text-transform: none', 'letter-spacing: 0']);
   need('', plain, '.rail-empty', ['color: var(--muted)']);
+  // the unreadable line fills the rail, which scrolls (overflow: auto) and would clip a ring outside the line
+  need('', plain, '.rail-body > .rail-empty:focus-visible', ['outline-offset: -2px']);
   need('', plain, '.ups', ['margin: 0', 'padding: 0', 'list-style: none']);
   need('', plain, '.up', ['--c: var(--primary)', '--on-c: var(--on-primary)', 'grid-template-columns: 40px minmax(0, 1fr)', 'width: 100%', 'border: 0',
     'border-bottom: 1px dashed var(--border)', 'background: transparent', 'text-align: left']);
@@ -2564,6 +2571,7 @@ describe('the rail sheet\'s looks (v1.5.3, item 4)', () => {
     const cases = [
       [swap('  letter-spacing: 0;\n  text-transform: none;\n', '  letter-spacing: 0;\n  text-transform: none;\n  opacity: .85;\n'), /sets an opacity/],
       [swap('  margin-top: 0;\n', ''), /\.rail-fold (has no rule|lacks margin-top: 0)/],
+      [swap('  outline-offset: -2px;\n', '  outline-offset: 2px;\n'), /\.rail-empty:focus-visible lacks outline-offset/],
       [swap('  border-color: var(--border);\n  background: color-mix(in oklab, var(--c) 10%, transparent);\n  filter: none;\n', '  background: color-mix(in oklab, var(--c) 10%, transparent);\n'), /\.up:hover lacks border-color/, /\.up:hover lacks filter: none/],
       [swap('.up:hover small {\n  color: var(--text);\n}\n', ''), /\.up:hover small has no rule/],
       [swap('  grid-template-columns: repeat(7, minmax(0, 1fr));', '  grid-template-columns: repeat(7, 1fr);'), /\.mw lacks grid-template-columns/],
