@@ -564,6 +564,14 @@ describe('importTheme', () => {
     assert.deepEqual(t.list().slice(2).map((e) => e.name.trim() === e.name), t.list().slice(2).map(() => true));
   });
 
+  test('names: a line break inside becomes one space (a name field would drop it, so the theme could not be saved over)', async () => {
+    const t = await setup([]);
+    for (const [name, stored] of [['Two\nLines', 'Two Lines'], ['Car\rriage', 'Car riage'], ['Both\r\nEnds\n\n\rhere', 'Both Ends here'], ['\r\nPad\n', 'Pad']]) {
+      assert.equal((await load(t, { name })).name, stored, JSON.stringify(name));
+      assert.equal(t.list().at(-1).name, stored, JSON.stringify(name));
+    }
+  });
+
   test('a taken name of 200 characters is shortened, so that it stays within 200; a longer one is renamed by the cleaner', async () => {
     const t = await setup([]);
     const long = `${'n'.repeat(187)}🌊${'n'.repeat(11)}`;

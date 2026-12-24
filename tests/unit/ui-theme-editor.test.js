@@ -285,6 +285,15 @@ describe('createThemeEditor: what loads it', () => {
     assert.equal(p.hint(), THEME_WORDS.hintPreset('Midnight'));
   });
 
+  test('another tab\'s pick of a theme that looks the same does not reload a clean editor', async () => {
+    const p = await setup({ themes: [entry('th1', 'Twin of Midnight', { vars: { ...MIDNIGHT.vars } })] });
+    p.w.set(KEYS.activeTheme, 'th1');
+    await p.settled();
+    assert.equal(p.engine.current().theme.id, 'th1');
+    assert.equal(p.hint(), THEME_WORDS.hintPreset('Midnight'));
+    assert.equal(p.nameInput.value, '');
+  });
+
   test('a preview\'s repaint is not a load: on a read-only and on a full store a picked theme stays in the draft as it is changed', async () => {
     for (const options of [{ initial: { 'hw.schema': '3' } }, { pickFails: true }]) {
       const p = await setup(options);
@@ -340,6 +349,20 @@ describe('createThemeEditor: Save', () => {
     assert.equal(list[1].note, 'keep');
     assert.equal(p.active(), 'th1');
     assert.deepEqual(p.toastTexts(), ['Saved “Mine”.']);
+  });
+
+  test('a stored name with a line break, which the name field shows without it, is still asked about and replaced, not copied', async () => {
+    for (const [stored, shown] of [['Two\nLines', 'TwoLines'], ['Two\r\nLines\n', 'TwoLines'], ['Two\nLines', '']]) {
+      const p = await setup({ themes: [entry('th1', stored)], active: 'th1' });
+      // a browser's text input drops CR and LF from the value it is given; the fake one keeps them
+      p.nameInput.value = shown;
+      p.color('Background', '#010203');
+      await p.save();
+      assert.equal(p.questions.length, 1, JSON.stringify([stored, shown]));
+      p.questions[0].answer(true);
+      await p.settled();
+      assert.deepEqual(p.list().map((t) => [t.id, t.name, t.vars['--bg']]), [['th1', stored, '#010203']], JSON.stringify([stored, shown]));
+    }
   });
 
   test('a new name makes a copy with no question', async () => {
@@ -429,6 +452,22 @@ describe('createThemeEditor: Save', () => {
     p.w.set(KEYS.activeTheme, 'arctic-frost');
     await p.settled();
     assert.equal(p.labelled('Text').value, '#aa0000');
+  });
+
+  test('after a save with a change made while it waited, the next save does not say the theme was changed elsewhere', async () => {
+    const p = await setup({ themes: [] });
+    p.color('Background', '#010203');
+    const held = gate();
+    p.hooks.holdWrite = held.promise;
+    p.button(THEME_WORDS.save).fire('click');
+    p.color('Text', '#aa0000');
+    held.release();
+    await p.settled();
+    p.hooks.holdWrite = null;
+    await p.save();
+    assert.equal(p.questions.length, 1);
+    assert.equal(p.questions[0].text, THEME_WORDS.replaceText);
+    p.questions[0].answer(false);
   });
 
   test('a change between the pick and the end of its save stays too', async () => {
@@ -645,6 +684,76 @@ describe('createThemeEditor: Import and Export', () => {
     assert.deepEqual([theme.name, theme.vars['--bg']], ['My Sea!', '#010203']);
     assert.equal(p.w.read(KEYS.themes), before);
     assert.equal(p.toasts.length, 0);
+  });
+});
+
+describe('createThemeEditor: a file chosen, or an input, too late', () => {
+  const late = () => {
+    const file = themeFileOf({ name: 'Sea', vars: { '--bg': '#001020' } });
+    let reads = 0;
+    return { size: file.size, text: () => { reads += 1; return file.text(); }, reads: () => reads };
+  };
+  /** Open the chooser; resolves a function that chooses `file` in it later. */
+  const opened = async (p) => {
+    await p.press(THEME_WORDS.importTheme);
+    const chooser = p.el.byTag('input').find((i) => i.type === 'file');
+    return async (file) => {
+      chooser.files = [file];
+      chooser.fire('change');
+      await p.settled();
+    };
+  };
+
+  test('a file chosen after Settings closed is not read and nothing is written', async () => {
+    const p = await setup();
+    const choose = await opened(p);
+    p.editor.dispose();
+    const before = p.w.read(KEYS.themes);
+    const file = late();
+    await choose(file);
+    assert.equal(file.reads(), 0);
+    assert.equal(p.w.read(KEYS.themes), before);
+    assert.equal(p.toasts.length, 0);
+  });
+
+  test('a file chosen while a save waits is not read', async () => {
+    const p = await setup({ themes: [] });
+    const choose = await opened(p);
+    const held = gate();
+    p.hooks.holdWrite = held.promise;
+    p.button(THEME_WORDS.save).fire('click');
+    const file = late();
+    await choose(file);
+    held.release();
+    await p.settled();
+    assert.equal(file.reads(), 0);
+    assert.deepEqual(p.list().map((t) => t.name), ['Custom Midnight']);
+  });
+
+  test('a file chosen after the page was blocked is not read, and the reason is said', async () => {
+    const p = await setup();
+    const choose = await opened(p);
+    p.w.set(KEYS.themes, '{');
+    await p.settled();
+    const file = late();
+    await choose(file);
+    assert.equal(file.reads(), 0);
+    assert.deepEqual(p.toastTexts(), [THEME_WORDS.unreadable]);
+    assert.equal(p.w.read(KEYS.themes), '{');
+  });
+
+  test('an input after dispose previews nothing: the page keeps the stored look', async () => {
+    const p = await setup();
+    p.editor.dispose();
+    p.color('Text', '#aa0000');
+    p.color(THEME_WORDS.particleColor, '#336699');
+    p.opacity(40);
+    p.arrow('ArrowRight');
+    p.color(THEME_WORDS.shadowColor, '#ff0000');
+    await p.press(THEME_WORDS.defaultShadow);
+    assert.equal(p.engine.previewing(), false);
+    assert.equal(p.css('--text'), MIDNIGHT.vars['--text']);
+    assert.equal(p.css('--card-shadow'), undefined);
   });
 });
 

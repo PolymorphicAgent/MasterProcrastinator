@@ -230,7 +230,8 @@ function themeOfFile(text) {
  */
 function importedEntry(theme, id) {
   const { id: ignored, ...fields } = theme;
-  if (typeof fields.name === 'string') fields.name = fields.name.trim();
+  // a text field drops CR and LF: a name that kept one could not be typed again, so Save would add a copy
+  if (typeof fields.name === 'string') fields.name = fields.name.replace(/[\r\n]+/g, ' ').trim();
   const clean = cleanImportedTheme({ id, ...fields });
   const view = themeView({ id, ...fields });
   const look = draftOf(shownOf(fields));

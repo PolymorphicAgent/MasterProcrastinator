@@ -201,6 +201,8 @@ export function createThemeEditor(doc, options) {
   /** The name an empty field counts as. */
   const fallbackName = () => (loaded.custom === true ? loaded.name : THEME_WORDS.customName(loaded.name));
   const effectiveName = () => nameInput.value.trim() || fallbackName();
+  /** Whether the name field still names the source: empty, or the source's name as a text field shows it (without CR and LF). */
+  const namesSource = () => ['', loaded.name.replace(/[\r\n]/g, '').trim()].includes(nameInput.value.trim());
 
   function drawName() {
     hint.textContent = loaded.custom === true ? THEME_WORDS.hintCustom(loaded.name) : THEME_WORDS.hintPreset(loaded.name);
@@ -258,6 +260,7 @@ export function createThemeEditor(doc, options) {
   // ---------- the inputs ----------
 
   function edit({ vars = {}, particles = {}, shadow = draft.shadow }) {
+    if (disposed) return; // a color picker can outlive the dialog, and nothing would end its preview
     draft = Object.freeze({
       vars: Object.freeze({ ...draft.vars, ...vars }), particles: Object.freeze({ ...draft.particles, ...particles }), shadow,
     });
@@ -401,7 +404,7 @@ export function createThemeEditor(doc, options) {
     if (refusedNow() || busy) return;
     const press = { draft, name: effectiveName(), source: loaded, look: loadedLook, picks };
     // two themes may share a name: the source itself while its name is kept
-    const target = loaded.custom === true && press.name === loaded.name.trim() ? loaded.id : null;
+    const target = loaded.custom === true && namesSource() ? loaded.id : null;
     run(() => storeDraft(press, target));
   });
 
