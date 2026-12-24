@@ -1,5 +1,5 @@
 // The new app's boot (roadmap section 3, "Modules", and section 4.10; v1.3.1). The page's one module: it runs when it is imported and
-// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, io, exporter, copy, cause } and never rejects.
+// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, io, exporter, copy, updates, cause } and never rejects.
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
@@ -10,6 +10,10 @@
 // the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7; v1.4.3: select mode over the list, and Esc, item 12); the calendar's month and week and the List | Calendar switch (v1.5.0, same step, after the list: the view's and (v1.5.1) Month | Week's setting controls, `createMonth` over `list.openItem` and (v1.5.2) the list's `rescheduleCheck` and `reschedule`, whose `refresh` rides the list's clock, and `createViewSwitch`, which shows the stored view and reads it only now; (v1.5.3) `createRail`, the rail and the block below 1200 px, drawn after each draw of the list); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
+//
+// v1.7.0 (items 4 and 5): in real mode the page also asks whether another build is deployed (src/net/updates.js): at boot, when it is focused or looked at
+// again, and at each tick, which checks first and only then maintains. A `different` verdict goes to the update prompt's `outdated()`, the one entry that
+// marks the store and shows the prompt. Preview mode has no check and its tick is as it was.
 //
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
@@ -26,6 +30,8 @@ import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
+import { createUpdates } from './net/updates.js';
+import { createUpdatePrompt } from './ui/update-prompt.js';
 import { createShell } from './ui/shell.js';
 import { showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
@@ -164,6 +170,8 @@ const S = {
   data: null,
   notices: null,
   foreign: null,
+  updates: null,
+  prompt: null,
 };
 
 function setBootStatus(status) {
@@ -191,6 +199,7 @@ function result(status, extra = {}) {
     io: extra.io ?? null,
     exporter: extra.exporter ?? null,
     copy: extra.copy ?? null,
+    updates: extra.updates ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -406,6 +415,20 @@ function reloadPage() {
 // ------------------------------------------------------------------------------------------------------------------------------------
 
 /**
+ * The 20-minute tick. In real mode the update check comes first (at most its 10 s deadline): a tab whose tick is the first to see the new build must not run
+ * its maintenance once more. Then, whatever the verdict, the maintenance, which the core gates by the store's flag; neither step is awaited.
+ */
+async function tick(store, fl) {
+  if (S.dead) return;
+  if (S.updates !== null) {
+    await S.updates.check();
+    if (S.dead) return;
+  }
+  dailyTick(store, fl).catch(throwLater);
+  store.maintain().catch(throwLater);
+}
+
+/**
  * ＋ New, ＋ Event and `N`: the task dialog (for ＋ Event with Event pressed and today's date), or the store's reason as an error toast when it takes
  * no item (there is nothing to view). `N` is New task: there is no key for events.
  */
@@ -480,7 +503,11 @@ async function start() {
   });
   // `S.particles`, `S.data` and the blob cache `files` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach
   // Settings before it. `defaults` (v1.4.4, item 13) is General's default color and icon: the store and the list's blob cache; nothing is read for it at boot.
-  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files } });
+  // `build` and `updates` (v1.7.0, item 8) are About's build line, its update line and its Reload (null in preview mode).
+  const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, store }));
+  const settingsOptions = () => ({
+    theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(),
+  });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });
@@ -546,6 +573,15 @@ async function start() {
   wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
   S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
   S.foreign = watchForeign(document, { store, exporter: S.exporter });
+  // The update check and its prompt (v1.7.0), real mode only: the one listener for a verdict, registered before the first check and before Settings can open.
+  // No caller of `check()` or `look()` calls the prompt itself.
+  if (mode === 'real') {
+    S.updates = createUpdates({ build });
+    S.prompt = createUpdatePrompt(document, { updates: S.updates, store, reloadPage });
+    S.updates.onChange((state) => {
+      if (!S.dead && state.last.verdict === 'different') S.prompt.outdated();
+    });
+  }
   S.list = createList(document, {
     store,
     files,
@@ -626,15 +662,14 @@ async function start() {
   S.particles = createParticleControl({ local, field, theme });
   S.particles.connect(store);
 
-  S.interval = setInterval(() => {
-    if (S.dead) return;
-    dailyTick(store, fl).catch(throwLater);
-    store.maintain().catch(throwLater);
-  }, PERIOD_MS);
+  S.interval = setInterval(() => { tick(store, fl).catch(throwLater); }, PERIOD_MS);
+  // One check now, not awaited: a browser may restore a tab from its cache, so a page just opened can be outdated, and About has a last check from the start.
+  S.updates?.check();
 
   const tasks = Object.freeze({ state: () => taskDialogState() });
   const copy = S.copy === null ? null : Object.freeze({ status: () => S.copy.status() });
-  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy });
+  const updates = S.updates === null ? null : Object.freeze({ state: S.updates.state });
+  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy, updates });
 }
 
 async function run() {
@@ -656,7 +691,8 @@ async function run() {
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
 function lookAgain() {
   S.store.resync();
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh()]) {
+  // v1.7.0: and asks about another build (a phone fires no `focus` when it comes back); the check writes nothing.
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh(), () => S.updates?.look()]) {
     try {
       refresh();
     } catch (error) {
@@ -671,6 +707,11 @@ document.addEventListener('visibilitychange', () => {
   } else if (document.visibilityState === 'visible' && !S.dead && S.store !== null) {
     lookAgain();
   }
+});
+
+// The focus check (v1.7.0, item 4): at most one request a minute; nothing is written on focus.
+window.addEventListener('focus', () => {
+  if (!S.dead) S.updates?.look();
 });
 
 window.addEventListener('pagehide', (e) => {
