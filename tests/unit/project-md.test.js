@@ -166,13 +166,17 @@ describe('the project\'s own files', () => {
     + 'A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
   const folded = (text) => text.replace(/\s+/g, ' ');
 
-  test('ABOUT and README carry the privacy promise, word for word, under a "Privacy" heading', () => {
-    for (const name of ['ABOUT.md', 'README.md']) {
-      const text = read(name);
-      const at = text.indexOf('\n## Privacy\n');
-      assert.ok(at >= 0, `${name} has a Privacy section`);
-      assert.ok(folded(text.slice(at)).startsWith(` ## Privacy ${PROMISE} `), `${name}: the promise opens it`);
-    }
+  /** What stands under a file's "Privacy" heading, up to the next section. */
+  const privacyOf = (name) => {
+    const [, after, more] = read(name).split('\n## Privacy\n');
+    assert.ok(after !== undefined && more === undefined, `${name} has one Privacy section`);
+    return after.split(/\n## /)[0].trim();
+  };
+
+  // Equality, so that an added sentence fails too: ABOUT's section is the promise and nothing else; README's goes on after its first paragraph.
+  test('ABOUT and README carry the privacy promise, word for word and with nothing added, under a "Privacy" heading', () => {
+    assert.equal(folded(privacyOf('ABOUT.md')), PROMISE, 'ABOUT.md: the whole section');
+    assert.equal(folded(privacyOf('README.md').split(/\n\s*\n/)[0]), PROMISE, 'README.md: its first paragraph');
   });
 
   test('ABOUT has Privacy right after "Before you start", where a first visit sees it', () => {
