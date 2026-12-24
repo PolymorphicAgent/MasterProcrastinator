@@ -21,8 +21,9 @@
 // page yet: a reload would swap a working app for the browser's error page).
 //
 // The focus is never lost: ✕ pressed with the focus inside gives it back to where it was (else the list, in the calendar its title), and so does a toast
-// that arrives over the focused prompt (CSS is about to hide it, which would drop the focus to the body); when the buttons go, a focus on them moves to
-// the element itself.
+// that arrives over the focused prompt (CSS is about to hide it, which would drop the focus to the body), or that leaves a closing dialog opened from the
+// prompt (dialogs.js can't give the focus back to a hidden button); when the buttons go, a focus on them moves to the element itself. Giving it back
+// never scrolls the page.
 
 import { backupWhen } from './data-model.js';
 import { ACTION_TOAST_MS, showToast } from './toasts.js';
@@ -121,6 +122,8 @@ export function createUpdatePrompt(doc, options) {
   let said = false;
   /** The element the focus came into the prompt from. */
   let opener = null;
+  /** The focus was in the prompt and the user has put it nowhere else since (a dialog's own controls aside). */
+  let held = false;
 
   const openDialogs = () => [...doc.querySelectorAll('dialog[open]')];
   /** Visible, with no toast and no dialog: what is put in the page now is seen and read out. */
@@ -160,14 +163,21 @@ export function createUpdatePrompt(doc, options) {
 
   function giveBack() {
     if (opener !== null && opener !== doc.body) { // the body is no place
-      opener.focus();
+      opener.focus({ preventScroll: true });
       if (doc.activeElement === opener) return; // else it can't take it any more: gone, disabled, inert or hidden
     }
     const calendar = doc.getElementById('app')?.getAttribute('data-view') === 'calendar';
     doc.getElementById(calendar ? 'cal-title' : 'list')?.focus({ preventScroll: true });
   }
 
+  const elsewhere = (e) => {
+    if (!box.contains(e.target) && e.target.closest('dialog') === null) held = false;
+  };
+  const USED = ['focusin', 'pointerdown'];
+  for (const type of USED) doc.body.addEventListener(type, elsewhere);
+
   box.addEventListener('focusin', (e) => {
+    held = true;
     if (e.relatedTarget !== null && e.relatedTarget !== undefined && !box.contains(e.relatedTarget)) opener = e.relatedTarget;
   });
   box.addEventListener('focusout', (e) => {
@@ -235,11 +245,14 @@ export function createUpdatePrompt(doc, options) {
     return running;
   }
 
-  // A toast hides the prompt (overlays.css). The observer runs before the browser takes the focus from a hidden element, so it is moved out first.
+  // A toast hides the prompt (overlays.css). The observer runs before the browser takes the focus from a hidden element, so it is moved out first. A
+  // toast that a closing dialog moves here hides the prompt before dialogs.js gives the focus back: the focus is then on the body.
   const toasts = doc.getElementById('toasts');
   const Observer = doc.defaultView?.MutationObserver;
   const watcher = toasts === null || typeof Observer !== 'function' ? null : new Observer(() => {
-    if (toasts.children.length > 0 && box.contains(doc.activeElement)) giveBack();
+    if (toasts.children.length === 0) return;
+    const active = doc.activeElement;
+    if (box.contains(active) || (held && (active === null || active === doc.body) && openDialogs().length === 0)) giveBack();
   });
   watcher?.observe(toasts, { childList: true });
 
@@ -254,6 +267,7 @@ export function createUpdatePrompt(doc, options) {
   function dispose() {
     off();
     watcher?.disconnect();
+    for (const type of USED) doc.body.removeEventListener(type, elsewhere);
     stopQuiet();
   }
 

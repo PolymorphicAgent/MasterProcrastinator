@@ -15,7 +15,7 @@
 //   UP4   any verdict but `same` marks the tab; the tick makes no check
 //   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file); no gate in `processDueDeletes` or `dailyStep`
 //   UP5b  the same, and classic then deletes the file
-//   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; no focus move under a toast; the prompt moves into an open dialog; ✕ doesn't give the focus back
+//   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; no focus move under a toast, or after a dialog from the prompt closes over one; the prompt moves into an open dialog; ✕ doesn't give the focus back
 //   UP7   `store.idle` not awaited
 //   UP7b  no look for a dialog after the wait; no offline refusal
 //   UP8   the About head built only when the texts load; an `offline` verdict counted as a failure; the toast shown over another one
@@ -558,6 +558,20 @@ test('UP6. the prompt keeps out of the way of a toast, a dialog, the bulk bar, n
   await expect(listBox, 'after the toast of an added task').toBeFocused();
   await page.keyboard.press('Control+z');
   await expect(cardOfApp(page, 'Added from the prompt')).toHaveCount(0);
+  await page.clock.runFor(11_000);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(prompt(page)).toBeVisible();
+
+  // a dialog opened from the prompt closes over a toast: the toast hides the prompt before the dialog can give the focus back
+  await reloadButton(page).focus();
+  await page.keyboard.press('n');
+  await expect(taskDialog(page)).toBeVisible();
+  await page.keyboard.press('Control+s');
+  await expect(taskDialog(page).locator('.toast')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(taskDialog(page)).toHaveCount(0);
+  await expect(prompt(page)).toBeHidden();
+  await expect(listBox, 'after a dialog from the prompt closed over a toast').toBeFocused();
   await page.clock.runFor(11_000);
   await expect(page.locator('.toast')).toHaveCount(0);
   await expect(prompt(page)).toBeVisible();

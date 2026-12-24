@@ -5,7 +5,7 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the page touched before
 // `markOutdated`, the prompt drawn again at each verdict, ✕ for good, ✕ forgotten at once, a second `reloadPage`, background work waited for, no look for
-// a new dialog, the look before the export's own dialog can open, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕, while waiting or under a toast, the
+// a new dialog, the look before the export's own dialog can open, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕, while waiting, under a toast or after a dialog from the prompt closes over one, a focus that scrolls the page, the
 // failure toast early, twice, over a toast or a dialog, in a hidden or outdated tab, and the region turned off when the page was not clear.
 
 import assert from 'node:assert/strict';
@@ -187,6 +187,7 @@ describe('✕', () => {
     s.later().focus();
     s.later().click();
     assert.equal(s.doc.activeElement, s.button);
+    assert.deepEqual(s.button.focusOptions, { preventScroll: true }, 'the page stays where it is');
   });
 
   test('else to the list, and in the calendar to its title: never to the body', () => {
@@ -251,6 +252,7 @@ describe('a toast over the focused prompt', () => {
     s.reload.focus();
     s.added();
     assert.equal(s.doc.activeElement, s.button);
+    assert.deepEqual(s.button.focusOptions, { preventScroll: true }, 'a toast scrolls nothing');
   });
 
   test('else to the list; the prompt itself, focused while it waits, counts too', () => {
@@ -273,6 +275,45 @@ describe('a toast over the focused prompt', () => {
     toast.remove();
     s.change();
     assert.equal(s.doc.activeElement, s.reload);
+  });
+
+  /** The focus on Reload, then a dialog that takes it (its own focus events) and closes without giving it back: the focus is on the body. */
+  function lostToDialog(s) {
+    s.reload.fire('focusin', { relatedTarget: s.button });
+    s.reload.focus();
+    const dialog = s.openDialog();
+    s.reload.fire('focusout', { relatedTarget: dialog });
+    dialog.fire('focusin');
+    dialog.fire('pointerdown');
+    dialog.remove();
+    dialog.open = false;
+    s.doc.activeElement = s.doc.body;
+  }
+
+  test('a dialog opened from the prompt closes over a toast: the focus on the body goes back into the page', () => {
+    const s = watched();
+    lostToDialog(s);
+    s.added();
+    assert.equal(s.doc.activeElement, s.list);
+  });
+
+  test('a focus on the body is left alone once the user was elsewhere, and while a dialog is open', () => {
+    for (const type of ['focusin', 'pointerdown']) {
+      const s = watched();
+      lostToDialog(s);
+      s.button.fire(type);
+      s.added();
+      assert.equal(s.doc.activeElement, s.doc.body, type);
+    }
+    const s = watched();
+    s.reload.fire('focusin', { relatedTarget: s.button });
+    s.openDialog();
+    s.doc.activeElement = s.doc.body;
+    s.added();
+    assert.equal(s.doc.activeElement, s.doc.body, 'a dialog is open');
+    const never = watched();
+    never.added();
+    assert.equal(never.doc.activeElement, never.doc.body, 'the focus was never in the prompt');
   });
 
   test('dispose() disconnects the observer', () => {
