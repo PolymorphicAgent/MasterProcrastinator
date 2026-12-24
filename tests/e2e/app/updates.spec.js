@@ -16,7 +16,8 @@
 //   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file); no gate in `processDueDeletes` or `dailyStep`
 //   UP5b  the same, and classic then deletes the file
 //   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; no focus move under a toast, or after a dialog from the prompt closes over one; the prompt moves into an open dialog; ✕ doesn't give the focus back
-//   UP7   `store.idle` not awaited
+//   UP7   `store.idle` not awaited (v1.7.1: for the background work, which holds the save here)
+//   UP7c  the user's work not waited for
 //   UP7b  the dialog not waited for after the save; no offline refusal
 //   UP8   the About head built only when the texts load; an `offline` verdict counted as a failure; the toast shown over another one
 //   UP8b  About placed only once its texts have settled
@@ -675,6 +676,36 @@ test('UP7. Reload waits for a save held on a slow IndexedDB, and the change is t
   expect(await waitBooted(page)).toBe('ready');
   expect((await completedOf(page)).Bravo).toBe(true);
   expect(navigations).toHaveLength(1);
+});
+
+// v1.7.1 (item 5): UP7's held copy is background work, which the reload waits for by itself; here the save alone is pending.
+test('UP7c. Reload waits for a save that waits for another tab\'s lock, with no other work running', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await serveVersion(context, 'other');
+  await seedList(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  const other = await context.newPage(); // a page of the origin that holds the lock, as a slow tab would
+  await other.goto(CLASSIC_URL);
+  await page.clock.install();
+  await openReady(page);
+  await other.evaluate(() => new Promise((held) => {
+    navigator.locks.request('mp.tasks', () => new Promise((release) => {
+      window.__release = release;
+      held();
+    }));
+  }));
+  await checkbox(page, 'Bravo').click();
+  await expect.poll(() => pendingSaves(page)).toBe(1);
+  await page.evaluate(() => { window.__sameDocument = true; });
+  await reloadButton(page).click();
+  await expect(promptText(page)).toHaveText(UPDATE_WORDS.waiting);
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(5_000);
+  expect(await pendingSaves(page)).toBe(1);
+  expect(await sameDocument(page), 'the save holds the reload').toBe(true);
+
+  await Promise.all([page.waitForEvent('load'), other.evaluate(() => window.__release())]);
+  expect(await waitBooted(page)).toBe('ready');
+  expect((await completedOf(page)).Bravo).toBe(true);
 });
 
 // Changes on purpose in v1.7.1 (item 5): a dialog no longer ends the Reload; the page reloads when it closes. (No worker here: every project but `sw` blocks them.)
