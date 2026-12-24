@@ -1,7 +1,8 @@
 // tools/check-host.mjs --origin against real mp-server processes (v1.1.6 brief item 6, "Tests > Tools"). A production server over
 // the repository passes with every id ok, and each negative case below names the exact set of ids that fail: every other id must
 // pass. A negative case is a server (dev, or a production-shaped copy with one thing changed) that check-host reads against this
-// repository's files. No test contacts anything but a child server on a free port of this machine.
+// repository's files. Changes on purpose in v1.7.1: "the repository" that is served and compared with is a stamped copy of it
+// (tests/helpers/deploy.js' stampedRepo), since `precache` refuses the placeholder of an unstamped sw.js. No test contacts anything but a child server on a free port of this machine.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,21 +12,28 @@ import { after, before, describe, test } from 'node:test';
 import { DEV_ONLY } from '../../server/lib/allowlist.mjs';
 import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, probesFromHtml, runChecks, urlPathOf } from '../../tools/check-host.mjs';
 import { stampedRepo } from '../helpers/deploy.js';
-import { REPO_ROOT, copyServer, request, startServer } from '../helpers/mpserver.js';
+import { REPO_ROOT, request, startServer } from '../helpers/mpserver.js';
 
-const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over'];
+const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'precache', 'bytes', 'health', 'etag', 'gzip', 'switch-over'];
 
 let tmp;
+/** The stamped copy of the repository that is served and judged against: { root, script }. */
+let REPO;
 before(() => {
   tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-checkhost-')));
+  REPO = stampedRepo(path.join(tmp, 'stamped-repo'));
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 let counter = 0;
-/** A production-shaped copy in its own folder, after `edit(dest)` has changed it; returns { script, dest }. */
+/** A production-shaped, stamped copy in its own folder, with the files of `extra`, after `edit(dest)` has changed it; returns { script, dest }. */
 function makeCopy(extra = {}, edit = () => {}) {
   const dest = path.join(tmp, `copy-${(counter += 1)}`);
-  const script = copyServer(dest, { extra });
+  const { script } = stampedRepo(dest);
+  for (const [rel, text] of Object.entries(extra)) {
+    fs.mkdirSync(path.dirname(path.join(dest, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dest, rel), text);
+  }
   edit(dest);
   return { script, dest };
 }
@@ -39,11 +47,11 @@ const replaceText = (from, to) => (buf) => {
   return text.replace(from, to);
 };
 
-/** Run check-host against a server started with `startOptions`; always stops the server. Returns the results. */
+/** Run check-host against a server started with `startOptions` (of the stamped repository unless they name a script); always stops the server. */
 async function check(startOptions) {
-  const srv = await startServer(startOptions);
+  const srv = await startServer({ script: REPO.script, ...startOptions });
   try {
-    return await runChecks({ mode: 'origin', base: srv.url, repo: REPO_ROOT });
+    return await runChecks({ mode: 'origin', base: srv.url, repo: REPO.root });
   } finally {
     await srv.stop();
   }
@@ -69,7 +77,7 @@ const copyOf = (...probes) => Object.fromEntries(probes.map((pr) => [pr.file, pr
  * Like check(), and the status of every probed path as the server answered it, asked before the server stops: the verdict's detail names
  * only the first three problems, so the paths are judged here one by one. `expected` is { probed path: status }, 404 for any other probe.
  */
-async function checkProbes(startOptions, expected, { repo = REPO_ROOT } = {}) {
+async function checkProbes(startOptions, expected, { repo = REPO.root } = {}) {
   const srv = await startServer(startOptions);
   try {
     const results = await runChecks({ mode: 'origin', base: srv.url, repo });
@@ -96,7 +104,7 @@ const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id).sort(
 const detail = (results, id) => results.find((r) => r.id === id).detail;
 
 describe('check-host --origin on a production server over the repository', () => {
-  test('passes with every id ok, and the id list is exactly the expected one', async () => {
+  test('passes with every id ok, and the id list is exactly the expected one (13 ids since v1.7.1)', async () => {
     const results = await check({ dev: false });
     assert.deepEqual(results.map((r) => r.id), EXPECTED_IDS);
     assert.deepEqual([...ORIGIN_IDS], EXPECTED_IDS);
@@ -105,15 +113,15 @@ describe('check-host --origin on a production server over the repository', () =>
   });
 
   test('main prints one ok line per check and exits 0; --json is the array of { id, ok, detail }', async () => {
-    const srv = await startServer({ dev: false });
+    const srv = await startServer({ dev: false, script: REPO.script });
     try {
       const lines = [];
-      assert.equal(await main(['--origin', srv.url, '--repo', REPO_ROOT], { out: (l) => lines.push(l) }), 0);
+      assert.equal(await main(['--origin', srv.url, '--repo', REPO.root], { out: (l) => lines.push(l) }), 0);
       assert.equal(lines.length, EXPECTED_IDS.length + 1);
       EXPECTED_IDS.forEach((id, i) => assert.match(lines[i], new RegExp(`^ok ${id} `)));
-      assert.match(lines.at(-1), /: 12 checks, 0 failed, 0 warnings$/);
+      assert.match(lines.at(-1), /: 13 checks, 0 failed, 0 warnings$/);
       const json = [];
-      assert.equal(await main(['--origin', srv.url, '--repo', REPO_ROOT, '--json'], { out: (l) => json.push(l) }), 0);
+      assert.equal(await main(['--origin', srv.url, '--repo', REPO.root, '--json'], { out: (l) => json.push(l) }), 0);
       assert.deepEqual(JSON.parse(json.join('\n')).map((r) => r.id), EXPECTED_IDS);
       assert.equal(srv.stderr(), '', 'a clean run leaves nothing on the server\'s stderr');
     } finally {
@@ -122,11 +130,11 @@ describe('check-host --origin on a production server over the repository', () =>
   });
 
   test('a run as the owner runs it: node tools/check-host.mjs as a child process, exit 0', async () => {
-    const srv = await startServer({ dev: false });
+    const srv = await startServer({ dev: false, script: REPO.script });
     try {
       const { execFile } = await import('node:child_process');
       const code = await new Promise((resolve) => {
-        execFile(process.execPath, [path.join(REPO_ROOT, 'tools', 'check-host.mjs'), '--origin', srv.url, '--repo', REPO_ROOT], (err) => resolve(err ? err.code : 0));
+        execFile(process.execPath, [path.join(REPO_ROOT, 'tools', 'check-host.mjs'), '--origin', srv.url, '--repo', REPO.root], (err) => resolve(err ? err.code : 0));
       });
       assert.equal(code, 0);
     } finally {
@@ -139,13 +147,12 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
   test('a --dev server over the repository: hsts, security-headers, private-paths', async () => {
     // Changes on purpose in v1.7.1: a --dev server sends sw.js, version.json and src/version.js as a stamp of the files would write them,
     // so what it is judged against is a stamped copy of the repository, whose bytes are the ones it sends. It still serves the repository.
-    const { root: repo } = stampedRepo(path.join(tmp, 'stamped-repo'));
     const { results: r, problems } = await checkProbes({ dev: true }, {
       [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ (src/ is in SITE since v1.3.1, so it is no probe)
       '/__dev/fault': 405,
       '/__dev/ref/live1.0/': 200, // git is available here, so the copy of 1.0 is served
       // Changes on purpose at the switch-over (v1.3.9): /real.html is retired (a 404 in every mode), so it is no longer a 200 probe here.
-    }, { repo });
+    }, { repo: REPO.root });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
     assert.equal(problems.length, 3, 'the probed harness file, /__dev/fault and the copy of 1.0 (/real.html, /js/app.js and /css/styles.css are 404s since the switch-over)');
@@ -191,24 +198,26 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     assert.match(detail(r, 'switch-over'), /CSP_MODE is set to report-only/);
   });
 
-  test('a byte added to index.html in the served copy: only bytes (gzip compares with the identity body as served)', async () => {
+  // Changes on purpose in v1.7.1: a changed index.html is not the file of the served precache list either.
+  test('a byte added to index.html in the served copy: bytes and precache (gzip compares with the identity body as served)', async () => {
     const { script } = makeCopy({}, (dest) => editFile(dest, 'index.html', (buf) => Buffer.concat([buf, Buffer.from(' ')])));
     const r = await check({ dev: false, script });
-    assert.deepEqual(failing(r), ['bytes']);
+    assert.deepEqual(failing(r), ['bytes', 'precache']);
     assert.match(detail(r, 'bytes'), /index\.html: first difference at byte \d+ \(served \d+ bytes, the file \d+\)/);
+    assert.match(detail(r, 'precache'), /index\.html: not the bytes of the list's sha256/);
   });
 
-  test('a script injected into index.html: only bytes, as "injected markup"', async () => {
+  test('a script injected into index.html: bytes, as "injected markup", and precache', async () => {
     const { script } = makeCopy({}, (dest) => editFile(dest, 'index.html', replaceText('</body>', '<script>x()</script></body>')));
     const r = await check({ dev: false, script });
-    assert.deepEqual(failing(r), ['bytes']);
+    assert.deepEqual(failing(r), ['bytes', 'precache']);
     assert.match(detail(r, 'bytes'), /injected markup \(<script added: <script>\)/);
   });
 
-  test('index.html with CRLF line endings: only bytes, as "line endings only"', async () => {
+  test('index.html with CRLF line endings: bytes, as "line endings only", and precache', async () => {
     const { script } = makeCopy({}, (dest) => editFile(dest, 'index.html', (buf) => buf.toString('utf8').replace(/\r?\n/g, '\r\n')));
     const r = await check({ dev: false, script });
-    assert.deepEqual(failing(r), ['bytes']);
+    assert.deepEqual(failing(r), ['bytes', 'precache']);
     assert.match(detail(r, 'bytes'), /line endings only/);
   });
 
@@ -227,16 +236,17 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
   });
 
   // Changes on purpose in v1.7.1: the repository has a sw.js, so another one differs as a file (bytes) and as the worker (sw-js).
-  test('a copy with another sw.js: bytes and sw-js', async () => {
+  test('a copy with another sw.js: bytes, sw-js and precache (it has no precache block)', async () => {
     const { script } = makeCopy({ 'sw.js': '// a real worker\n' });
     const r = await check({ dev: false, script });
-    assert.deepEqual(failing(r), ['bytes', 'sw-js']);
+    assert.deepEqual(failing(r), ['bytes', 'precache', 'sw-js']);
+    assert.match(detail(r, 'precache'), /markers are missing or repeated/);
   });
 
-  test('a copy without a sw.js, so the server answers the tombstone: bytes (a 404 is not it) and sw-js', async () => {
+  test('a copy without a sw.js, so the server answers the tombstone: bytes (a 404 is not it), sw-js and precache', async () => {
     const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'sw.js')));
     const r = await check({ dev: false, script });
-    assert.deepEqual(failing(r), ['bytes', 'sw-js']);
+    assert.deepEqual(failing(r), ['bytes', 'precache', 'sw-js']);
     assert.match(detail(r, 'sw-js'), /the body is not the repository's sw\.js/);
   });
 
@@ -261,7 +271,7 @@ describe('check-host cache-as-delivered probes /v1/ (v1.3.9, item 7(b))', () => 
   const publicRun = async (startOptions) => {
     const srv = await startServer(startOptions);
     try {
-      const results = await runChecks({ mode: 'public', base: srv.url, repo: REPO_ROOT });
+      const results = await runChecks({ mode: 'public', base: srv.url, repo: REPO.root });
       return results.find((r) => r.id === 'cache-as-delivered');
     } finally {
       await srv.stop();
@@ -293,7 +303,7 @@ describe('check-host switch-over against real servers (v1.3.9, item 7(d))', () =
   const run = async (startOptions, mode) => {
     const srv = await startServer(startOptions);
     try {
-      return (await runChecks({ mode, base: srv.url, repo: REPO_ROOT, ids: ['switch-over'] })).find((r) => r.id === 'switch-over');
+      return (await runChecks({ mode, base: srv.url, repo: REPO.root, ids: ['switch-over'] })).find((r) => r.id === 'switch-over');
     } finally {
       await srv.stop();
     }

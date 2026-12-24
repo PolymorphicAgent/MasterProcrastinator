@@ -7,7 +7,8 @@
 //
 // It reads the repository's files from disk (never through git: it runs in a plain node image with the checkout mounted
 // read-only) and imports <repo>/server/lib/{headers,allowlist,mime,tombstone}.mjs, so every expected value is the one that
-// repository's server sends, and a rollback checkout checks itself. Requests go through node:http and node:https with the
+// repository's server sends, and a rollback checkout checks itself. (Its own checkout's server/lib/swblock.mjs reads the
+// worker's precache block and holds the spellings of Cloudflare's beacon.) Requests go through node:http and node:https with the
 // path sent exactly as given, Accept-Encoding: identity, the User-Agent mp-check-host/1, no redirect following, a 15 s timeout,
 // at most 4 in flight and no cookies. Never `fetch`: it would decode, follow redirects and hide what was delivered. TLS is
 // verified (a TLS error fails the check that met it). The comparison of bytes is of the raw bytes, never normalized.
@@ -15,11 +16,16 @@
 // OUTPUT: one line per check, "ok|FAIL|warn <id> <detail>", then a summary; --json prints [{ id, ok, detail }] (a warning is
 // ok: true with warn: true). EXIT: 0 every check passed, 1 a check failed, 2 a usage error or the tool could not run.
 // WHAT A DETAIL MAY HOLD: ids, statuses, the repository's own relative paths, and header values that the server sets by
-// rule (Content-Type, Cache-Control, HSTS), cut to 100 printable characters. Never a body, a cookie, the X-MP-Root value
+// rule (Content-Type, Cache-Control, HSTS) or the edge does (cf-cache-status), cut to 100 printable characters, and the build
+// (16 hex digits) of the served precache block. Never a body, a cookie, the X-MP-Root value
 // (a --dev server's folder), a CSP's text (only the names of the directives that differ), or an absolute path.
 //
 // `switch-over` (v1.3.9) checks the two answers that protect the way back: /next.html is a 308 to /, and a missing file under /v1/
-// is the server's /v1/ page. It is the last check of both lists (the 12th line of --public).
+// is the server's /v1/ page. It is the last check of both lists (the 14th line of --public).
+//
+// `precache` (v1.7.1) is the service worker's install, judged from outside: the list in the served /sw.js against the
+// repository's files, and every file on it asked for as the worker asks and compared with its sha256. `edge-cache` (v1.7.1,
+// --public) asks twice for the three paths a browser must always get from the server: /sw.js, /version.json and /.
 //
 // `private-paths` probes the fixed private files (classic's old root `/js/app.js` and `/css/styles.css` and the retired dev page
 // `/real.html` are 404s since the switch-over), the encoded spellings (which start inside an allowed directory, `/src/` and `/v1/`),
@@ -28,18 +34,21 @@
 //
 // Importing this file prints nothing and starts nothing.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import zlib from 'node:zlib';
+import { BEACON_FORMS, parseBlock } from '../server/lib/swblock.mjs';
 
 export const USAGE = 'usage: node tools/check-host.mjs (--origin <http(s)://host[:port]> | --public <https://host>) [--repo <dir>] [--json]';
 
 /** The checks of each mode, in the order they run. A test pins these lists: a check that is dropped must fail it. */
-export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over']);
-export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'switch-over']);
+export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'precache', 'bytes', 'health', 'etag', 'gzip', 'switch-over']);
+export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'precache', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'edge-cache', 'switch-over']);
 
 const USER_AGENT = 'mp-check-host/1';
 const TIMEOUT_MS = 15_000;
@@ -165,10 +174,13 @@ function createFetcher({ transport, base, concurrency = MAX_IN_FLIGHT, timeoutMs
       waiting.push(() => job().then(resolve));
       pump();
     });
-  /** get(path, { headers, base }) -> { ok: true, res } | { ok: false, error: <label> }. Never rejects. */
-  function get(reqPath, { headers = {}, base: baseOverride } = {}) {
+  /**
+   * get(path, { headers, base, again }) -> { ok: true, res } | { ok: false, error: <label> }. Never rejects. `again` sends the
+   * request anew, unchanged: the memo keeps one answer per number.
+   */
+  function get(reqPath, { headers = {}, base: baseOverride, again = 0 } = {}) {
     const b = baseOverride ?? base;
-    const key = `${b}\0${reqPath}\0${JSON.stringify(headers)}`;
+    const key = `${b}\0${reqPath}\0${JSON.stringify(headers)}\0${again}`;
     if (!memo.has(key)) {
       memo.set(
         key,
@@ -564,8 +576,8 @@ async function checkSwJs({ f, repo, mods }) {
 // The edge adds a line break with the tag (seen on the live hostname at the cutover: one byte more than the file once the
 // tag alone was taken out), so each of three spellings is tried: the tag alone, the tag with the line break after it, and
 // the line break before it with the tag. One of them must give the file byte for byte; nothing else is ever forgiven.
-const BEACON_TAG = String.raw`<script\b[^>]*\ssrc=(["'])https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js[^"']*\1[^>]*>\s*<\/script>`;
-const CF_BEACON_FORMS = [BEACON_TAG, `${BEACON_TAG}\\r?\\n`, `\\r?\\n${BEACON_TAG}`].map((src) => new RegExp(src, 'g'));
+// The three are server/lib/swblock.mjs's: the service worker forgives the same ones (v1.7.1).
+const CF_BEACON_FORMS = BEACON_FORMS.map((src) => new RegExp(src, 'g'));
 
 /** The served HTML with every Cloudflare Web Analytics beacon tag removed (in each of the three spellings), and how many it removed. */
 export function stripCfBeacon(buf) {
@@ -612,6 +624,58 @@ async function checkBytes({ files, f, mode }, repo) {
   const v = verdict('bytes', problems.sort(), items.length, `${items.length} paths are byte for byte the repository's files`);
   if (!v.ok || beaconed.length === 0) return v;
   return { id: 'bytes', ok: true, warn: true, detail: `${items.length} paths are byte for byte the repository's files once Cloudflare Web Analytics' beacon is taken out of ${beaconed.sort().join(' and ')} (accepted 2026-12-13: the CSP blocks it, one console error)` };
+}
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * v1.7.1: would a browser's worker install what this server sends? The block of the served /sw.js (compiled as the classic
+ * script it is, never run) must list exactly the repository's precacheFiles, and every entry, asked for as the worker asks
+ * (`?b=<build>`), must be a 200 with the listed sha256. In public mode index.html is forgiven Cloudflare's beacon as the
+ * worker forgives it, with a warning. Only the repository's own paths are asked for, never one that only the server names.
+ */
+async function checkPrecache({ mode, f, repo, files, mods }) {
+  if (!files.includes('sw.js')) return pass('precache', 'the repository has no sw.js: nothing to check');
+  const worker = await f.get('/sw.js');
+  if (!worker.ok) return fail('precache', FAILED('/sw.js', worker));
+  if (worker.res.status !== 200) return fail('precache', `/sw.js: status ${worker.res.status}`);
+  const text = worker.res.body.toString('utf8');
+  try {
+    new vm.Script(text, { filename: 'sw.js' });
+  } catch {
+    return fail('precache', '/sw.js does not compile as a classic script');
+  }
+  const block = parseBlock(text);
+  if (block.problem) return fail('precache', `/sw.js: ${block.problem}`);
+  if (block.precache === null) return fail('precache', '/sw.js: the precache block is the placeholder (not stamped): no browser can install it');
+  const { build, files: entries } = block.precache;
+  if (entries.length === 0) return fail('precache', '/sw.js: the precache list is empty');
+  const wanted = mods.allowlist.precacheFiles(repo);
+  const listed = new Set(entries.map((e) => e.url));
+  const problems = [];
+  const missing = wanted.filter((file) => !listed.has(file));
+  const extra = [...listed].filter((url) => !wanted.includes(url));
+  if (missing.length) problems.push(`the list lacks ${missing.length} of the repository's files, the first ${missing[0]}`);
+  if (extra.length) problems.push(`the list has ${extra.length} more than the repository ships`);
+  if (listed.size !== entries.length) problems.push('the list names a file twice');
+  let beaconed = false;
+  await Promise.all(
+    entries.filter((e) => wanted.includes(e.url)).map(async (entry) => {
+      const p = `${urlPathOf(entry.url)}?b=${build}`;
+      const r = await f.get(p);
+      if (!r.ok) return problems.push(FAILED(entry.url, r));
+      if (r.res.status !== 200) return problems.push(`${entry.url}: status ${r.res.status}`);
+      if (sha256(r.res.body) === entry.sha256) return;
+      if (mode === 'public' && entry.url === 'index.html' && stripCfBeacon(r.res.body).some((x) => x.count > 0 && sha256(x.body) === entry.sha256)) {
+        beaconed = true;
+        return;
+      }
+      problems.push(`${entry.url}: not the bytes of the list's sha256`);
+    }),
+  );
+  const v = verdict('precache', problems.sort(), entries.length, `/sw.js lists the ${wanted.length} files of build ${build}, and each is delivered with its sha256`);
+  if (!v.ok || !beaconed) return v;
+  return { ...v, warn: true, detail: `${v.detail}, once Cloudflare Web Analytics' beacon is taken out of index.html (accepted 2026-12-13)` };
 }
 
 /** The path `switch-over` asks for: a file that never exists under /v1/, so the answer is the server's /v1/ page. */
@@ -784,6 +848,47 @@ async function checkCacheAsDelivered({ f, mods }) {
   return verdict('cache-as-delivered', problems, probes.length, `${probes.length} paths are delivered with the server's Cache-Control${cf}`);
 }
 
+// What Cloudflare says it did (cf-cache-status): these answered from its copy, and these passed the request on without
+// keeping anything. MISS, EXPIRED and REVALIDATED asked the server, but the edge keeps the path.
+const EDGE_PATHS = ['/sw.js', '/version.json', '/'];
+const EDGE_ANSWERED = new Set(['HIT', 'STALE', 'UPDATING']);
+const EDGE_KEPT = new Set(['MISS', 'EXPIRED', 'REVALIDATED']);
+const EDGE_PASSED = new Set(['BYPASS', 'DYNAMIC']);
+
+/**
+ * v1.7.1: an edge that answers /sw.js, /version.json or the page from its own copy holds every browser on an old build. Each
+ * is asked for twice (the first request is what would fill the copy), at its own URL with nothing added.
+ */
+async function checkEdgeCache({ f, mods }) {
+  const problems = new Set();
+  const kept = new Map(); // path -> the status that says the edge keeps it
+  const odd = new Map(); // path -> a status this check does not know
+  for (const p of EDGE_PATHS) {
+    for (const again of [1, 2]) {
+      const r = await f.get(p, { again });
+      if (!r.ok) {
+        problems.add(FAILED(p, r));
+        continue;
+      }
+      if (r.res.status !== 200) problems.add(`${p}: status ${r.res.status}`);
+      const got = hv(r.res, 'cache-control');
+      if (got !== mods.headers.CACHE_DEFAULT) problems.add(`${p}: Cache-Control is ${got === undefined ? 'missing' : show(got)}, expected ${mods.headers.CACHE_DEFAULT}`);
+      const cf = hv(r.res, 'cf-cache-status');
+      if (cf === undefined) continue;
+      const word = String(cf).trim().toUpperCase();
+      if (EDGE_ANSWERED.has(word)) problems.add(`${p}: cf-cache-status is ${show(word)}: the edge answered from its copy`);
+      else if (EDGE_KEPT.has(word)) kept.set(p, show(word));
+      else if (!EDGE_PASSED.has(word)) odd.set(p, show(word));
+    }
+  }
+  const rule = 'the Cache Rule that bypasses the edge cache for HTML, sw.js and version.json';
+  if (problems.size) return fail('edge-cache', `${[...problems].slice(0, 3).join('; ')}${problems.size > 3 ? `; and ${problems.size - 3} more` : ''} (see ${rule})`);
+  const listOf = (m) => [...m].map(([p, word]) => `${p} (${word})`).join(', ');
+  if (kept.size) return { id: 'edge-cache', ok: true, warn: true, detail: `the edge stores ${listOf(kept)}: ${rule} does not match ${kept.size === 1 ? 'it' : 'them'}` };
+  if (odd.size) return { id: 'edge-cache', ok: true, warn: true, detail: `an unknown cf-cache-status for ${listOf(odd)}: check ${rule}` };
+  return pass('edge-cache', `${EDGE_PATHS.join(', ')} come from the server: no edge copy, Cache-Control ${mods.headers.CACHE_DEFAULT}`);
+}
+
 const CHECKS = {
   'content-type': checkContentType,
   'cache-control': checkCacheControl,
@@ -792,6 +897,7 @@ const CHECKS = {
   csp: checkCsp,
   'private-paths': checkPrivatePaths,
   'sw-js': checkSwJs,
+  precache: checkPrecache,
   bytes: (ctx) => checkBytes(ctx, ctx.repo),
   'switch-over': checkSwitchOver,
   health: checkHealth,
@@ -799,6 +905,7 @@ const CHECKS = {
   gzip: checkGzip,
   'https-redirect': checkHttpsRedirect,
   'cache-as-delivered': checkCacheAsDelivered,
+  'edge-cache': checkEdgeCache,
 };
 
 /** Import the repository's own server modules by file URL (never printing the absolute path of a failure). */
