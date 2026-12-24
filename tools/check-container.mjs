@@ -7,8 +7,8 @@
 //   node check-container.mjs [--app <dir>] [--data <dir>] [--json]       --app default /app, --data default $DATA_DIR, else /data
 //
 // Linux only. `--help` is answered (exit 0) before the platform check, on every OS; any other run elsewhere prints "run this inside
-// the container" and exits 2. This file imports nothing of the repository except <app>/server/lib/paths.mjs (the image's own
-// copy), because it runs from a single-file mount.
+// the container" and exits 2. This file imports nothing of the repository except <app>/server/lib/{paths,allowlist,swblock}.mjs
+// (the image's own copies), because it runs from a single-file mount.
 //
 // Checks (each id can fail on the setting it exists for; a test in tests/unit/check-container.test.js plants each one):
 //   user       uid, gid and every supplementary group are not 0 (group root can write root-group files)
@@ -16,6 +16,8 @@
 //              is removed in a `finally`. The dot name is one v1.8 must ignore when it reads the folder.
 //   resolver   in a temporary root: a plain file resolves (the positive control) while a directory symlink and a file symlink
 //              that leave the root, and a sw.js symlink to js/app.js, are refused by the server's own resolveFile
+//   precache   (v1.7.1) <app>/sw.js compiles, its block is stamped, lists exactly the files of <app>'s own precacheFiles, and
+//              each file has the listed sha256: what a browser's worker downloads is what it expects. No sw.js: nothing to check
 //   pid1       /proc/1/cmdline: node running `mp-server.mjs` directly (the compose file's setup), or Docker's init (docker-init, tini) running it
 //   caps       CapInh, CapPrm, CapEff, CapBnd and CapAmb are all zero (NoNewPrivs is reported, not required: the homelab's
 //              Docker can't exec under no-new-privileges, and with an empty bounding set and no setuid file it adds nothing). CapBnd is what proves cap_drop: [ALL]: a
@@ -31,9 +33,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 export const USAGE = 'usage: node check-container.mjs [--app <dir>] [--data <dir>] [--json]   (Linux only: run it inside the container)';
-export const CHECK_IDS = Object.freeze(['user', 'data', 'resolver', 'pid1', 'caps', 'read-only']);
+export const CHECK_IDS = Object.freeze(['user', 'data', 'resolver', 'precache', 'pid1', 'caps', 'read-only']);
 const SELF = fileURLToPath(import.meta.url);
 
 class UsageError extends Error {}
@@ -187,6 +190,70 @@ export async function checkResolver({ app, tmpdir, fsx = fs, importModule = (url
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// precache
+
+/**
+ * The service worker's list against the image's own files: <app>/sw.js, read as text and compiled (never run), its block read
+ * by <app>/server/lib/swblock.mjs, its URL set equal to <app>/server/lib/allowlist.mjs' precacheFiles, and every file's sha256
+ * the listed one. A file that the image lost or changed would make every browser's install fail.
+ */
+export async function checkPrecache({ app, fsx = fs, importModule = (url) => import(url) }) {
+  const load = async (name) => importModule(pathToFileURL(path.join(app, 'server', 'lib', name)).href);
+  let allowlist;
+  try {
+    allowlist = await load('allowlist.mjs');
+  } catch (err) {
+    return fail('precache', `cannot load server/lib/allowlist.mjs from --app (${codeOf(err)})`);
+  }
+  let text;
+  try {
+    text = fsx.readFileSync(path.join(app, 'sw.js'), 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return pass('precache', 'the app folder has no sw.js: nothing to check');
+    return fail('precache', `cannot read sw.js (${codeOf(err)})`);
+  }
+  try {
+    new vm.Script(text, { filename: 'sw.js' });
+  } catch {
+    return fail('precache', 'sw.js does not compile as a classic script');
+  }
+  let block;
+  let wanted;
+  try {
+    block = (await load('swblock.mjs')).parseBlock(text);
+    wanted = allowlist.precacheFiles(app);
+  } catch (err) {
+    return fail('precache', `cannot read the list with server/lib of --app (${codeOf(err)})`);
+  }
+  if (block.problem) return fail('precache', `sw.js: ${block.problem}`);
+  if (block.precache === null) return fail('precache', 'sw.js: the precache block is the placeholder (not stamped): no browser can install it');
+  const { files } = block.precache;
+  if (files.length === 0) return fail('precache', 'sw.js: the precache list is empty');
+  const listed = new Set(files.map((f) => f.url));
+  const problems = [];
+  const missing = wanted.filter((f) => !listed.has(f));
+  const extra = [...listed].filter((f) => !wanted.includes(f));
+  if (missing.length) problems.push(`the list lacks ${missing.length} of the image's files, the first ${missing[0]}`);
+  if (extra.length) problems.push(`the list names ${extra.length} that the image doesn't ship`);
+  if (listed.size !== files.length) problems.push('the list names a file twice');
+  const changed = [];
+  for (const { url, sha256 } of files) {
+    if (!wanted.includes(url)) continue;
+    let bytes;
+    try {
+      bytes = fsx.readFileSync(path.join(app, ...url.split('/')));
+    } catch (err) {
+      changed.push(`${url} (${codeOf(err)})`);
+      continue;
+    }
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== sha256) changed.push(url);
+  }
+  if (changed.length) problems.push(`the sha256 is not the listed one for ${changed.length} of the files, the first ${changed[0]}`);
+  if (problems.length) return fail('precache', `sw.js: ${problems.join('; ')}`);
+  return pass('precache', `sw.js lists the ${wanted.length} files of build ${block.precache.build}, each with its sha256`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // pid1
 
 const INITS = new Set(['docker-init', 'tini']);
@@ -315,6 +382,7 @@ export async function runChecks({ app, data }, deps = {}) {
     judgeUser(ids),
     probeData({ dataDir: data, fsx, pid, hex: hex() }),
     await checkResolver({ app, tmpdir: deps.tmpdir ?? os.tmpdir(), fsx, importModule: deps.importModule }),
+    await checkPrecache({ app, fsx, importModule: deps.importModule }),
     judgePid1(readQuietly(fsx, '/proc/1/cmdline'), deps.selfPath ?? SELF),
     judgeCaps(readQuietly(fsx, '/proc/self/status')),
     probeReadOnly({ app, fsx, pid, hex: hex(), readMountInfo: () => readQuietly(fsx, '/proc/self/mountinfo') }),
