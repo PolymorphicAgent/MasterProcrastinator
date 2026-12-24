@@ -2493,3 +2493,89 @@ describe('the rail sheet\'s layout (v1.5.3, item 4)', () => {
     }
   });
 });
+
+// ---------- v1.5.3: the rail's looks (item 4, Part 2b) ----------
+
+/** What the brief's item 4 fixes in rail.css for the boxes, rows, badge and strip: [] when all hold. `css` has its comments removed. */
+function railLookProblems(css) {
+  const out = [];
+  const outside = css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, '');
+  const plain = rulesOf(outside);
+  const forced = rulesOf(exactMediaBlocks(css, '(forced-colors: active)').join('\n'));
+  const need = (where, list, selector, decls) => {
+    const found = list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body));
+    if (found.length === 0) {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${found.join(' ')}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  for (const r of rulesOf(css)) if (/(?<![a-z-])opacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+
+  need('', plain, '.rail-body', ['display: grid', 'grid-template-columns: minmax(0, 1fr)', 'gap: 14px']);
+  need('', plain, '.rcard', ['min-width: 0', 'border: 1px solid var(--border)', 'border-radius: 16px', 'background: color-mix(in oklab, var(--surface-2) 55%, transparent)']);
+  need('', plain, '.rcard h3', ['color: var(--muted)', 'text-transform: uppercase', 'font-size: 12px']);
+  need('', plain, '.rcard h3 small', ['text-transform: none', 'letter-spacing: 0']);
+  need('', plain, '.rail-empty', ['color: var(--muted)']);
+  need('', plain, '.ups', ['margin: 0', 'padding: 0', 'list-style: none']);
+  need('', plain, '.up', ['--c: var(--primary)', '--on-c: var(--on-primary)', 'grid-template-columns: 40px minmax(0, 1fr)', 'width: 100%', 'border: 0',
+    'border-bottom: 1px dashed var(--border)', 'background: transparent', 'text-align: left']);
+  need('', plain, '.ups > li:last-child > .up', ['border-bottom: 0']);
+  // over base.css's `button:hover`: its border color and its brightness
+  need('', plain, '.up:hover', ['border-color: var(--border)', 'filter: none', 'background: color-mix(in oklab, var(--c) 10%, transparent)']);
+  need('', plain, '.up:hover small', ['color: var(--text)']);
+  need('', plain, '.up-date', ['grid-row: span 2', 'width: 40px', 'height: 40px', 'background: var(--surface)']);
+  need('', plain, '.up-date > span:first-child', ['background: var(--c)', 'color: var(--on-c)']);
+  need('', plain, '.up-date > span:last-child', ['color: var(--text)']);
+  need('', plain, '.up > b', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('', plain, '.up > small', ['color: var(--muted)', 'overflow-wrap: anywhere']);
+
+  // seven columns that can shrink, and dots that fit: four of 6 px, 2 px apart, take 30 px
+  need('', plain, '.mw', ['display: grid', 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'gap: 4px']);
+  need('', plain, '.mwd', ['min-width: 0', 'padding: 6px 0', 'border: 1px solid var(--border)', 'background: var(--surface)']);
+  need('', plain, '.mwd small', ['color: var(--muted)']);
+  need('', plain, '.mwd.today', ['border-color: var(--accent)']);
+  need('', plain, '.mwd .dots', ['display: flex', 'gap: 2px', 'height: 6px']);
+  need('', plain, '.mwd .dot', ['--c: var(--primary)', 'width: 6px', 'height: 6px', 'border-radius: 50%', 'background: var(--c)', 'box-shadow: inset 0 0 0 1px var(--muted)']);
+  need('', plain, '.mwd .dot.done', ['background: var(--surface)']);
+
+  // the block: no extra margin, frameless boxes
+  need('', plain, '.rail-fold', ['margin-top: 0']);
+  need('', plain, '.rail-fold .rail-body', ['padding: 0 12px 12px']);
+  need('', plain, '.rail-fold .rcard', ['border: 0', 'background: transparent']);
+
+  need('forced colors: ', forced, '.mwd.today', ['border: 2px solid Highlight', 'padding: 5px 0']);
+  need('forced colors: ', forced, '.mwd .dot', ['--muted: CanvasText', '--surface: Canvas', 'forced-color-adjust: none']);
+  return out;
+}
+
+describe('the rail sheet\'s looks (v1.5.3, item 4)', () => {
+  const good = readSheet('rail.css');
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('rail.css holds F3\'s boxes, rows, badge and strip with the departures the brief names, and the forced-colors block', () => {
+    assert.deepEqual(railLookProblems(good), []);
+  });
+
+  test('planted: an opacity, the block\'s 10 px margin, a hover that base.css recolors, a --muted hovered small and a fifth dot\'s room fail', () => {
+    const cases = [
+      [swap('  letter-spacing: 0;\n  text-transform: none;\n', '  letter-spacing: 0;\n  text-transform: none;\n  opacity: .85;\n'), /sets an opacity/],
+      [swap('  margin-top: 0;\n', ''), /\.rail-fold (has no rule|lacks margin-top: 0)/],
+      [swap('  border-color: var(--border);\n  background: color-mix(in oklab, var(--c) 10%, transparent);\n  filter: none;\n', '  background: color-mix(in oklab, var(--c) 10%, transparent);\n'), /\.up:hover lacks border-color/, /\.up:hover lacks filter: none/],
+      [swap('.up:hover small {\n  color: var(--text);\n}\n', ''), /\.up:hover small has no rule/],
+      [swap('  grid-template-columns: repeat(7, minmax(0, 1fr));', '  grid-template-columns: repeat(7, 1fr);'), /\.mw lacks grid-template-columns/],
+      [swap('  width: 6px;\n  height: 6px;\n', '  width: 8px;\n  height: 8px;\n'), /\.mwd \.dot lacks width: 6px/],
+      [swap('  box-shadow: inset 0 0 0 1px var(--muted);\n', ''), /\.mwd \.dot lacks box-shadow/],
+      [swap('.ups > li:last-child > .up {', '.up:last-child {'), /last-child > \.up has no rule/],
+      [swap('  .mwd.today {\n    padding: 5px 0;\n    border: 2px solid Highlight;\n  }\n', ''), /forced colors: \.mwd\.today has no rule/],
+      [swap('    forced-color-adjust: none;\n', ''), /forced colors: \.mwd \.dot lacks forced-color-adjust/],
+    ];
+    for (const [css, ...res] of cases) {
+      const problems = railLookProblems(css);
+      for (const re of res) assert.ok(problems.some((p) => re.test(p)), `${re}: ${JSON.stringify(problems)}`);
+    }
+  });
+});
