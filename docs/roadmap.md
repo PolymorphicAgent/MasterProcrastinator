@@ -3337,6 +3337,9 @@ the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
    - events;
    - how editing a theme feels, live preview included.
 3. On your phone (real touch): "+ New task here", multi-select, and calendar drag.
+   Also Force Dark on the phone (v1.6.1): with the phone's system theme set to light and Chrome's dark theme for web pages on, does
+   Chrome darken a light theme? (Chrome's documentation says `color-scheme: only light`, which the app declares, opts a page out on
+   Android; desktop Chromium's flag ignores it under a light preference, which is what v1.6.1's probe and fallback answer.)
 4. Install the app on your computer and your phone, and open it in airplane mode.
 
 **CP-3b (after v1.8.3): reminders.** While waiting, v1.9.0 may be built.
