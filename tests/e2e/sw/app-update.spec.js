@@ -208,11 +208,15 @@ test('V2. a change in sw.js\'s own code alone is a new build: the prompt, anothe
   const old = await deploy(swServer, testInfo.outputPath('b0'));
   await openSeeded(page);
   expect((await workerOf(page)).caches).toEqual([cacheOf(old)]);
+  // The browser looks at /sw.js by itself about a second after a controlled load, and would find a build deployed before that. Its look that finds nothing
+  // leaves no trace to wait for, so the deploy waits it out: what is found then is found by the app's own update().
+  await page.waitForTimeout(3_000);
 
   const next = await deploy(swServer, testInfo.outputPath('b1'), { change: (root) => fs.appendFileSync(path.join(root, 'sw.js'), '// only the worker changed\n') });
   expect(next.version).toBe(old.version);
   expect(cacheOf(next)).not.toBe(cacheOf(old));
   await seeDeploy(page);
+  await expect.poll(() => updatesAsked(page), 'the app itself asked for it').toBe(1);
   await waitWaiting(page);
   await expect(promptText(page)).toHaveText(UPDATE_WORDS.available);
   await pressReload(page);
