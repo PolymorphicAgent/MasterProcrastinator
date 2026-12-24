@@ -19,6 +19,7 @@ import { createGuard, guard } from '../../helpers/guard.js';
 import { deploy, writeSite } from '../../helpers/deploy.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { swProdSteps } from '../../helpers/sw-prod.js';
+import { APP_PAGE } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
 import { CLASSIC_URL, REAL_URL, withQuery } from '../../helpers/urls.js';
 import { UPDATE_WORDS } from '../../../src/ui/update-prompt.js';
@@ -164,7 +165,7 @@ test('W4. Cloudflare\'s beacon in the served page: the worker installs, and the 
   const cache = `mp-${site.version}-${site.build}`;
   expect((await workerOf(page)).caches).toEqual([cache]);
   const kept = await page.evaluate(async (name) => (await (await caches.open(name)).match(new URL('index.html', `${location.origin}/`).href)).text(), cache);
-  expect(kept).toBe(fs.readFileSync(path.join(site.root, 'index.html'), 'utf8'));
+  expect(kept).toBe(fs.readFileSync(path.join(site.root, APP_PAGE), 'utf8'));
 
   const errors = [];
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
@@ -269,7 +270,7 @@ test('W8. a host that has a page but no longer the app: the kept app opens once 
   const stored = await readLocal(page, ['hw.tasks']);
 
   fs.rmSync(path.join(site.root, 'version.json'));
-  fs.writeFileSync(path.join(site.root, 'index.html'), HOST_PAGE);
+  fs.writeFileSync(path.join(site.root, APP_PAGE), HOST_PAGE);
   await swServer.fault('sw-404', true); // without it the server answers /sw.js with the tombstone
 
   await page.reload();
