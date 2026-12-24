@@ -27,7 +27,7 @@ import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
 import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
-import { EDITOR_NOTE_BEFORE, CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
+import { CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import {
@@ -236,7 +236,7 @@ test('S3. B11: Enter and Space on every control of every panel leave the dialog 
 
 // ----- S4 -----
 
-test('S4. Appearance: the ten presets then the custom themes, the D16 note, another page\'s pick on the same tiles, the pressed tile\'s ring', async ({ page, context }) => {
+test('S4. Appearance: the ten presets then the custom themes and their ×, another page\'s pick on the same tiles, the pressed tile\'s ring', async ({ page, context }) => {
   await seedFixtureLocal(page, 'v2-themes', { local: { 'hw.mp_active_theme_v1': 'midnight' } });
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
@@ -258,11 +258,19 @@ test('S4. Appearance: the ten presets then the custom themes, the D16 note, anot
   expect(await customs.locator('.cbadge').allTextContents()).toEqual([CUSTOM_BADGE_TEXT, CUSTOM_BADGE_TEXT, CUSTOM_BADGE_TEXT]);
   expect(await tiles.evaluateAll((els) => els.map((e) => e.className.includes('cbadge')))).toEqual(Array(13).fill(false));
 
-  // the D16 note and its link
-  const note = dialog.locator('.appearance .hint-line');
-  await expect(note).toContainText(EDITOR_NOTE_BEFORE);
-  await expect(note.locator('a')).toHaveAttribute('href', 'v1/');
-  await expect(note.locator('a')).toHaveText('the classic version');
+  // Changes on purpose in v1.6.0: the D16 note is gone (the editor takes its place), and each custom tile has its ×, shown on hover (always where
+  // there is no hover)
+  await expect(dialog.getByText('coming in 1.6')).toHaveCount(0);
+  const crosses = dialog.locator('.presets .tx');
+  await expect(crosses).toHaveCount(3);
+  expect(await crosses.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Classic only', 'With v2 fields', 'Unknown field and extra vars'].map((n) => `Delete the theme “${n}”`));
+  if (await page.evaluate(() => matchMedia('(hover: none)').matches)) {
+    await expect(crosses.first()).toBeVisible();
+  } else {
+    await expect(crosses.first()).toBeHidden();
+    await customs.first().hover();
+    await expect(crosses.first()).toBeVisible();
+  }
 
   // the pressed tile's accessible name has no check mark (the tick is aria-hidden)
   const midnight = page.locator('.theme-tile[data-theme-id="midnight"]');
