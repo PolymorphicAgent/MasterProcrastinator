@@ -9,7 +9,7 @@
 //   V3   a cache opened before the files are checked; a failed download answered as 'plain'
 //   V3b  a failed install deleting the cache of its name
 //   V4   only a higher version is another build
-//   V4b  no fetch on `same`
+//   V4b  no fetch on `same` (the app's own `update()`)
 //   V5   `ready()` answering 'failed' when the server can't be asked
 //   V6   a waiting worker that does not mark the tab
 //   V7   `asked` ignored
@@ -36,14 +36,11 @@ import {
 test.use({ serviceWorkers: 'allow' });
 
 const refused = { match: /net::ERR_CONNECTION_REFUSED/, reason: 'the test stops its server on purpose' };
-const unavailable = { match: /status of 503/, reason: 'the dev fault precache-fail answers the install with a 503' };
 const aborted = { match: /net::ERR_FAILED/, reason: 'the test aborts the check on purpose' };
 
 guard({
   allow: (testInfo) => {
-    if (/^V3\. /.test(testInfo.title)) return [unavailable, refused];
-    if (testInfo.title.startsWith('V3b. ')) return [unavailable, refused];
-    if (testInfo.title.startsWith('V5. ')) return [refused];
+    if (/^V(3|3b|5)\. /.test(testInfo.title)) return [refused];
     if (/^V[67]\. /.test(testInfo.title)) return [aborted];
     return [];
   },
@@ -344,8 +341,11 @@ test('V4b. B1 waits in two tabs and the server goes back to B0: B1 is replaced; 
 
   const back = await deploy(swServer, testInfo.outputPath('back'));
   expect(back.build).toBe(old.build);
+  const asked = await updatesAsked(A);
   await seeDeploy(A);
   expect(await verdictOf(A)).toBe('same');
+  // the browser's own look after tab B's load can replace B1 as well, so the app's asking is what this case is about
+  await expect.poll(() => updatesAsked(A), 'the app asked on `same`').toBeGreaterThan(asked);
   await waitWaitingBuild(A, old.build); // B1 is gone
 
   for (const page of [A, B]) {
