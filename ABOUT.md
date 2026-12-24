@@ -41,6 +41,7 @@ To keep opening the classic version in this browser, turn on **Always open class
 ## Themes
 - Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and your own custom themes, made here or in the classic version.
 - **🌗** switches between the last light theme and the last dark theme you used.
+- If your browser forces dark colors on the page (Chrome's **Auto Dark Mode**, for example), light themes can't show: the page wears your last dark theme until that stops, **🌗** changes nothing meanwhile, and **Settings ⚙️ › Appearance** says so.
 - The **Theme editor** under the themes changes the colors, the particle color and opacity, and the shadow of the theme you picked, and shows every change on the whole page. Only **Save as custom theme** keeps it: **Reset**, or closing Settings, takes it back.
 - **×** on a custom theme (or the **Delete** key) removes it, with Undo. **Export theme** saves a theme as a file, and **Import theme…** adds one.
 - A theme saved here works in the classic version too. Its shadow shows only in the new version.

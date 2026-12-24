@@ -145,6 +145,13 @@ describe('the project\'s own files', () => {
     assert.match(editor, /<h4>Theme editor<\/h4>/);
   });
 
+  test('ABOUT and the 1.6 notes say what forced dark colors do (v1.6.1)', () => {
+    assert.match(read('ABOUT.md'), /^- If your browser forces dark colors .*Settings ⚙️ › Appearance\*\* says so\.$/m);
+    const notes16 = projectMarkdownToHTML(read('version-readmes', '1.6.md'), { headingOffset: 2 });
+    assert.match(notes16, /<h4>Forced dark mode<\/h4>/);
+    assert.match(read('version-readmes', '1.6.md'), /Nothing stored changes/);
+  });
+
   test('ABOUT describes the theme editor and no longer sends a theme\'s author to the classic version (v1.6.0)', () => {
     const about = read('ABOUT.md');
     assert.match(about, /\*\*Theme editor\*\*/);
