@@ -29,7 +29,7 @@ import { wirePreviewBanner } from './ui/preview-banner.js';
 import { createShell } from './ui/shell.js';
 import { showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
-import { createThemeEngine, THEME_NOT_SAVED } from './theme/engine.js';
+import { createThemeEngine, THEME_FORCED, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
 import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
@@ -120,9 +120,10 @@ function toggleCreated() {
   });
 }
 
-/** A pick that could not be stored keeps its theme on this page and says so (`page-only` shows nothing). */
+/** A pick that could not be stored keeps its theme on this page and says so (`page-only` shows nothing); 🌗 under forced dark says why it did nothing. */
 function showFailure(res) {
   if (res.status === 'failed') showToast(document, { text: THEME_NOT_SAVED, kind: 'error' });
+  if (res.status === 'forced') showToast(document, { text: THEME_FORCED });
 }
 
 const shell = createShell(document, { onToggleTheme: () => theme.toggle().then(showFailure) });

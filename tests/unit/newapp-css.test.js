@@ -68,6 +68,9 @@ const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
   '--primary': '#6d28d9', '--primary-500': '#7c3aed', '--accent': '#6ee7b7', '--ring': '#6d28d9', '--focus': '#a78bfa', '--border': '#2e3a50',
   '--on-primary': '#ffffff', '--on-primary-500': '#ffffff', '--danger': '#f87171', '--warn': '#fbbf24',
+  // v1.6.1: the checked switch's knob and the opened day's ring, each as the expression its rule had; only the engine sets them, under forced dark
+  '--knob-on': 'var(--on-primary-500)',
+  '--day-ring': 'color-mix(in oklab, var(--primary-500) 60%, var(--text))',
   '--card-bg': 'color-mix(in oklab, var(--surface) 85%, #000000 15%)',
   '--card-shadow': '0 10px 30px #00000059',
   '--button-bg': 'color-mix(in oklab, var(--surface) 70%, var(--primary) 30%)',
@@ -453,7 +456,7 @@ function particleCssProblems(forms, settings, layout) {
   need(forms, '.switch input::after', /background: var\(--muted\);/, 'the knob at rest is not --muted');
   need(forms, '.switch input::after', /width: 16px;/);
   need(forms, '.switch input:checked', /background: var\(--primary-500\);/, 'the checked track is not --primary-500');
-  need(forms, '.switch input:checked::after', /background: var\(--on-primary-500\);/, 'the checked knob is not --on-primary-500');
+  need(forms, '.switch input:checked::after', /background: var\(--knob-on\);/, 'the checked knob is not --knob-on');
   need(forms, '.switch input:checked::after', /translateX\(18px\)/);
 
   // the range: a 16 px thumb in both engines, --accent with a --surface border
@@ -543,7 +546,7 @@ describe('the particle judge, on planted sheets (it can fail)', () => {
     assert.deepEqual(problems(), []);
   });
   test('a #fff knob when checked', () => {
-    assert.deepEqual(problems(forms.replace('background: var(--on-primary-500);\n}', 'background: #fff;\n}')), ['the checked knob is not --on-primary-500']);
+    assert.deepEqual(problems(forms.replace('background: var(--knob-on);\n}', 'background: #fff;\n}')), ['the checked knob is not --knob-on']);
   });
   test('the forced-colors block dropped, and the reduced-motion block dropped', () => {
     const noForced = forms.replace(/@media \(forced-colors: active\) \{\n  \.switch input,[\s\S]*$/, '');
@@ -2159,7 +2162,7 @@ function calendarCssProblems(css) {
     'background: var(--surface)', 'scroll-margin: 130px 0 16px']); // v1.5.3: openWeek's day clears the sticky header
   needIn(plain, '', '.wday.today', ['border-color: var(--accent)', 'box-shadow: 0 0 0 1px var(--accent)']);
   // v1.5.3: the opened day; a held drag's day shows the drag's own look
-  needIn(plain, '', '.wday.hl:not([data-drop-target])', ['outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'outline-offset: -2px']);
+  needIn(plain, '', '.wday.hl:not([data-drop-target])', ['outline: 2px solid var(--day-ring)', 'outline-offset: -2px']);
   needIn(plain, '', '.wday h4', ['margin: 0', 'color: var(--muted)', 'font: 13px var(--mono)', 'text-transform: uppercase']);
   needIn(plain, '', '.wday.today h4', ['color: var(--accent)']);
   needIn(plain, '', '.week .wev small', ['white-space: normal']);
@@ -2404,8 +2407,8 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
 
   test("v1.5.3: a day without its margin, an opened day in plain --primary-500 or over a drag's look, and a forced-colors rule that is lost or first fail", () => {
     assert.ok(problems(swap('  scroll-margin: 130px 0 16px;\n', '')).includes('.wday lacks scroll-margin: 130px 0 16px'));
-    assert.ok(problems(swap('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)'))
-      .includes('.wday.hl:not([data-drop-target]) lacks outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text))'));
+    assert.ok(problems(swap('outline: 2px solid var(--day-ring);', 'outline: 2px solid var(--primary-500);'))
+      .includes('.wday.hl:not([data-drop-target]) lacks outline: 2px solid var(--day-ring)'));
     assert.ok(problems(swap('.wday.hl:not([data-drop-target]) {\n  outline', '.wday.hl {\n  outline')).includes('.wday.hl:not([data-drop-target]) has no rule'));
     assert.ok(problems(swap('    border: 3px double CanvasText;\n', '')).includes('forced colors: .wday.hl lacks border: 3px double CanvasText'));
     assert.ok(problems(swap('    outline: none;\n', '')).includes('forced colors: .wday.hl:not(.today):not([data-drop-target]) has no rule'));

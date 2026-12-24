@@ -70,11 +70,18 @@
 // --primary line is under 3:1 in Midnight and Coffee House and its --border edge in every preset but one, which the planted cases show.
 // And `editorPairsOf` judges the editor's group boxes (--surface-2 at the sheet's share over the dialog's --surface): its labels, headings and focus ring, and
 // the × of a custom theme's tile on its own fill (task.css).
+//
+// v1.6.1 (item 4): `forcedPairsOf` judges what `applyTheme` sets while the browser forces its dark colors, over the eight dark presets and a custom theme with a
+// pale --primary-500, each color AS PAINTED by the measured rules of Chromium 156's forced dark (a text color with `br < 150` and a background with `br > 205`
+// get the lightness `min(110 - L, 100)` in Lab, hue kept): the text on both buttons (3.2:1), the checked knob on its track (3:1), --accent, --link, --muted and
+// --text on --surface (4.5:1) and the opened day's ring on it (3:1).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { applyTheme, customThemesOf } from '../../src/theme/engine.js';
+import { fdBg } from '../../src/theme/forcedark.js';
 import { PRESETS } from '../../src/theme/presets.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
@@ -1164,8 +1171,11 @@ describe('the saved tiles (v1.4.4, item 8)', () => {
 export const CHIP_COLORS = Object.freeze(['#ffffff', '#000000', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#00ffff', '#ff00ff',
   '#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899']);
 
-/** The numbers of calendar.css, or a throw when a rule is gone or not made of them (a changed rule is not judged on a stale number). */
-export function calendarTokensOf(css) {
+/**
+ * The numbers of calendar.css, or a throw when a rule is gone or not made of them (a changed rule is not judged on a stale number). The opened day's
+ * outline is `--day-ring` (v1.6.1), so its mix is read from `tokensCss`' `:root`.
+ */
+export function calendarTokensOf(css, tokensCss = readSheet('tokens.css')) {
   const body = (selector) => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const m = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^{}]*)\\}`).exec(css);
@@ -1180,6 +1190,9 @@ export function calendarTokensOf(css) {
   const chipMix = /background:\s*color-mix\(in oklab, var\(--c\) (\d+)%, var\(--surface\)\)\s*;/;
   const ring = /\.cal-grid td\.sel\s*\{\s*box-shadow:\s*inset 0 0 0 2px var\((--[a-z0-9-]+)\)\s*;/.exec(css);
   if (ring === null) throw new Error("the picked day's ring is not one inset token shadow");
+  if (!/outline:\s*2px solid var\(--day-ring\)\s*;/.test(body('.wday.hl:not([data-drop-target])'))) throw new Error('.wday.hl:not([data-drop-target]) is not outlined in --day-ring');
+  const dayRing = /^color-mix\(in oklab, var\(--primary-500\) (\d+)%, var\(--text\)\)$/.exec(declarationsOf(tokensCss, ':root')['--day-ring'] ?? '');
+  if (dayRing === null) throw new Error('--day-ring is not color-mix(in oklab, var(--primary-500) N%, var(--text))');
   return Object.freeze({
     chip: Number(part('.chip', chipMix)) / 100,
     row: Number(part('.wev', chipMix)) / 100,
@@ -1191,7 +1204,7 @@ export function calendarTokensOf(css) {
     grip: part('.agenda .cal-grip', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
     hint: part('.cal-hint', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
     // v1.5.3: the share of --primary-500 in the opened day's outline (the rest is --text)
-    hl: Number(part('.wday.hl:not([data-drop-target])', /outline:\s*2px solid color-mix\(in oklab, var\(--primary-500\) (\d+)%, var\(--text\)\)\s*;/)) / 100,
+    hl: Number(dayRing[1]) / 100,
   });
 }
 
@@ -1261,11 +1274,13 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5; v1.5.3, item 4)', () => 
     for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 90);
   });
 
-  test("planted: F3's plain --primary-500 outline of the opened day is under 3:1 in Midnight; a sheet without the mix throws", () => {
+  test("planted: F3's plain --primary-500 outline of the opened day is under 3:1 in Midnight; a sheet without --day-ring or its mix throws", () => {
     const f = chipFailuresOf(presets, { ...sheet, hl: 1 });
     assert.ok(f.some((l) => l.startsWith("Midnight: the opened day's outline on --surface is 2.89:1")), f.join('\n'));
     const css = readSheet('calendar.css');
-    assert.throws(() => calendarTokensOf(css.replace('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)')), /\.wday\.hl:not\(\[data-drop-target\]\) is not/);
+    assert.throws(() => calendarTokensOf(css.replace('var(--day-ring)', 'var(--primary-500)')), /\.wday\.hl:not\(\[data-drop-target\]\) is not/);
+    const plain = tokensCss.replace('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)');
+    assert.throws(() => calendarTokensOf(css, plain), /--day-ring is not color-mix/);
   });
 
   test("planted: --muted on a chip's own 22% tint fails, and F3's --primary-500 ring is under 3:1 in Midnight", () => {
@@ -1541,5 +1556,93 @@ describe("the theme editor's group boxes and the × on a theme tile (v1.6.0, ite
     const failures = editorFailuresOf(pale, share, tile);
     assert.ok(failures.some((l) => l.startsWith('Midnight: --muted on a group box')), failures.join('\n'));
     assert.throws(() => boxShareOf(css.replace('var(--surface-2) 50%, transparent', 'var(--surface-2) 50%, var(--bg)')), /\.egrp has no --surface-2 tint/);
+  });
+});
+
+// ---------- v1.6.1: forced dark (item 4) ----------
+
+/** CIELAB with a D50 white, as Chromium's repaint uses it (fitted on 1200 colors in v1.6.1's planning), of [r, g, b], and back. */
+const WHITE_D50 = [0.96422, 1, 0.82521];
+const times = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+function toLab(rgb) {
+  const xyz = times([[0.4360747, 0.3850649, 0.1430804], [0.2225045, 0.7168786, 0.0606169], [0.0139322, 0.0971045, 0.7141733]], rgb.map(linear));
+  const [x, y, z] = xyz.map((v, i) => v / WHITE_D50[i]).map((t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116));
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function fromLab([L, a, b]) {
+  const fy = (L + 16) / 116;
+  const xyz = [fy + a / 500, fy, fy - b / 200].map((t, i) => (t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787) * WHITE_D50[i]);
+  return times([[3.1338561, -1.6168667, -0.4906146], [-0.9787684, 1.9161415, 0.033454], [0.0719453, -0.2289914, 1.4052427]], xyz)
+    .map((v) => Math.round(Math.min(255, Math.max(0, fromLinear(Math.max(0, v))))));
+}
+
+const brOf = ([r, g, b]) => Math.trunc((299 * r + 587 * g + 114 * b) / 1000);
+const inverted = (rgb) => {
+  const [L, a, b] = toLab(rgb);
+  return fromLab([Math.min(110 - L, 100), a, b]);
+};
+/** A color as forced dark paints it, by what it is used for. */
+const asText = (rgb) => (brOf(rgb) < 150 ? inverted(rgb) : rgb);
+const asBackground = (rgb) => (brOf(rgb) > 205 ? inverted(rgb) : rgb);
+
+/** What `applyTheme` sets on the page for `theme` while forcing: a token table. */
+function forcedValuesOf(theme) {
+  const values = new Map();
+  const doc = {
+    documentElement: { dataset: {}, style: { setProperty: (n, v) => values.set(n, v), removeProperty: (n) => values.delete(n) } },
+    querySelector: () => ({ content: '' }),
+  };
+  applyTheme(doc, theme, true);
+  return { ...themesOf(readSheet('tokens.css')).Midnight, ...Object.fromEntries(values) };
+}
+
+const forcedThemes = () => Object.fromEntries([
+  ...PRESETS.filter((p) => p.mode === 'dark'),
+  ...customThemesOf([{ id: 'pale', name: 'Pale buttons', vars: { '--primary-500': '#fde68a' } }]),
+].map((t) => [t.name, forcedValuesOf(t)]));
+
+/** The pairs of one forced theme as painted: [label, ratio needed, foreground, background]. */
+function forcedPairsOf(theme) {
+  const c = (name) => colorOf(theme, name);
+  const surface = asBackground(c('--surface'));
+  return [
+    ['the text on --primary', 3.2, asText(c('--on-primary')), asBackground(c('--primary'))],
+    ['the text on --primary-500', 3.2, asText(c('--on-primary-500')), asBackground(c('--primary-500'))],
+    ['the checked knob on its track', 3, asBackground(c('--knob-on')), asBackground(c('--primary-500'))],
+    ...['--accent', '--link', '--muted', '--text'].map((name) => [`${name} as text on --surface`, 4.5, asText(c(name)), surface]),
+    ["the opened day's ring on --surface", 3, asBackground(c('--day-ring')), surface],
+  ];
+}
+
+const forcedFailuresOf = (themes) => Object.entries(themes).flatMap(([name, theme]) => forcedPairsOf(theme)
+  .filter(([, need, fg, bg]) => contrast(fg, bg) < need)
+  .map(([label, need, fg, bg]) => `${name}: ${label} is ${contrast(fg, bg).toFixed(2)}:1, under ${need}:1`));
+
+describe('forced dark: the values as painted (v1.6.1, item 4)', () => {
+  const themes = forcedThemes();
+
+  test("the model of the repaint gives the measured colors: orange and pure green text are darkened, forced black is dark green", () => {
+    const near = (got, want) => got.every((v, i) => Math.abs(v - hexOf(want)[i]) <= 6);
+    for (const [set, painted] of [['#f97316', '#bd4000'], ['#00ff00', '#004700'], ['#00fa00', '#004b00']]) {
+      assert.ok(near(asText(hexOf(set)), painted), `${set} is painted ${asText(hexOf(set))}, measured ${painted}`);
+    }
+    assert.deepEqual(asText(hexOf('#ffffff')), [255, 255, 255]);
+    assert.deepEqual(asBackground(hexOf('#cdcdcd')), [205, 205, 205]);
+  });
+
+  test('the eight dark presets and a custom theme with a pale --primary-500 pass every pair', () => {
+    assert.equal(Object.keys(themes).length, 9);
+    for (const theme of Object.values(themes)) assert.equal(forcedPairsOf(theme).length, 8);
+    assert.deepEqual(forcedFailuresOf(themes), []);
+  });
+
+  test('planted: a light gray knob on every track, and accent text left as the theme has it, fail by name', () => {
+    const coffee = themes['Coffee House'];
+    const knob = forcedFailuresOf({ 'Coffee House': { ...coffee, '--knob-on': fdBg('#ffffff') } });
+    assert.deepEqual(knob, ['Coffee House: the checked knob on its track is 2.88:1, under 3:1']);
+    const solar = PRESETS.find((p) => p.id === 'solar-warm');
+    const accent = forcedFailuresOf({ 'Solar Warm': { ...themes['Solar Warm'], '--accent': solar.vars['--accent'] } });
+    assert.equal(accent.length, 1, accent.join('\n'));
+    assert.match(accent[0], /^Solar Warm: --accent as text on --surface is 2\.[89]\d:1/);
   });
 });

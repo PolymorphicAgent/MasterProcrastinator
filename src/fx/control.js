@@ -33,7 +33,7 @@ export function createParticleControl(options) {
   const { local, field, theme } = options;
   if (!hasFunctions(local, ['get', 'onChange'])) throw typeError('createParticleControl', 'local must have get and onChange');
   if (!hasFunctions(field, ['apply', 'colors', 'state'])) throw typeError('createParticleControl', 'field must have apply, colors and state');
-  if (!hasFunctions(theme, ['current', 'onApply'])) throw typeError('createParticleControl', 'theme must have current and onApply');
+  if (!hasFunctions(theme, ['shown', 'onApply'])) throw typeError('createParticleControl', 'theme must have shown and onApply');
 
   let store = null;
   let values = Object.freeze({ on: true, count: 0, max: 0 });
@@ -154,7 +154,7 @@ export function createParticleControl(options) {
     return () => { listeners.delete(fn); };
   }
 
-  field.colors(theme.current().theme.particles);
+  field.colors(theme.shown().particles);
   refresh();
   theme.onApply((cur, shown) => field.colors(shown.particles));
   local.onChange((e) => {

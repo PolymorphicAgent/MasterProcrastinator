@@ -80,8 +80,9 @@ select {
   color: var(--muted);
 }
 
-/* F3's switch: a box with a text and a track-and-knob checkbox. The knob is --muted at rest and --on-primary-500 on the checked track, which is
-   --primary-500 (F3's #fff is a literal). The box is a tint that newapp-contrast.test.js judges (70% --surface-2 over --surface). */
+/* F3's switch: a box with a text and a track-and-knob checkbox. The knob is --muted at rest and --knob-on on the checked track, which is
+   --primary-500 (F3's #fff is a literal; --knob-on is --on-primary-500 except under forced dark, v1.6.1). The box is a tint
+   that newapp-contrast.test.js judges (70% --surface-2 over --surface). */
 .switch {
   display: flex;
   align-items: center;
@@ -135,7 +136,7 @@ select {
 
 .switch input:checked::after {
   transform: translateX(18px);
-  background: var(--on-primary-500);
+  background: var(--knob-on);
 }
 
 /* F3's range with a 16 px thumb in both engines (the value bubble's formula, bubbleLeft in src/ui/settings/particles.js, assumes 16 px). */

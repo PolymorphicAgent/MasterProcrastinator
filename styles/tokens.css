@@ -17,6 +17,8 @@
   --border: #2e3a50;
   --on-primary: #ffffff;
   --on-primary-500: #ffffff;
+  --knob-on: var(--on-primary-500);
+  --day-ring: color-mix(in oklab, var(--primary-500) 60%, var(--text));
   --danger: #f87171;
   --warn: #fbbf24;
   --card-bg: color-mix(in oklab, var(--surface) 85%, #000000 15%);

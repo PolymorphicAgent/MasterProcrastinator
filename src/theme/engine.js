@@ -13,20 +13,30 @@
 // The draft is validated as a stored custom theme is. One place paints (`paint`): the preview while there is one, else the current theme.
 // `current()`, `themes()`, a pick's settings patch and 🌗's target never see it; `pick` and `toggle` end it before they apply. A preview that is
 // set, changed or ended repaints with the same frozen `current()` object; only a refresh or a pick makes a new one.
+//
+// Force Dark (v1.6.1): the engine looks (`isForcedDark`) at a refresh, a pick and 🌗, and after `attach` when the window gets the focus, the page
+// becomes visible or `prefers-color-scheme` changes. A look never paints and never writes; it tells usercolor.js. While the browser forces its dark
+// colors a light theme would be repainted, so the page wears a dark one in its place (the fallback: the current theme when it is dark, else the last
+// dark theme) with the values `applyTheme` corrects. The fallback is painted, never stored: `current()` stays the user's choice.
 
 import { KEYS, patchSettings, readVerdict, settingsView } from '../core/schema.js';
 import { THEME_VARS, themeView } from '../core/themeschema.js';
-import { isLightColor, textOn } from './color.js';
-import { applyThemeMode } from './forcedark.js';
-import { DEFAULT_DARK, DEFAULT_LIGHT, PRESETS, presetById } from './presets.js';
+import { contrastRatio, isLightColor, rgbOf, textOn } from './color.js';
+import { applyThemeMode, fdBg, fdFg, fdText, isForcedDark } from './forcedark.js';
+import { DEFAULT_DARK, DEFAULT_LIGHT, PRESETS, TEXT, presetById } from './presets.js';
+import { setUserColorsForced } from './usercolor.js';
 
 // The color functions live in color.js (v1.6.1); the engine still gives them to its importers.
 export { contrastRatio, isLightColor, rgbOf, textOn } from './color.js';
 
-/** The properties the engine sets inline on `<html>` and removes before each apply (the eleven theme variables and four derived tokens). */
-export const ENGINE_PROPS = Object.freeze([...THEME_VARS, '--on-primary', '--on-primary-500', '--danger', '--card-shadow']);
+/**
+ * The properties the engine sets inline on `<html>` and removes before each apply (the eleven theme variables and six derived tokens; `--knob-on`
+ * and `--day-ring` only while forcing).
+ */
+export const ENGINE_PROPS = Object.freeze([...THEME_VARS, '--on-primary', '--on-primary-500', '--danger', '--card-shadow', '--knob-on', '--day-ring']);
 
 export const THEME_NOT_SAVED = "Couldn't save this theme, so it applies to this page only.";
+export const THEME_FORCED = "Your browser is forcing dark colors on this page, so light themes can't show. 🌗 works again when it stops.";
 export const UNTITLED_THEME = 'Untitled theme';
 
 const MIDNIGHT = presetById(DEFAULT_DARK);
@@ -131,11 +141,42 @@ function docCheck(fn, doc) {
   }
 }
 
+/** The 60:40 sRGB mix of two theme colors, as `#rrggbb`. */
+function mix6040(a, b) {
+  const other = rgbOf(b);
+  return `#${rgbOf(a).map((v, i) => Math.round(v * 0.6 + other[i] * 0.4).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * The values that replace a theme's own while the browser forces its dark colors, as `[property, value]` pairs: text colors it would darken are
+ * lightened, fills it would darken are scaled, the texts on the two buttons follow their new colors, and the checked switch's knob and the opened
+ * day's ring get colors of their own. A variable the theme lacks counts as Midnight's.
+ */
+function forcedValuesOf(theme) {
+  const of = (name) => (Object.hasOwn(theme.vars, name) ? theme.vars[name] : MIDNIGHT.vars[name]);
+  const primary = fdBg(of('--primary'));
+  const primary500 = fdBg(of('--primary-500'));
+  const knob = fdBg(TEXT.white);
+  return [
+    ['--text', fdText(of('--text'))],
+    ['--link', fdText(of('--link'))],
+    ['--muted', fdBg(fdText(of('--muted')))],
+    ['--accent', fdBg(fdText(of('--accent')))],
+    ['--primary', primary],
+    ['--primary-500', primary500],
+    ['--on-primary', fdFg(primary)],
+    ['--on-primary-500', fdFg(primary500)],
+    ['--knob-on', contrastRatio(knob, primary500) >= 3 ? knob : TEXT.black],
+    ['--day-ring', fdBg(mix6040(of('--primary-500'), of('--text')))],
+  ];
+}
+
 /**
  * Put `theme` on the page: every managed property is removed first, then the theme's values are set inline on `<html>` (its vars, its two
- * button text colors, its tokens and its shadow when it has them), then the mode. Every theme is applied with all of its values.
+ * button text colors, its tokens and its shadow when it has them), then, while the browser forces its dark colors (`forced`), the corrected
+ * values over them, then the mode. Every theme is applied with all of its values.
  */
-export function applyTheme(doc, theme) {
+export function applyTheme(doc, theme, forced = false) {
   docCheck('applyTheme', doc);
   if (!isObject(theme) || !isObject(theme.vars)) throw typeError('applyTheme', 'theme must be a theme');
   const style = doc.documentElement.style;
@@ -145,13 +186,18 @@ export function applyTheme(doc, theme) {
   if (theme.onPrimary500 !== undefined) style.setProperty('--on-primary-500', theme.onPrimary500);
   for (const name of Object.keys(theme.tokens ?? {})) style.setProperty(name, theme.tokens[name]);
   if (typeof theme.shadow === 'string') style.setProperty('--card-shadow', theme.shadow);
+  if (forced) for (const [name, value] of forcedValuesOf(theme)) style.setProperty(name, value);
   applyThemeMode(doc, theme.mode);
 }
 
-/** The four colors of a tile: `--bg`, `--surface`, `--primary`, `--accent`; a missing one is taken from the mode's preset. */
-export function swatchesOf(theme) {
+/**
+ * The four colors of a tile: `--bg`, `--surface`, `--primary`, `--accent`; a missing one is taken from the mode's preset. While forcing they are
+ * corrected as backgrounds (`fdBg`), so that a light theme's tile stays light.
+ */
+export function swatchesOf(theme, forced = false) {
   const base = theme.mode === 'light' ? SOFT_LIGHT : MIDNIGHT;
-  return SWATCH_VARS.map((name) => (Object.hasOwn(theme.vars, name) ? theme.vars[name] : base.vars[name]));
+  const colors = SWATCH_VARS.map((name) => (Object.hasOwn(theme.vars, name) ? theme.vars[name] : base.vars[name]));
+  return forced ? colors.map(fdBg) : colors;
 }
 
 // ---------- The preview ----------
@@ -198,12 +244,42 @@ export function createThemeEngine(doc) {
   let cur = Object.freeze({ theme: MIDNIGHT, source: 'default' });
   let previewed = null;
   let inflight = 0;
+  let forced = false;
+  /** `mp.settings` as last read, or the `lastDarkTheme` of a pick: the fallback's dark theme comes from it. */
+  let remembered = null;
+  let shown = cur.theme;
+  /** Does the page wear a dark theme in place of a light one? */
+  let fellBack = false;
   const listeners = new Set();
 
-  /** The one place that paints: the preview while there is one, else the current theme; then the listeners, with both. */
+  /** The theme for the page: the preview or the current theme; while forcing a light one gives way to the current dark theme, else the last one. */
+  function shownOf() {
+    const wanted = previewed ?? cur.theme;
+    if (!forced || wanted.mode !== 'light') return wanted;
+    return cur.theme.mode === 'dark' ? cur.theme : toggleTarget({ current: cur, settings: remembered, customs });
+  }
+
+  function readRemembered() {
+    // While a pick is being saved, its `lastDarkTheme` may not be in storage yet: what the pick set stays.
+    if (local === null || inflight > 0) return;
+    remembered = settingsRawFrom(readRaw(local, KEYS.settings));
+  }
+
+  /** Ask whether the browser forces its dark colors now. Never paints the theme; true when the answer changed. */
+  function look() {
+    const next = isForcedDark(doc);
+    if (next === forced) return false;
+    forced = next;
+    if (forced) readRemembered();
+    setUserColorsForced(forced);
+    return true;
+  }
+
+  /** The one place that paints: the theme for the page, then the listeners, with the current theme and it. */
   function paint() {
-    const shown = previewed ?? cur.theme;
-    applyTheme(doc, shown);
+    shown = shownOf();
+    fellBack = shown !== (previewed ?? cur.theme);
+    applyTheme(doc, shown, forced);
     for (const fn of [...listeners]) {
       try {
         fn(cur, shown);
@@ -227,14 +303,30 @@ export function createThemeEngine(doc) {
   }
 
   /**
-   * Read the active key and the themes key and apply what they say. Writes nothing. `mp.settings` is read only where it is used, at a 🌗 click
-   * (`toggle`), never from a copy cached here, so a toggle never works from a stale list.
+   * Read the active key and the themes key and apply what they say. Writes nothing. `mp.settings` is read for the fallback's dark theme only: a
+   * 🌗 click (`toggle`) reads it again, never from a copy cached here, so a toggle never works from a stale list.
    */
   function refresh() {
     if (local === null) return;
     const active = readRaw(local, KEYS.activeTheme);
     customs = Object.freeze(customsFrom(readRaw(local, KEYS.themes)));
+    readRemembered();
+    look();
     setCurrent(resolveTheme({ active, customs }));
+  }
+
+  /** Forced dark starts and stops with no event of its own: look again at the moments it may have. A changed answer paints, with the same `cur`. */
+  function watch() {
+    const view = doc.defaultView;
+    if (!view) return;
+    const lookAndPaint = () => {
+      if (look()) paint();
+    };
+    view.addEventListener('focus', lookAndPaint);
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.visibilityState === 'visible') lookAndPaint();
+    });
+    view.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', lookAndPaint);
   }
 
   function attach(adapter) {
@@ -244,6 +336,7 @@ export function createThemeEngine(doc) {
     }
     local = adapter;
     refresh();
+    watch();
     local.onChange((e) => {
       if (e.key === null || e.key === undefined || THEME_KEYS.includes(e.key)) refresh();
     });
@@ -288,6 +381,8 @@ export function createThemeEngine(doc) {
 
   function applyPick(target) {
     const patch = recordPatch({ current: cur, target });
+    look();
+    if (patch.lastDarkTheme !== undefined) remembered = { lastDarkTheme: patch.lastDarkTheme };
     previewed = null;
     setCurrent({ theme: target, source: 'page' });
     if (store === null) return Promise.resolve(Object.freeze({ status: 'page-only' }));
@@ -300,8 +395,22 @@ export function createThemeEngine(doc) {
     return applyPick(target);
   }
 
-  /** 🌗: reads `mp.settings` and the themes key again now (a read, nothing is written), then picks the other mode's theme. */
+  /**
+   * 🌗: looks first. While forcing it changes nothing (`forced`): no press could change what is seen, and each would change the stored theme. If
+   * forcing has stopped unnoticed and the page wore a fallback for a light current theme, showing that theme is all it does (`unchanged`). Else it
+   * reads `mp.settings` and the themes key again now (a read, nothing is written) and picks the other mode's theme.
+   */
   function toggle() {
+    const wore = fellBack && cur.theme.mode === 'light';
+    const changed = look();
+    if (forced) {
+      if (changed) paint();
+      return Promise.resolve(Object.freeze({ status: 'forced' }));
+    }
+    if (changed && wore) {
+      paint();
+      return Promise.resolve(Object.freeze({ status: 'unchanged' }));
+    }
     let listed = customs;
     let settings = null;
     if (local !== null) {
@@ -312,8 +421,8 @@ export function createThemeEngine(doc) {
   }
 
   /**
-   * `fn(cur, shown)` after every paint: `cur` is `current()`, `shown` the theme on the page (the preview's while there is one). A listener
-   * never calls `preview`, `pick` or `refresh`: the listeners after it would end with the older colors.
+   * `fn(cur, shown)` after every paint: `cur` is `current()`, `shown` the theme on the page (the preview's while there is one, the fallback while
+   * forcing hides a light one). A listener never calls `preview`, `pick` or `refresh`: the listeners after it would end with the older colors.
    */
   function onApply(fn) {
     if (typeof fn !== 'function') throw typeError('onApply', 'fn must be a function');
@@ -325,6 +434,10 @@ export function createThemeEngine(doc) {
     attach,
     connect,
     current: () => cur,
+    /** The theme on the page. */
+    shown: () => shown,
+    /** Does the browser force its dark colors on the page, as last looked? */
+    forced: () => forced,
     themes: () => Object.freeze({ presets: PRESETS, customs }),
     pick,
     toggle,

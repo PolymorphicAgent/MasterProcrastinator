@@ -1,4 +1,4 @@
-// tests/unit/theme-engine.test.js (v1.3.3, items 8 to 10; v1.6.0, item 2, the preview): src/theme/engine.js. A fake document with a style map and a meta, a fake `local` that
+// tests/unit/theme-engine.test.js (v1.3.3, items 8 to 10; v1.6.0, item 2, the preview; v1.6.1, item 4, Force Dark): src/theme/engine.js. A fake document with a style map and a meta, a fake `local` that
 // counts every write, and a fake store whose `run` calls `fn` with a fake `tx` that writes the fake `local` the way the real one does (a
 // `written` or `noop`, a `malformed` refusal over an unreadable group key). The page's own engine is driven; nothing here reads the real storage.
 
@@ -7,10 +7,12 @@ import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import { KEYS, readVerdict } from '../../src/core/schema.js';
 import {
-  ENGINE_PROPS, THEME_NOT_SAVED, applyTheme, contrastRatio, createThemeEngine, customThemesOf, isLightColor, lastKeyOf, recordPatch,
+  ENGINE_PROPS, THEME_FORCED, THEME_NOT_SAVED, applyTheme, contrastRatio, createThemeEngine, customThemesOf, isLightColor, lastKeyOf, recordPatch,
   resolveTheme, rgbOf, swatchesOf, textOn, toggleTarget,
 } from '../../src/theme/engine.js';
+import { fdBg, fdFg, fdText } from '../../src/theme/forcedark.js';
 import { PRESETS, TEXT, presetById } from '../../src/theme/presets.js';
+import { applyUserColor } from '../../src/theme/usercolor.js';
 
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'));
 const v2themes = fixture('v2-themes.json').local['hw.mp_custom_themes_v1'];
@@ -39,6 +41,38 @@ function fakeDoc() {
   return { doc, style, log, meta };
 }
 
+/**
+ * Give a fake document a window, so that the engine's probe can answer: `state.forced` is what the browser does now. `fire` runs what the engine
+ * listens to (`focus`, `visibilitychange`, the change of `prefers-color-scheme`); `modes` is every value `data-theme` was given.
+ */
+function addWindow(page, forced) {
+  const state = { forced, highContrast: false };
+  const listeners = { focus: [], visibilitychange: [], scheme: [] };
+  const listen = (expected, list) => (type, fn) => {
+    assert.equal(type, expected);
+    list.push(fn);
+  };
+  page.doc.defaultView = {
+    matchMedia: (query) => {
+      if (query === '(forced-colors: active)') return { matches: state.highContrast };
+      assert.equal(query, '(prefers-color-scheme: dark)');
+      return { matches: false, addEventListener: listen('change', listeners.scheme) };
+    },
+    getComputedStyle: () => (state.forced
+      ? { backgroundColor: 'rgb(18, 18, 18)', color: 'rgb(0, 0, 0)' }
+      : { backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(255, 255, 255)' }),
+    addEventListener: listen('focus', listeners.focus),
+  };
+  page.doc.createElement = () => ({ style: { setProperty: () => {} }, remove: () => {} });
+  page.doc.documentElement.append = () => {};
+  page.doc.addEventListener = listen('visibilitychange', listeners.visibilitychange);
+  page.doc.visibilityState = 'visible';
+  const modes = [];
+  let mode;
+  Object.defineProperty(page.doc.documentElement.dataset, 'theme', { get: () => mode, set: (v) => { mode = v; modes.push(v); }, enumerable: true });
+  return { state, listeners, modes, fire: (name) => { for (const fn of listeners[name]) fn(); } };
+}
+
 function fakeLocal(initial = {}) {
   const data = new Map(Object.entries(initial));
   const writes = [];
@@ -58,6 +92,7 @@ function fakeLocal(initial = {}) {
 
 /** A store whose `run` calls `fn(tx)`. `tx` writes the fake local like the real tx: setActiveTheme (written or noop), patchKey (noop or written, malformed over an unreadable key). */
 function fakeStore(world, options = {}) {
+  const afterActive = () => options.afterActive?.();
   const calls = [];
   const { local } = world;
   const tx = {
@@ -66,6 +101,7 @@ function fakeStore(world, options = {}) {
       if (options.activeResult !== undefined) return options.activeResult;
       if (local.get(KEYS.activeTheme) === id) return { status: 'noop', ctx: {} };
       local.set(KEYS.activeTheme, id);
+      afterActive();
       return { status: 'written', ctx: {} };
     },
     async patchKey(key, apply) {
@@ -93,14 +129,15 @@ function fakeStore(world, options = {}) {
   };
 }
 
-function rig({ stored = {}, store = undefined, connect = true, attach = true } = {}) {
+function rig({ stored = {}, store = undefined, connect = true, attach = true, forced = undefined } = {}) {
   const page = fakeDoc();
+  const win = forced === undefined ? null : addWindow(page, forced);
   const world = fakeLocal(stored);
   const engine = createThemeEngine(page.doc);
   const st = connect ? fakeStore(world, store) : null;
   if (attach) engine.attach(world.local);
   if (st !== null) engine.connect(st);
-  return { page, world, engine, store: st };
+  return { page, world, engine, store: st, win };
 }
 
 const json = (v) => JSON.stringify(v);
@@ -340,8 +377,10 @@ describe('applyTheme and swatchesOf', () => {
     assert.ok(ENGINE_PROPS.every((n) => !style.has(n) || ['--accent', '--bg', '--card-shadow', '--primary', '--surface', '--text', '--on-primary'].includes(n)));
   });
 
-  test('ENGINE_PROPS is the eleven theme variables and four derived tokens, and covers every preset token', () => {
-    assert.equal(ENGINE_PROPS.length, 15);
+  // Changes on purpose in v1.6.1: --knob-on and --day-ring
+  test('ENGINE_PROPS is the eleven theme variables and six derived tokens, and covers every preset token', () => {
+    assert.equal(ENGINE_PROPS.length, 17);
+    for (const name of ['--knob-on', '--day-ring']) assert.ok(ENGINE_PROPS.includes(name), name);
     assert.ok(Object.isFrozen(ENGINE_PROPS));
     for (const p of PRESETS) for (const name of Object.keys(p.tokens)) assert.ok(ENGINE_PROPS.includes(name), name);
     for (const name of ['--on-primary', '--on-primary-500', '--danger', '--card-shadow', '--bg', '--border']) assert.ok(ENGINE_PROPS.includes(name));
@@ -851,5 +890,358 @@ describe('preview and previewing', () => {
     assert.equal(world.reads.length, reads);
     assert.deepEqual(world.writes, []);
     assert.deepEqual(store.calls, []);
+  });
+});
+
+// ---------- Force Dark (v1.6.1, item 4) ----------
+
+/** The property values v1.6.0 set for a theme, as `[name, value]` pairs sorted by name. */
+function plainValuesOf(theme) {
+  const out = { ...theme.vars };
+  if (theme.onPrimary !== undefined) out['--on-primary'] = theme.onPrimary;
+  if (theme.onPrimary500 !== undefined) out['--on-primary-500'] = theme.onPrimary500;
+  Object.assign(out, theme.tokens);
+  if (typeof theme.shadow === 'string') out['--card-shadow'] = theme.shadow;
+  return Object.entries(out).sort();
+}
+
+const custom = (id, vars) => ({ id, name: id, vars });
+const MINE = json([custom('light1', { '--bg': '#f0f0f0' }), custom('dark1', { '--bg': '#101010' })]);
+const LIGHT_PREVIEW = Object.freeze({ vars: Object.freeze({ ...SOFT.vars, '--bg': '#fafafa' }), particles: SOFT.particles, shadow: null });
+const DARK_PREVIEW = Object.freeze({ vars: Object.freeze({ ...MIDNIGHT.vars, '--bg': '#010203' }), particles: MIDNIGHT.particles, shadow: null });
+const activeIs = (id, extra = {}) => ({ [KEYS.activeTheme]: id, ...extra });
+const remembering = (id, dark) => activeIs(id, { [KEYS.settings]: json({ lastDarkTheme: dark }) });
+
+describe('Force Dark: applyTheme and swatchesOf', () => {
+  const themes = () => [...PRESETS, ...customThemesOf(v2themes), ...customThemesOf(json2(MINE))];
+  const json2 = (s) => JSON.parse(s);
+
+  test('without forcing: exactly the values v1.6.0 set, and the two new properties only removed, also after a forced apply', () => {
+    for (const theme of themes()) {
+      const { doc, style, log } = fakeDoc();
+      applyTheme(doc, theme);
+      assert.deepEqual([...style].sort(), plainValuesOf(theme), theme.id);
+      assert.deepEqual(log.filter(([, name]) => name === '--knob-on' || name === '--day-ring'), [['remove', '--knob-on'], ['remove', '--day-ring']], theme.id);
+      applyTheme(doc, theme, true);
+      assert.ok(style.has('--knob-on') && style.has('--day-ring'), theme.id);
+      applyTheme(doc, theme, false);
+      assert.deepEqual([...style].sort(), plainValuesOf(theme), theme.id);
+    }
+  });
+
+  test('while forcing the ten values replace the theme\'s own; every other value stays', () => {
+    for (const theme of PRESETS.filter((t) => t.mode === 'dark')) {
+      const { doc, style } = fakeDoc();
+      applyTheme(doc, theme, true);
+      const v = theme.vars;
+      const want = Object.fromEntries(plainValuesOf(theme));
+      Object.assign(want, {
+        '--text': fdText(v['--text']), '--link': fdText(v['--link']), '--muted': fdBg(fdText(v['--muted'])), '--accent': fdBg(fdText(v['--accent'])),
+        '--primary': fdBg(v['--primary']), '--primary-500': fdBg(v['--primary-500']),
+        '--on-primary': fdFg(fdBg(v['--primary'])), '--on-primary-500': fdFg(fdBg(v['--primary-500'])),
+      });
+      const got = Object.fromEntries(style);
+      const { '--knob-on': knob, '--day-ring': ring, ...rest } = got;
+      assert.deepEqual(rest, want, theme.id);
+      assert.match(knob, /^#[0-9a-f]{6}$/, theme.id);
+      assert.match(ring, /^#[0-9a-f]{6}$/, theme.id);
+    }
+    const solar = fakeDoc();
+    applyTheme(solar.doc, presetById('solar-warm'), true);
+    assert.equal(solar.style.get('--accent'), '#fa7b22');
+    assert.equal(solar.style.get('--day-ring'), '#f2cc6e');
+    assert.equal(solar.style.get('--on-primary-500'), '#00fa00');
+    assert.equal(solar.style.get('--knob-on'), TEXT.black);
+    const coffee = fakeDoc();
+    applyTheme(coffee.doc, presetById('coffee-house'), true);
+    assert.equal(coffee.style.get('--knob-on'), TEXT.black);
+    const midnight = fakeDoc();
+    applyTheme(midnight.doc, MIDNIGHT, true);
+    assert.equal(midnight.style.get('--knob-on'), '#cdcdcd');
+    assert.equal(midnight.style.get('--day-ring'), '#a682f1');
+  });
+
+  test('a variable a custom theme lacks counts as Midnight\'s; a pale --primary-500 is scaled, with forced black on it and a black knob', () => {
+    const [bare, pale] = customThemesOf([custom('bare', {}), custom('pale', { '--primary-500': '#fde68a' })]);
+    const a = fakeDoc();
+    applyTheme(a.doc, bare, true);
+    const want = Object.fromEntries([...Object.keys(MIDNIGHT.vars)].filter((n) => ['--text', '--link', '--muted', '--accent', '--primary', '--primary-500'].includes(n)).map((n) => [n, MIDNIGHT.vars[n]]));
+    assert.deepEqual(Object.fromEntries(a.style), {
+      ...want, '--on-primary': TEXT.white, '--on-primary-500': TEXT.white, '--knob-on': '#cdcdcd', '--day-ring': '#a682f1',
+    });
+    const b = fakeDoc();
+    applyTheme(b.doc, pale, true);
+    assert.equal(b.style.get('--primary-500'), fdBg('#fde68a'));
+    assert.notEqual(b.style.get('--primary-500'), '#fde68a');
+    assert.equal(b.style.get('--on-primary-500'), '#00fa00');
+    assert.equal(b.style.get('--knob-on'), TEXT.black);
+  });
+
+  test("swatchesOf while forcing is each color as a background: a light theme's tile stays light", () => {
+    assert.deepEqual(swatchesOf(SOFT, true), swatchesOf(SOFT).map(fdBg));
+    assert.equal(swatchesOf(SOFT, true)[1], '#cdcdcd');
+    assert.equal(swatchesOf(SOFT, true)[2], '#6d28d9');
+    assert.deepEqual(swatchesOf(SOFT, false), ['#f6f7fb', '#ffffff', '#6d28d9', '#047857']);
+    assert.deepEqual(swatchesOf({ mode: 'light', vars: {} }, true), swatchesOf(SOFT, true));
+  });
+});
+
+describe('Force Dark: the fallback', () => {
+  const shownId = (engine) => engine.shown().id;
+
+  test('without forcing, with a window or without one, the theme is shown as it is', () => {
+    for (const forced of [undefined, false]) {
+      const { engine, page } = rig({ stored: activeIs('soft-light'), forced });
+      assert.equal(engine.forced(), false);
+      assert.equal(engine.shown(), SOFT);
+      assert.equal(page.style.get('--bg'), SOFT.vars['--bg']);
+      assert.equal(page.style.has('--knob-on'), false);
+    }
+    const { engine, win } = rig({ stored: activeIs('soft-light'), forced: true, attach: false });
+    win.state.highContrast = true;
+    engine.attach(fakeLocal(activeIs('soft-light')).local);
+    assert.equal(engine.forced(), false, 'Windows High Contrast is not forced dark');
+  });
+
+  test('a light theme, preset or custom, gives way to Midnight on the page only; current() stays the choice and nothing is written', () => {
+    for (const id of ['soft-light', 'light1']) {
+      const seen = [];
+      const { engine, page, world, store } = rig({ stored: activeIs(id, { [KEYS.themes]: MINE }), forced: true });
+      engine.onApply((c, shown) => seen.push([c.theme.id, shown.id]));
+      assert.equal(engine.forced(), true);
+      assert.equal(engine.current().theme.id, id);
+      assert.equal(engine.shown(), MIDNIGHT);
+      assert.equal(page.doc.documentElement.dataset.theme, 'dark');
+      assert.equal(page.meta.content, 'dark');
+      assert.equal(page.style.get('--bg'), MIDNIGHT.vars['--bg']);
+      assert.equal(page.style.get('--knob-on'), '#cdcdcd', 'the fallback wears the corrected values');
+      engine.refresh();
+      assert.deepEqual(seen, [[id, 'midnight']]);
+      assert.deepEqual(world.writes, []);
+      assert.deepEqual(store.calls, []);
+    }
+  });
+
+  test('a dark theme and a dark preview stay; a light preview falls back to the current theme when it is dark, else to the remembered one', () => {
+    const dark = rig({ stored: activeIs('cyberpunk'), forced: true });
+    assert.equal(dark.engine.shown(), presetById('cyberpunk'));
+    assert.equal(dark.page.style.get('--bg'), presetById('cyberpunk').vars['--bg']);
+    dark.engine.preview(LIGHT_PREVIEW);
+    assert.equal(dark.engine.shown(), presetById('cyberpunk'));
+    assert.equal(dark.page.style.get('--bg'), presetById('cyberpunk').vars['--bg']);
+    assert.equal(dark.engine.previewing(), true);
+    const light = rig({ stored: remembering('soft-light', 'ocean-depths'), forced: true });
+    light.engine.preview(DARK_PREVIEW);
+    assert.equal(light.page.style.get('--bg'), '#010203');
+    light.engine.preview(LIGHT_PREVIEW);
+    assert.equal(shownId(light.engine), 'ocean-depths');
+    light.engine.preview(null);
+    assert.equal(shownId(light.engine), 'ocean-depths');
+  });
+
+  test('the remembered dark theme: a preset or a listed dark custom one; else (deleted, light, none, unreadable) Midnight', () => {
+    for (const [settings, want] of [
+      [json({ lastDarkTheme: 'ocean-depths' }), 'ocean-depths'], [json({ lastDarkTheme: 'dark1' }), 'dark1'], [json({ lastDarkTheme: 'gone' }), 'midnight'],
+      [json({ lastDarkTheme: 'light1' }), 'midnight'], [json({ lastDarkTheme: 'arctic-frost' }), 'midnight'], [json({}), 'midnight'], ['{', 'midnight'], ['5', 'midnight'],
+    ]) {
+      const { engine } = rig({ stored: activeIs('soft-light', { [KEYS.themes]: MINE, [KEYS.settings]: settings }), forced: true });
+      assert.equal(shownId(engine), want, settings);
+    }
+    assert.equal(shownId(rig({ stored: activeIs('soft-light'), forced: true }).engine), 'midnight');
+  });
+
+  test('a remembered theme changed with no event is read again when a look finds that forcing has started', () => {
+    const { engine, world, win } = rig({ stored: remembering('soft-light', 'ocean-depths'), forced: false });
+    world.data.set(KEYS.settings, json({ lastDarkTheme: 'cyberpunk' }));
+    win.state.forced = true;
+    win.fire('focus');
+    assert.equal(shownId(engine), 'cyberpunk');
+    assert.deepEqual(world.writes, []);
+  });
+
+  test('a light pick from a dark theme: every paint during and after its save shows that dark theme, though the page refreshes inside the write', async () => {
+    const holder = {};
+    const { engine, world } = rig({ stored: remembering('cyberpunk', 'ocean-depths'), forced: true, store: { afterActive: () => holder.engine.refresh() } });
+    holder.engine = engine;
+    const seen = [];
+    engine.onApply((c, shown) => seen.push([c.theme.id, shown.id]));
+    assert.deepEqual({ ...(await engine.pick('soft-light')) }, { status: 'saved' });
+    assert.ok(seen.length >= 3, 'the pick, the refresh inside the write and the one after the save');
+    assert.deepEqual([...new Set(seen.map(([, shown]) => shown))], ['cyberpunk']);
+    assert.deepEqual([engine.current().theme.id, engine.current().source], ['soft-light', 'stored']);
+    assert.deepEqual(settingsOf(world), { lastDarkTheme: 'cyberpunk', lastLightTheme: 'soft-light' });
+  });
+
+  test('attach under forcing with a light theme stored paints once, with the fallback, and the light mode is never on the page', () => {
+    const { engine, win, world } = rig({ stored: activeIs('soft-light'), forced: true, attach: false });
+    const seen = [];
+    engine.onApply((c, shown) => seen.push([c.theme.id, shown.id]));
+    engine.attach(world.local);
+    assert.deepEqual(seen, [['soft-light', 'midnight']]);
+    assert.deepEqual(win.modes, ['dark']);
+  });
+
+  for (const event of ['focus', 'visibilitychange', 'scheme']) {
+    test(`${event}: looks again; the same answer paints nothing, a changed one paints once, with the same current() object, and writes nothing`, () => {
+      const { engine, world, store, win } = rig({ stored: activeIs('soft-light'), forced: false });
+      const seen = [];
+      engine.onApply((c, shown) => seen.push([c, shown.id]));
+      const cur = engine.current();
+      win.fire(event);
+      assert.deepEqual(seen, []);
+      win.state.forced = true;
+      assert.equal(engine.forced(), false, 'no event of its own');
+      win.fire(event);
+      assert.equal(engine.forced(), true);
+      win.fire(event);
+      win.state.forced = false;
+      win.fire(event);
+      assert.deepEqual(seen.map(([, id]) => id), ['midnight', 'soft-light']);
+      for (const [c] of seen) assert.equal(c, cur);
+      assert.equal(engine.current(), cur);
+      assert.deepEqual(world.writes, []);
+      assert.deepEqual(store.calls, []);
+    });
+  }
+
+  test('a page that becomes hidden does not look', () => {
+    const { engine, page, win } = rig({ stored: activeIs('soft-light'), forced: false });
+    win.state.forced = true;
+    page.doc.visibilityState = 'hidden';
+    win.fire('visibilitychange');
+    assert.equal(engine.forced(), false);
+  });
+
+  test('a refresh and a pick look too, before they paint', async () => {
+    const { engine, win } = rig({ stored: activeIs('soft-light'), forced: false });
+    const seen = [];
+    engine.onApply((c, shown) => seen.push(shown.id));
+    win.state.forced = true;
+    engine.refresh();
+    assert.deepEqual(seen, ['midnight']);
+    win.state.forced = false;
+    await engine.pick('arctic-frost');
+    assert.equal(seen[1], 'arctic-frost');
+    win.state.forced = true;
+    await engine.pick('soft-light');
+    assert.equal(seen.slice(2).includes('soft-light'), false);
+  });
+
+  test("another tab's and classic's changes while forcing show the fallback, with no write and no pick", () => {
+    const { engine, world, store } = rig({ stored: activeIs('cyberpunk'), forced: true });
+    for (const [id, key] of [['soft-light', KEYS.activeTheme], ['arctic-frost', null]]) {
+      world.data.set(KEYS.activeTheme, id);
+      world.emit({ key });
+      assert.equal(engine.current().theme.id, id);
+      assert.equal(shownId(engine), 'midnight');
+    }
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual(store.calls, []);
+  });
+
+  test('a preview over a flip: a light draft gives way and comes back', () => {
+    const { engine, page, win } = rig({ stored: activeIs('soft-light'), forced: false });
+    engine.preview(LIGHT_PREVIEW);
+    assert.equal(page.style.get('--bg'), '#fafafa');
+    win.state.forced = true;
+    win.fire('focus');
+    assert.equal(page.style.get('--bg'), MIDNIGHT.vars['--bg']);
+    assert.equal(engine.previewing(), true);
+    win.state.forced = false;
+    win.fire('focus');
+    assert.equal(page.style.get('--bg'), '#fafafa');
+    assert.equal(shownId(engine), 'preview');
+  });
+
+  test('user colors are repainted when forcing starts, before the theme is painted, and when it stops', () => {
+    const colors = new Map();
+    const el = { style: { setProperty: (n, v) => colors.set(n, v), removeProperty: (n) => colors.delete(n) } };
+    const { engine, win } = rig({ forced: false });
+    applyUserColor(el, '#ffffff');
+    const atPaint = [];
+    engine.onApply(() => atPaint.push(colors.get('--c')));
+    win.state.forced = true;
+    engine.refresh();
+    win.state.forced = false;
+    engine.refresh();
+    applyUserColor(el, null);
+    assert.deepEqual(atPaint, ['#cdcdcd', '#ffffff']);
+  });
+});
+
+describe('Force Dark: a pick and 🌗', () => {
+  test('a light pick while the fallback is shown records the current theme\'s patch, never the fallback\'s', async () => {
+    const a = rig({ stored: activeIs('soft-light'), forced: true });
+    assert.equal((await a.engine.pick('arctic-frost')).status, 'saved');
+    assert.deepEqual(settingsOf(a.world), { lastLightTheme: 'arctic-frost' });
+    assert.equal(a.engine.shown(), MIDNIGHT);
+    const b = rig({ stored: activeIs('soft-light'), forced: true });
+    assert.equal((await b.engine.pick('midnight')).status, 'saved');
+    assert.equal(b.world.data.get(KEYS.activeTheme), 'midnight');
+    assert.deepEqual(settingsOf(b.world), { lastDarkTheme: 'midnight', lastLightTheme: 'soft-light' });
+  });
+
+  test('🌗 while forcing changes nothing: forced, no store call, the preview kept, no paint', async () => {
+    for (const id of ['soft-light', 'midnight']) {
+      const { engine, world, store, page } = rig({ stored: activeIs(id), forced: true });
+      engine.preview(DARK_PREVIEW);
+      const painted = page.log.length;
+      const cur = engine.current();
+      const res = await engine.toggle();
+      assert.deepEqual({ ...res }, { status: 'forced' });
+      assert.ok(Object.isFrozen(res));
+      assert.equal(engine.current(), cur);
+      assert.equal(engine.previewing(), true);
+      assert.equal(page.log.length, painted);
+      assert.deepEqual(store.calls, []);
+      assert.deepEqual(world.writes, []);
+    }
+    assert.equal(THEME_FORCED, "Your browser is forcing dark colors on this page, so light themes can't show. 🌗 works again when it stops.");
+  });
+
+  test('🌗 that finds forcing started unnoticed shows the fallback and changes nothing else', async () => {
+    const { engine, store, win } = rig({ stored: activeIs('soft-light'), forced: false });
+    win.state.forced = true;
+    assert.equal((await engine.toggle()).status, 'forced');
+    assert.equal(engine.shown(), MIDNIGHT);
+    assert.equal(win.modes.at(-1), 'dark');
+    assert.deepEqual(store.calls, []);
+  });
+
+  test('forcing stopped unnoticed, a light theme chosen: the first 🌗 only shows it, the next one toggles', async () => {
+    const { engine, world, store, win } = rig({ stored: activeIs('soft-light'), forced: true });
+    const cur = engine.current();
+    const seen = [];
+    engine.onApply((c, shown) => seen.push([c, shown.id]));
+    win.state.forced = false;
+    assert.deepEqual({ ...(await engine.toggle()) }, { status: 'unchanged' });
+    assert.deepEqual(seen, [[cur, 'soft-light']]);
+    assert.equal(engine.current(), cur);
+    assert.equal(win.modes.at(-1), 'light');
+    assert.deepEqual(store.calls, []);
+    assert.deepEqual(world.writes, []);
+    assert.equal((await engine.toggle()).status, 'saved');
+    assert.equal(engine.current().theme.id, 'midnight');
+  });
+
+  test('the same with a light preview over it: the preview stays and is shown', async () => {
+    const { engine, store, win, page } = rig({ stored: activeIs('soft-light'), forced: true });
+    engine.preview(LIGHT_PREVIEW);
+    win.state.forced = false;
+    assert.equal((await engine.toggle()).status, 'unchanged');
+    assert.equal(page.style.get('--bg'), '#fafafa');
+    assert.equal(engine.previewing(), true);
+    assert.deepEqual(store.calls, []);
+  });
+
+  test('forcing stopped unnoticed with a dark theme chosen: 🌗 goes to light at once, also with a light preview that had fallen back', async () => {
+    for (const draft of [null, LIGHT_PREVIEW]) {
+      const { engine, world, win } = rig({ stored: activeIs('midnight'), forced: true });
+      if (draft !== null) engine.preview(draft);
+      win.state.forced = false;
+      assert.equal((await engine.toggle()).status, 'saved');
+      assert.equal(engine.current().theme.id, 'soft-light');
+      assert.equal(world.data.get(KEYS.activeTheme), 'soft-light');
+    }
   });
 });
