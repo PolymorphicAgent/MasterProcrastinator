@@ -6,7 +6,7 @@
 // v1.7.0 (item 8): the head, the lines under it and the "Classic version" block never depend on a fetch: a failed one (the site down, the device offline,
 // just when a failed update check sends the user here) replaces only the two Markdown texts, by one line saying so. Under the head's line stand
 // `Build <16 hex>` (`build`, required) and, in real mode, the update check's line (`updateText`, not a live region), live while Settings is open, with
-// **Reload** once the tab is outdated. `updates` is { state, onChange, reload, store } (a TypeError in real mode without it; preview mode shows the build
+// **Reload** once the tab is outdated (a press's answers, waiting and offline, are also put in a visually hidden status, for a screen reader). `updates` is { state, onChange, reload, store } (a TypeError in real mode without it; preview mode shows the build
 // only): the check's state and listener, the prompt's `reload()` and the store, whose `outdated` flag and `state` event the line follows. Pressed, Reload is
 // `aria-disabled` and the line says it waits; on 'offline' it works again with the offline sentence (until the next `different` verdict), on 'dialog' with
 // the line it had. Its subscriptions end with `signal`.
@@ -123,16 +123,20 @@ function buildUpdateLine(doc, { updates, signal }) {
   const line = el(doc, 'p', 'hint-line'); // not a live region: the prompt is what is read out
   const button = el(doc, 'button', 'small', UPDATE_WORDS.reload);
   button.type = 'button';
+  // What a press of Reload answers, for a screen reader: the line is not live, and the prompt, which is, is inert under the dialog. In the page from the start.
+  const answer = el(doc, 'span', 'about-answer');
+  answer.setAttribute('role', 'status');
   /** null, 'waiting' (Reload is running) or 'offline' (it found the device offline). */
   let press = null;
 
   function draw() {
     const outdated = updates.store.state().outdated === true;
-    let text;
-    if (press === 'waiting') text = UPDATE_WORDS.waiting;
-    else if (press === 'offline') text = UPDATE_WORDS.offline;
-    else text = updateText(updates.state(), outdated);
+    let said = '';
+    if (press === 'waiting') said = UPDATE_WORDS.waiting;
+    else if (press === 'offline') said = UPDATE_WORDS.offline;
+    const text = said === '' ? updateText(updates.state(), outdated) : said;
     if (line.textContent !== text) line.textContent = text;
+    if (answer.textContent !== said) answer.textContent = said; // only a change is read out
     button.hidden = !outdated;
     if (press === 'waiting') button.setAttribute('aria-disabled', 'true'); // not `disabled`: it keeps the focus
     else button.removeAttribute('aria-disabled');
@@ -162,7 +166,7 @@ function buildUpdateLine(doc, { updates, signal }) {
   }
 
   const element = el(doc, 'div', 'about-update');
-  element.append(line, button);
+  element.append(line, button, answer);
   return element;
 }
 

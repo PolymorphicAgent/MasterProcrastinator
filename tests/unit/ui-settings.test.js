@@ -2314,6 +2314,27 @@ describe('buildAbout', () => {
     }
   });
 
+  test('Reload answers a screen reader: a status that is there from the start and holds only what a press answers', async () => {
+    const u = fakeAbout();
+    const a = await aboutOf(u);
+    const status = a.box.children[2];
+    assert.equal(status.className, 'about-answer');
+    assert.equal(status.getAttribute('role'), 'status');
+    assert.equal(status.textContent, '');
+    u.say('different');
+    u.mark();
+    assert.equal(status.textContent, '', 'a check is not an answer');
+    a.button.fire('click');
+    assert.equal(status.textContent, 'Reloading when your changes are saved…');
+    await u.answer('offline');
+    assert.equal(status.textContent, "This device is offline. Reload when it's connected again.");
+    u.say('different');
+    assert.equal(status.textContent, '', 'cleared when the line moves on');
+    a.button.fire('click');
+    await u.answer('dialog');
+    assert.equal(status.textContent, '');
+  });
+
   test('preview mode shows the build only', async () => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     const u = fakeAbout();

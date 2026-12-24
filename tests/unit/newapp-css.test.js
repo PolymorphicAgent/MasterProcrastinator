@@ -2822,6 +2822,15 @@ function promptCssProblems({ overlays, layout }) {
   return out;
 }
 
+describe('About\'s answer for a screen reader (v1.7.0)', () => {
+  test('settings.css hides .about-answer from sight only', () => {
+    const bodies = rulesOf(readSheet('settings.css')).filter((r) => squash(r.selector) === '.about-update .about-answer').map((r) => squash(r.body));
+    assert.equal(bodies.length, 1);
+    for (const d of ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip-path: inset(50%)', 'white-space: nowrap']) assert.ok(bodies[0].includes(`${d};`), d);
+    assert.doesNotMatch(bodies[0], /display:\s*none|visibility:\s*hidden/);
+  });
+});
+
 describe('the update prompt\'s looks and room (v1.7.0, item 5)', () => {
   const sheets2 = () => ({ overlays: readSheet('overlays.css'), layout: readSheet('layout.css') });
 
