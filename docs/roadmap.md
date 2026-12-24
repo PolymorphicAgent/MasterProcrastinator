@@ -2682,8 +2682,7 @@ v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
     - a stale `/v1/` tab saving another theme doesn't drop one created here;
     - deleting a theme here, and its Undo, while a `/v1/` tab saves another theme, keeps the other theme;
     - a malformed themes key is never overwritten by a save here (§4.4).
-- [ ] **v1.6.1 — Force Dark resistance** (U6)
-  - **Status (2026-12-24 11:58 UTC):** planning (maps, Opus brief, three lenses); the probe and thresholds are designed here from Chromium's measured forced dark, Folio's code not being available (the owner, 2026-12-24).
+- [x] **v1.6.1 — Force Dark resistance** (U6)
   - The off-screen probe (`light-dark()` and `Canvas`), designed in v1.6.1's brief from Chromium's measured forced dark
     (the owner, 2026-12-24). It re-checks on focus, on `visibilitychange` and when `prefers-color-scheme` changes. The
     theme engine starts it and its listeners, so the boot code (v1.5's) isn't edited.
@@ -3483,7 +3482,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
 | U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |
-| U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
+| U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 (the probe, the fallback and the corrected colors: done) |
 | U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement: done) |
 | U8 | Ctrl+S exports everything | v1.3.8 (Ctrl+S, toolbar ⋯) |
 | U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail: done) |
