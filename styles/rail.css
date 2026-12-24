@@ -1,0 +1,41 @@
+/* The rail and the block below 1200 px (F3 · Rail; roadmap §7 v1.5.3, item 4), over the DOM of src/ui/rail.js. Theme variables only. No url().
+   From 1200 px the list and the rail are two fixed columns, centred together, in both views, so nothing in the shell moves at a switch or a load; the calendar
+   takes both and starts at the column's left edge. Below 1200 px layout.css' `.rail { display: none }` stands and the block is above the list. Both are hidden in
+   the calendar view. The 20 px is `.f-layout`'s gap. */
+@media (min-width: 1200px) {
+  #app {
+    --rail: 300px;
+    --wide: calc(var(--col) + 20px + var(--rail));
+  }
+
+  .f-layout {
+    grid-template-columns: var(--col) var(--rail);
+  }
+
+  /* A rail higher than the window scrolls inside itself. */
+  .rail {
+    display: block;
+    position: sticky;
+    top: 110px;
+    align-self: start;
+    max-height: calc(100vh - 126px);
+    overflow-y: auto;
+  }
+
+  .rail-fold {
+    display: none;
+  }
+
+  #calendar {
+    justify-self: start;
+  }
+
+  /* The bulk bar stays centred under the column. */
+  .bulk {
+    left: calc(50% - (var(--rail) + 20px) / 2);
+  }
+}
+
+#app[data-view="calendar"] :is(.rail, .rail-fold) {
+  display: none;
+}

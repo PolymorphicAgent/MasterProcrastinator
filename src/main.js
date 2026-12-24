@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7; v1.4.3: select mode over the list, and Esc, item 12); the calendar's month and week and the List | Calendar switch (v1.5.0, same step, after the list: the view's and (v1.5.1) Month | Week's setting controls, `createMonth` over `list.openItem` and (v1.5.2) the list's `rescheduleCheck` and `reschedule`, whose `refresh` rides the list's clock, and `createViewSwitch`, which shows the stored view and reads it only now); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7; v1.4.3: select mode over the list, and Esc, item 12); the calendar's month and week and the List | Calendar switch (v1.5.0, same step, after the list: the view's and (v1.5.1) Month | Week's setting controls, `createMonth` over `list.openItem` and (v1.5.2) the list's `rescheduleCheck` and `reschedule`, whose `refresh` rides the list's clock, and `createViewSwitch`, which shows the stored view and reads it only now; (v1.5.3) `createRail`, the rail and the block below 1200 px, drawn after each draw of the list); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -39,6 +39,7 @@ import {
   CREATED_NOT_SAVED, createCalendarModeControl, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl, createViewControl,
 } from './ui/sort.js';
 import { createMonth } from './ui/calendar/month.js';
+import { createRail } from './ui/rail.js';
 import { CALENDAR_WORDS } from './ui/calendar/model.js';
 import { createViewSwitch } from './ui/view.js';
 import { createList } from './ui/list.js';
@@ -154,6 +155,7 @@ const S = {
   modeControl: null,
   month: null,
   view: null,
+  rail: null,
   storage: null,
   io: null,
   exporter: null,
@@ -554,6 +556,8 @@ async function start() {
     raster,
     onExport: () => S.exporter.run(),
     onClock: clockWake,
+    // The rail (below) draws at the end of each draw of the list (v1.5.3, item 5); the list's first draw comes before the rail is made.
+    onDrawn: () => S.rail?.refresh(),
   });
   // Select mode (v1.4.3, items 11 and 12), over the list: it owns `body.selecting`, the bulk bar and the four bulk actions; Esc leaves it (keyboard.js's guards).
   S.select = createSelectMode(document, { store, list: S.list, shell });
@@ -581,6 +585,17 @@ async function start() {
   });
   onClockHook(() => S.month.refresh());
   S.view = createViewSwitch(document, { shell, control: S.viewControl, select: S.select, month: S.month });
+  // The rail, and below 1200 px the block above the list (v1.5.3, items 2 and 5), in the same synchronous step: it only reads; a row opens the list's dialog, and a
+  // press of a day opens the calendar's week on it (the week first, then the view, so a page in Month never builds the grid).
+  S.rail = createRail(document, {
+    store,
+    openItem: (key, onClosed) => S.list.openItem(key, onClosed),
+    openDay: (date) => {
+      if (S.dead) return;
+      S.month.openWeek(date);
+      S.view.set('calendar');
+    },
+  });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {
     onNew: () => openNew(store),

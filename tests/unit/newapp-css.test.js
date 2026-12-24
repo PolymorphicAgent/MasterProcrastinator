@@ -57,9 +57,9 @@ import { APP_PAGE, REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'calendar.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
+const SHEETS = ['base.css', 'calendar.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'rail.css', 'settings.css', 'task.css', 'tokens.css'];
 /** The order index.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'calendar.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'calendar.css', 'rail.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -117,7 +117,10 @@ const usedVars = (css) => [...new Set([...css.matchAll(/var\(\s*(--[a-z0-9-]+)/g
 /** The custom properties a stylesheet declares. */
 const declaredVars = (css) => new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
 const TOKENS = () => declaredVars(readSheet('tokens.css'));
-/** v1.4.3: the variables a sheet may use without declaring: `--col` is #app's (layout.css), `--bulk-room` is set on <html> by src/ui/select-mode.js and used only with a fallback. */
+/**
+ * v1.4.3: the variables a sheet may use without declaring: `--col` is #app's (layout.css; list.css and, v1.5.3, rail.css read it), `--bulk-room` is set on <html>
+ * by src/ui/select-mode.js and used only with a fallback. rail.css' `--rail` and `--wide` are declared in that sheet.
+ */
 const ELSEWHERE = new Set(['--col', '--bulk-room']);
 
 /** The font weights a sheet writes that are not 400, 600 or 800 (the vendored Inter weights), as strings. */
@@ -154,7 +157,8 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the twelve sheets, and index.html links them in order after the vendored fonts', () => {
+  // Changes on purpose in v1.5.3: rail.css is the thirteenth.
+  test('holds exactly the thirteen sheets, and index.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -617,7 +621,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
     assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
   });
 
-  test('the twelve sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
+  test('the thirteen sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
@@ -2423,5 +2427,69 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('  .cal-grid td.sel[data-drop-target] {\n    box-shadow: none;\n  }\n', '')).includes('640 px: .cal-grid td.sel[data-drop-target] has no rule'));
     assert.ok(problems(swap('  .cal-grid td.sel:not([data-drop-target]) {', '  .cal-grid td.sel {'))
       .includes('forced colors: .cal-grid td.sel:not([data-drop-target]) has no rule'));
+  });
+});
+
+// ---------- v1.5.3: the rail's layout (item 4, Part 2a: the tracks, what shows where, the calendar's edge and the bulk bar) ----------
+
+/** What the brief's item 4 fixes in rail.css for the layout: [] when all hold. `css` has its comments removed. */
+function railLayoutProblems(css) {
+  const out = [];
+  const need = (where, list, selector, decls) => {
+    const found = rulesOf(list).filter((r) => squash(r.selector) === selector).map((r) => squash(r.body));
+    if (found.length === 0) {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${found.join(' ')}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  const wide = exactMediaBlocks(css, '(min-width: 1200px)');
+  if (wide.length !== 1) out.push('the 1200 px block is missing or repeated');
+  const block = wide.join('\n');
+  need('1200 px: ', block, '#app', ['--rail: 300px', '--wide: calc(var(--col) + 20px + var(--rail))']);
+  need('1200 px: ', block, '.f-layout', ['grid-template-columns: var(--col) var(--rail)']);
+  need('1200 px: ', block, '.rail', ['display: block', 'position: sticky', 'top: 110px', 'align-self: start', 'max-height: calc(100vh - 126px)', 'overflow-y: auto']);
+  need('1200 px: ', block, '.rail-fold', ['display: none']);
+  need('1200 px: ', block, '#calendar', ['justify-self: start']);
+  need('1200 px: ', block, '.bulk', ['left: calc(50% - (var(--rail) + 20px) / 2)']);
+  // Both views: the tracks don't depend on the view (F3's rule would move the strip and the toolbar at every switch); the one rule that names the view hides both.
+  const hidden = '#app[data-view="calendar"] :is(.rail, .rail-fold)';
+  const outside = css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, '');
+  need('', outside, hidden, ['display: none']);
+  for (const r of rulesOf(css)) {
+    const selector = squash(r.selector);
+    if (/data-view/.test(selector) && selector !== hidden) out.push(`${selector} is another rule of the views`);
+    if (/grid-template-columns/.test(r.body) && /\.f-layout/.test(selector) && selector !== '.f-layout') out.push(`${selector} takes the tracks`);
+  }
+  return out;
+}
+
+describe('the rail sheet\'s layout (v1.5.3, item 4)', () => {
+  const good = readSheet('rail.css');
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('rail.css holds the two tracks from 1200 px in both views, what shows where, the calendar\'s edge and the bulk bar', () => {
+    assert.deepEqual(railLayoutProblems(good), []);
+    assert.deepEqual(sheetProblems('rail.css', good, TOKENS()), []);
+    assert.doesNotMatch(good, /(?<![a-z-])opacity\s*:/);
+  });
+
+  test('planted: F3\'s tracks under data-view, another query, a rail that is not sticky, the calendar centred and a lost view rule fail', () => {
+    const cases = [
+      [swap('  .f-layout {\n', '  #app[data-view="list"] .f-layout {\n'), /\.f-layout has no rule/, /takes the tracks/, /another rule of the views/],
+      [swap('@media (min-width: 1200px)', '@media (min-width: 1100px)'), /1200 px block is missing/],
+      [swap('    position: sticky;\n', '    position: static;\n'), /\.rail lacks position: sticky/],
+      [swap('    justify-self: start;', '    justify-self: center;'), /#calendar lacks justify-self: start/],
+      [swap('    left: calc(50% - (var(--rail) + 20px) / 2);', '    left: 50%;'), /\.bulk lacks left/],
+      [swap('#app[data-view="calendar"] :is(.rail, .rail-fold) {', '#app[data-view="calendar"] .rail {'), /rail-fold\) has no rule/, /another rule of the views/],
+      [swap('    --wide: calc(var(--col) + 20px + var(--rail));\n', ''), /lacks --wide/],
+    ];
+    for (const [css, ...res] of cases) {
+      const problems = railLayoutProblems(css);
+      for (const re of res) assert.ok(problems.some((p) => re.test(p)), `${re}: ${JSON.stringify(problems)}`);
+    }
   });
 });
