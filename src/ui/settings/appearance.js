@@ -261,7 +261,12 @@ export function buildAppearance(doc, options) {
       signature = next;
       for (const { x } of entries.values()) markCross(x);
       grid.replaceChildren(...order.map((id) => entries.get(id).root));
-      if (had !== null) (entries.get(had) ?? entries.get(order[Math.min(at, order.length - 1)])).tile.focus();
+      if (had !== null) {
+        // the same tile again: the panel stays where the user scrolled it (a flip of forced dark rebuilds with no action of theirs)
+        const again = entries.get(had);
+        if (again !== undefined) again.tile.focus({ preventScroll: true });
+        else entries.get(order[Math.min(at, order.length - 1)]).tile.focus();
+      }
     }
     paintPressed();
     paintForced(list, forced);

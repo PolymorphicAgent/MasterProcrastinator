@@ -231,8 +231,10 @@ export class LiveEl extends FakeEl {
     if (this.parent !== null) this.parent.drop(this);
   }
 
-  focus() {
-    if (this.isConnected) this.ownerDocument.activeElement = this;
+  focus(options) {
+    if (!this.isConnected) return;
+    this.ownerDocument.activeElement = this;
+    this.focusOptions = options;
   }
 
   fire(type, props = {}) {

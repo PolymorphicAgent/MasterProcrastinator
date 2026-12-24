@@ -658,7 +658,7 @@ describe('buildAppearance: forced dark colors', () => {
     p.a.dispose();
   });
 
-  test('a flip keeps the focus on its tile', () => {
+  test('a flip keeps the focus on its tile, and does not scroll to it', () => {
     const p = forcedPage();
     for (const forcing of [true, false]) {
       const old = p.tile('cyberpunk');
@@ -666,6 +666,7 @@ describe('buildAppearance: forced dark colors', () => {
       p.set({ forcing });
       assert.notEqual(p.tile('cyberpunk'), old, 'the tiles are rebuilt');
       assert.equal(p.doc.activeElement, p.tile('cyberpunk'), String(forcing));
+      assert.deepEqual(p.tile('cyberpunk').focusOptions, { preventScroll: true }, String(forcing));
     }
     p.a.dispose();
   });
@@ -788,6 +789,7 @@ describe('buildAppearance: the delete of a custom theme', () => {
     p.tile('th1').fire('keydown', { key: 'Delete' });
     await flushed();
     assert.equal(p.doc.activeElement, p.tile(PRESETS.at(-1).id));
+    assert.equal(p.tile(PRESETS.at(-1).id).focusOptions, undefined, 'a focus that moves to another tile scrolls it into view');
     p.a.dispose();
   });
 
