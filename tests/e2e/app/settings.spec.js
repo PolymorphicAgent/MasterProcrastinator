@@ -223,7 +223,10 @@ test('S3. B11: Enter and Space on every control of every panel leave the dialog 
     await page.keyboard.press('Space');
     await expect(dialog).toBeVisible();
     await t.click();
-    if (name === 'About') await expect(dialog.locator('.about .pill')).toBeVisible();
+    if (name === 'About') {
+      await expect(dialog.locator('.about .pill')).toBeVisible();
+      await expect(dialog.locator('.about .md-doc')).toHaveCount(2); // v1.7.0: the head comes first; the What's new summary is one of the controls
+    }
     controls += await exercise(name);
   }
   expect(controls, 'Appearance alone has ten tiles').toBeGreaterThanOrEqual(10);
@@ -470,6 +473,7 @@ async function layoutAt(page, width, height) {
   await tab(page, 'About').click();
   await expect(dialog.locator('.about .pill')).toBeVisible();
   await expect(dialog.locator('.classic')).toBeVisible();
+  await expect(dialog.locator('.about .md-doc')).toHaveCount(2); // v1.7.0: the head and the Classic block come first; the scroll needs the texts
   const about = await boxes(page);
   // scroll the About panel to its end: the tab list does not move
   // (every scroller from the panel up to the page is scrolled to its end, so a layout that scrolls the tab list with the content is caught too)

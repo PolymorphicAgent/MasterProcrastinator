@@ -294,8 +294,8 @@ const SCENES = [
       const panel = dialog.getByRole('tabpanel', { name: 'About', exact: true });
       await expect(panel.locator('.about-head')).toBeVisible();
       await expect(panel.locator('details.whatsnew')).toBeVisible(); // the notes are loaded
-      await expect(panel.locator('.classic')).toBeVisible(); // and so is ABOUT: this block follows it
-      await expect(panel.locator('.md-doc')).toHaveCount(2);
+      await expect(panel.locator('.classic')).toBeVisible(); // there before the texts (v1.7.0)
+      await expect(panel.locator('.md-doc')).toHaveCount(2); // the notes and ABOUT are both in
     },
   },
   {
