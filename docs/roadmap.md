@@ -2649,7 +2649,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - A drag or "Move to date…" of an item whose inline files haven't moved (§4.4) is refused: the chip goes back to its
     day, and a toast gives the reason.
 - [ ] **v1.5.3 — F3 rail**
-  - **Status (2026-12-23 23:03 UTC):** planning (3 maps, an Opus brief, 3 Opus lenses with verifiers, the revise).
+  - **Status (2026-12-24 00:42 UTC):** planned (no owner questions, 7 told fills); building on `v1.5.3-rail`: brief commit, Parts 1 (the rail model and Week on a day), 2a, 2b (the rail and its looks), 3 (e2e), 4 (matrix), then Integrate.
   - At 1200 px and wider (A11, U9):
     - Upcoming events (the next 7 days);
     - the mini week strip, whose days open Calendar › Week on that day.
