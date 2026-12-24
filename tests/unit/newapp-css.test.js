@@ -2807,6 +2807,9 @@ function promptCssProblems({ overlays, layout }) {
   need(overlays, 'body.selecting .update-prompt', ['bottom: var(--bulk-room, 112px)']);
   // empty, it keeps its place in the tree: a live region that appears with its text is not always heard
   if (positionedRules(overlays).some((r) => r.selectors.includes('.update-prompt:empty') && /display: none|visibility: hidden/.test(r.body))) out.push('the empty prompt leaves the tree');
+  const narrow = mediaBlocks(overlays, '(max-width: 359px)');
+  if (narrow.length !== 1) out.push('overlays.css: the 359 px block is missing or repeated');
+  else need(narrow[0], '.update-text', ['flex-basis: 100%']);
   need(layout, HAS_PROMPT, ['scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px)']);
   need(layout, `${HAS_PROMPT} .app-footer`, ['padding-bottom: 112px']);
   need(layout, `${HAS_PROMPT} body.selecting .app-footer`, ['padding-bottom: calc(var(--bulk-room, 112px) + 88px)']);
@@ -2832,6 +2835,7 @@ describe('the update prompt\'s looks and room (v1.7.0, item 5)', () => {
       [plant('overlays', '.update-prompt:empty {\n  padding: 0;', '.update-prompt:empty {\n  padding: 4px;'), '.update-prompt:empty lacks padding: 0'],
       [plant('overlays', '.update-prompt:empty {', '.update-prompt:empty {\n  display: none;'), 'the empty prompt leaves the tree'],
       [plant('overlays', 'z-index: 350;', 'z-index: 600;'), '.update-prompt lacks z-index: 350'],
+      [plant('overlays', 'flex-basis: 100%;', 'flex-basis: auto;'), '.update-text lacks flex-basis: 100%'],
       [plant('layout', 'scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px);', ''), `${HAS_PROMPT} lacks scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px)`],
       [plant('layout', 'padding-bottom: 112px;', 'padding-bottom: 60px;'), `${HAS_PROMPT} .app-footer lacks padding-bottom: 112px`],
       [plant('layout', 'padding-bottom: calc(var(--bulk-room, 112px) + 88px);', 'padding-bottom: 112px;'), `${HAS_PROMPT} body.selecting .app-footer lacks padding-bottom: calc(var(--bulk-room, 112px) + 88px)`],

@@ -256,7 +256,7 @@ body.selecting .toast {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px 10px;
+  gap: 6px 10px;
   width: max-content;
   max-width: 92vw;
   background: var(--surface);
@@ -282,6 +282,13 @@ body.selecting .toast {
 
 body.selecting .update-prompt {
   bottom: var(--bulk-room, 112px);
+}
+
+/* Too narrow for one line: the text takes the first and the two buttons the second, never ✕ alone on a third (the page's room is sized for two lines). */
+@media (max-width: 359px) {
+  .update-text {
+    flex-basis: 100%;
+  }
 }
 
 /* Pointer drag (v1.3.5): the look of src/ui/pointer-drag.js's classes and attributes (F3's drag CSS, theme variables only).

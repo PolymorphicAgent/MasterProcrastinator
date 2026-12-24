@@ -438,7 +438,12 @@ h3.sec-title {
   flex-wrap: wrap;
 }
 
-/* v1.7.0 (item 8): the update check's line and its Reload. */
+/* v1.7.0 (item 8): the update check's line and its Reload. The text column stays beside the logo and wraps inside itself while 200 px are left for it. */
+.about-head > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
 .about-update {
   display: flex;
   flex-wrap: wrap;
