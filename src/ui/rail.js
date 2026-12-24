@@ -24,7 +24,8 @@
 // by the next one. A draw never throws: its error is thrown again from a timer. Rows are kept by key and moved only when out of order; a row whose key starts with
 // `@` (an item without an id: its key is its place) and whose model changed is built anew. The seven day buttons are never rebuilt. When a draw removed the focused
 // row, the focus goes to the events' heading; when the unreadable line replaced the boxes while the focus was in the body, to that line. A row moved by a draw
-// keeps the focus. The same rule runs when the dialog a row opened has closed.
+// keeps the focus. The same rule runs when the dialog a row opened has closed, except that with the body in the closed block (the width fell below the query
+// while the dialog was open) the block's summary takes the focus.
 
 import { localDate } from '../core/time.js';
 import { applyUserColor } from '../theme/usercolor.js';
@@ -194,7 +195,10 @@ export function createRail(doc, options = {}) {
     if (destroyed) return;
     const from = { el: btn, key, signature: rows.get(key)?.signature };
     openItem(key, () => {
-      if (!destroyed) orHeading(rowTarget(from)).focus();
+      if (destroyed) return;
+      // the width fell below the query while the dialog was open: the body is in the closed block, where neither a row nor a heading takes the focus
+      if (hosted === fold && fold.open !== true) summary.focus();
+      else orHeading(rowTarget(from)).focus();
     });
   }
 

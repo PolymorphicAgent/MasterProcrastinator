@@ -7,15 +7,19 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names the run): no signature comparison; the model
 // remembered before the page is drawn; no refocus after the move; the summary rule dropped; a removed row's focus left on `body`; an `@` row kept although its
-// model changed; `onClosed` taking the row of an `@` key whatever its model; the unreadable line not focused.
+// model changed; `onClosed` taking the row of an `@` key whatever its model; the unreadable line not focused. Finalize, after the review: no `drawn = null`
+// before the page is touched; `onClosed` focusing into the closed block; a color set with `setProperty` or `.style`.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { listView } from '../../src/core/schema.js';
 import { WORDS } from '../../src/ui/list-model.js';
 import { RAIL_WORDS } from '../../src/ui/rail-model.js';
 import { RAIL_QUERY, createRail } from '../../src/ui/rail.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
+import { REPO_ROOT } from '../helpers/paths.js';
 
 const NOW = new Date(2026, 11, 23, 10, 0, 0).getTime();
 
@@ -165,6 +169,7 @@ describe('what a draw puts in the page', () => {
     assert.deepEqual(badge.children.map((n) => n.textContent), ['DEC', '23']);
     assert.match(first.byTag('small')[0].textContent, /2:00 PM.*• Hall$/);
     assert.equal(first.style.map.get('--c'), '#ffffff');
+    assert.equal(first.style.map.get('--on-c'), '#000000', 'the text on a white badge is black: the helper sets both');
     assert.equal(m.rows()[1].style.map.has('--c'), false, 'an item without a color keeps the sheet\'s');
 
     assert.equal(week.byTag('h3')[0].textContent, `${RAIL_WORDS.week} ${RAIL_WORDS.weekNote}`);
@@ -182,6 +187,13 @@ describe('what a draw puts in the page', () => {
     assert.equal(dots.filter((d) => d.className === 'dot done').length, 1);
     assert.deepEqual(dots.map((d) => d.style.map.get('--c')).sort(), ['#2460e4', '#2460e4', '#ffffff']);
     assert.equal(days[0].byClass('dot').length, 0);
+  });
+
+  test('the row and each dot take a user color only through applyUserColor', () => {
+    const source = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/rail.js'), 'utf8').replace(/^\s*(\/\/|\/?\*).*$/gm, '');
+    assert.doesNotMatch(source, /setProperty|\.style\b|--on-c|cssText/);
+    assert.match(source, /applyUserColor\(entry\.btn, event\.color\)/);
+    assert.match(source, /applyUserColor\(dot, color\)/);
   });
 
   test('no events: the sentence in place of the list, and the week still there', () => {
@@ -277,6 +289,30 @@ describe('the draws', () => {
   });
 });
 
+describe('what is remembered', () => {
+  test('a draw that fails half way forgets the model drawn before it: going back to that model draws again', () => {
+    let fail = false;
+    const m = mount({
+      list: [ev('a', '2026-12-23', { title: 'Old' })],
+      beforeCreate(doc) {
+        const create = doc.createElement;
+        doc.createElement = (tag) => {
+          if (fail && tag === 'li') {
+            fail = false;
+            throw new Error('planted draw failure');
+          }
+          return create(tag);
+        };
+      },
+    });
+    fail = true;
+    redraw(m, [ev('a', '2026-12-23', { title: 'New' }), ev('b', '2026-12-24')]); // the first row is retitled, the second one fails
+    assert.throws(() => mock.timers.tick(1), /planted draw failure/);
+    redraw(m, [ev('a', '2026-12-23', { title: 'Old' })]); // the model of the last complete draw
+    assert.deepEqual(m.titles(), ['Old']);
+  });
+});
+
 describe('the focus', () => {
   const list = () => [ev('a', '2026-12-23'), ev('b', '2026-12-24'), ev('c', '2026-12-25')];
 
@@ -337,6 +373,28 @@ describe('the focus', () => {
     m.row('Event b').focus();
     m.w.media.set(false);
     assert.equal(m.doc.activeElement, m.summary());
+  });
+
+  test('a dialog closed after the body went into the closed block: the summary, not the hidden row or heading', () => {
+    for (const change of [(m) => redraw(m, list()), (m) => redraw(m, [ev('a', '2026-12-23')])]) { // the row still there, or removed meanwhile
+      const m = mount({ list: list(), wide: true });
+      m.row('Event b').click();
+      m.listEl.focus(); // the focus is in the dialog, outside the body, when the width changes
+      m.w.media.set(false);
+      change(m);
+      m.opened[0].onClosed();
+      assert.equal(m.doc.activeElement, m.summary());
+    }
+  });
+
+  test('a dialog closed with the block open below the width: the row again', () => {
+    const m = mount({ list: list(), wide: true });
+    m.row('Event b').click();
+    m.listEl.focus();
+    m.fold().open = true;
+    m.w.media.set(false);
+    m.opened[0].onClosed();
+    assert.equal(m.doc.activeElement, m.row('Event b'));
   });
 
   test('a focus outside the body is left alone by a move and by a draw', () => {
