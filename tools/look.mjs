@@ -15,7 +15,8 @@
 // A12 patch, differs from the base only there). The new app's look is the screenshot matrix (`npm run test:matrix`).
 //
 // WHAT IT DOES. Each tree is served by its own server/mp-server.mjs --dev --port 0 (the port is read from the server's
-// start line, and the X-MP-Root header must name that tree, so a request can never reach the other checkout). Playwright
+// start line, and the X-MP-Root header must name that tree, so a request can never reach the other checkout). Service workers are
+// blocked in its pages (v1.7.1), so what is shot is what the server sends. Playwright
 // is imported from the head tree's node_modules. Pages are seeded from tests/fixtures/look-tasks.json (of the head
 // tree), with the particles off, and shot at 1440, 1024 and 390 px wide (the default of --viewports; 320 is also known, so
 // `--viewports 1440,1024,390,320` adds the narrowest phone; the order given is the order shot, and an unknown name, a
@@ -220,7 +221,7 @@ export async function seedPage(page, origin, tasks, theme, extra = {}) {
 }
 
 async function shoot(browser, server, vp, theme, tasks, outDir, label) {
-  const ctx = await browser.newContext({ ...vp.opts });
+  const ctx = await browser.newContext({ ...vp.opts, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => { if (keepMessage(m)) errors.push(`${m.type()}: ${m.text()}`); });
@@ -300,7 +301,7 @@ async function noticeScenario(browser, server, tasks, outDir, viewports) {
   for (const vp of viewports.filter((v) => v.name !== '1024')) {
     for (const theme of THEMES) {
       for (const n of NOTICES) {
-        const ctx = await browser.newContext({ ...vp.opts });
+        const ctx = await browser.newContext({ ...vp.opts, serviceWorkers: 'block' });
         if (n.init) await ctx.addInitScript(n.init);
         const page = await ctx.newPage();
         const errors = [];
