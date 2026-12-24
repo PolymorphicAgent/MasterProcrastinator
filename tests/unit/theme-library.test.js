@@ -109,6 +109,9 @@ describe('saveTheme: a new theme', () => {
       assert.equal(r.status, 'saved');
       assert.equal(t.list().length, 1);
       assert.equal(Object.hasOwn(t.list()[0], 'shadow'), false);
+      const i = await setup(start);
+      assert.equal((await run(importTheme(i.store, file({ name: 'Sea' })))).status, 'imported', JSON.stringify(start));
+      assert.equal(i.list().length, 1);
     }
   });
 
