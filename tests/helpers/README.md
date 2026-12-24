@@ -1131,6 +1131,11 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   nothing autoscrolls under a held pointer. Unit side: `createFakeUiDom({ live: true })` also answers `querySelectorAll` of one `[attr]` presence selector, in document
   order (any other selector gives `[]`), which the calendar's drag targets need; a `createMonth` test passes a fake `drag` and `reschedule` (the fake window has no `Element`,
   so the real engine throws there).
+- **The rail's helpers (v1.5.3).** In `tests/e2e/app/support.js`: `rail(page)` resolves `.rail-body`, opening the block above the list first when the width is below
+  1200 px and it is closed (call it in the List view of a booted page). `scrollToTop(page)` scrolls to the top and waits two frames: the closed block pushes the
+  cards down, so on a phone an earlier step can leave the page scrolled, and Playwright scrolling back to a toolbar button would then close the menu that button
+  opens; call it before such a press. Unit side: `createFakeUiDom({ live: true })` records `defaultView.scrollTo` and `el.scrollIntoView` in `w.scrolls` (nothing
+  moves) and `doc.querySelector` answers one `tag.class` selector (the rail's `aside.rail` has no id).
 - **The page gives up its lock** by a `pagehide` with `persisted`: tests dispatch it themselves
   (`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`), and its `pageshow` the same way (the page reloads).
   `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,

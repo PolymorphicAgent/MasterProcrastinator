@@ -2653,8 +2653,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - Keyboard alternative: "Move to date…" in the card menu.
   - A drag or "Move to date…" of an item whose inline files haven't moved (§4.4) is refused: the chip goes back to its
     day, and a toast gives the reason.
-- [ ] **v1.5.3 — F3 rail**
-  - **Status (2026-12-23 23:03 UTC):** planning (3 maps, an Opus brief, 3 Opus lenses with verifiers, the revise).
+- [x] **v1.5.3 — F3 rail**
   - At 1200 px and wider (A11, U9):
     - Upcoming events (the next 7 days);
     - the mini week strip, whose days open Calendar › Week on that day.
@@ -3430,7 +3429,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3465,7 +3464,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | A8 | Multi-select without "add" | v1.4.3 |
 | A9 | Calendar drag to reschedule | v1.5.2 (the drag and the card menu's Move to date…: done) |
 | A10 | Playwright dev tests | v1.1.0 |
-| A11 | Design: B, then F3 | v1.3.x, v1.5.3 |
+| A11 | Design: B, then F3 | v1.3.x, v1.5.3 (the rail: done) |
 | A12 | Classic 1.1 gets the choice to stay on 1.1 or move to the new app (2026-12-05, with D2; D26) | v1.1.4, v1.1.6 (notes), switch-over (v1.3.9: the `/v1/` patch, the boot script, About's switch: done), v1.8.2 |
 
 **UI notes (U)**
@@ -3480,7 +3479,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
 | U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement: done) |
 | U8 | Ctrl+S exports everything | v1.3.8 (Ctrl+S, toolbar ⋯) |
-| U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail) |
+| U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail: done) |
 | U10 | Particle Amount is a drag bar; Max sets its bound | v1.3.4 |
 
 **Approved suggestions (S)**
