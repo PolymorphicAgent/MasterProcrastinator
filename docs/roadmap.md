@@ -2682,7 +2682,7 @@ v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
     - deleting a theme here, and its Undo, while a `/v1/` tab saves another theme, keeps the other theme;
     - a malformed themes key is never overwritten by a save here (§4.4).
 - [ ] **v1.6.1 — Force Dark resistance** (U6)
-  - **Status (2026-12-24 13:47 UTC):** built on `v1.6.1-forcedark` (unit 6361, server 501, e2e 4858 passed with 2 load failures that pass alone, matrix 1140); in review: data, correctness, UI; then Finalize.
+  - **Status (2026-12-24 14:13 UTC):** reviewed on `v1.6.1-forcedark`: no blocker or major; four verified minors (two test gaps, a scroll jump at a flip, High Contrast's month grid lines under forcing) go into Finalize, now running (stamp 1.6.1).
   - The off-screen probe (`light-dark()` and `Canvas`), as in Folio's `src/look.js`. It re-checks on focus, on
     `visibilitychange` and when `prefers-color-scheme` changes. The theme engine starts it and its listeners, so the
     boot code (v1.5's) isn't edited.
