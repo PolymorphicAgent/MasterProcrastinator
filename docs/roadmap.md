@@ -369,7 +369,7 @@ src/
   ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
-  theme/  presets engine editor shadow forcedark usercolor
+  theme/  presets engine draft library forcedark usercolor
   fx/     particles
   net/    updates reminders feedback
 styles/   tokens.css base.css layout.css + one file per component group
@@ -810,6 +810,9 @@ never deletes events.
   Invalid values are skipped, never written back.
 - v2 writes `hw.mp_active_theme_v1` only when the user picks a theme. An unknown or invalid active id shows Midnight
   without overwriting the key.
+- What the new app stores (v1.6.0): the eleven `vars` as `#rrggbb`, the four particle numbers, and `shadow` where the
+  theme has one. An overwrite in the editor replaces a known value it can't read, after saying so. A save and an import
+  count as the user's pick of what they stored, and deleting the active theme leaves the active key.
 
 ### 4.8 File lifetime
 
@@ -3537,6 +3540,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B36 | **New (v1.1.3):** in classic 1.1, a decode or raster that passes its 10 s deadline goes on, and a later draw starts another decode of the same file while it runs (two at once, when memory is shortest) | v1.1.4 |
 | B37 | **New (v1.2.0's planning):** in classic 1.1, a link that shows its URL shows the URL's format and C1 control characters as typed (bidi controls, zero-width characters, U+0085), so `https://x.com/` + U+202E + `fdp.exe` reads as `…/exe.pdf` while it leads elsewhere | v1.2.0 (the new app); classic: not planned (the owner, 2026-12-14) |
 | B38 | **New (v1.4.3's planning):** the Undo of a delete (single Delete, Clear completed, Clear past) puts an item back at the end of the list when the item next to it has no id or is `null` | v1.4.3 |
+| B39 | **New (v1.6.0's planning):** the new app's Data import stores a theme that has no `vars` as it is, and classic 1.1 then throws at every load, so the custom theme tiles and the theme editor of `/v1/` are gone | v1.6.0 (the owner is told) |
 
 ## 11. Out of scope
 
