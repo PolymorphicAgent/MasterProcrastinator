@@ -6,7 +6,7 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   RL1  a closed dialog gives the focus nowhere when its row is gone
-//   RL2  the mode not stored; the day's heading not focused; the day not brought into view (mobile)
+//   RL2  the mode not stored; the day's heading not focused; the day not brought into view (mobile); the view set before openWeek (main.js)
 //   RL3  ‹ Today › or Month | Week keeping the highlight; hide() keeping it; the forced-colors rule that drops another day's outline left out
 //   RL4  no `change` listener on the media query; the query at 1201 px; the bulk bar not moved under the column; dots wider than their button; no max-height on the rail
 //   RL5  the block open at load; a `toggle` listener that writes
@@ -199,6 +199,17 @@ test('RL2. a day by keyboard, from a page in Month: the week, the day outlined a
     expect(day.y + day.height, 'the day is above the bottom of the window').toBeLessThanOrEqual(page.viewportSize().height + 1);
   };
 
+  // the page is in Month and the calendar was never shown: the press goes straight to the week, and the month grid is never built (main.js: openWeek, then the view)
+  await expect(page.locator('#calendar table')).toHaveCount(0);
+  await page.evaluate(() => {
+    window.__grids = 0;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) if (node.nodeType === 1 && (node.matches('table') || node.querySelector('table') !== null)) window.__grids += 1;
+      }
+    }).observe(document.getElementById('calendar'), { childList: true, subtree: true });
+  });
+
   let mark = (await settingsWrites(page)).length;
   const sunday = dayButton(page, '2026-12-27');
   await sunday.focus();
@@ -206,6 +217,7 @@ test('RL2. a day by keyboard, from a page in Month: the week, the day outlined a
   await expectOpened(page, '2026-12-27');
   await expect(focusedDay('2026-12-27')).toBeFocused();
   await inBand('2026-12-27');
+  expect(await page.evaluate(() => window.__grids), 'no month grid on the way to the week').toBe(0);
   await storeIdle(page);
   expect((await settingsWrites(page)).length - mark, 'view and calendarMode').toBe(2);
   expect(await settingsRaw(page), 'the other fields are byte for byte').toBe(JSON.stringify({ ...settings, view: 'calendar', calendarMode: 'week' }));
