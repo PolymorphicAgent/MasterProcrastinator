@@ -98,7 +98,8 @@ test('T1. the Data tab shows Storage, Export, Import, Completed tasks and Backup
 test('T2. the storage readout: values with a meter, the request only on its click and its answers, a browser that never answers, one that fails, one with no storage API', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'the readout is checked with fakes in the Chromium projects');
   await seedApp(page, 'v1-classic-shared-files');
-  const SAFARI = "Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.";
+  // Changes on purpose in v1.7.0: the last sentence, on an app installed from Safari
+  const SAFARI = "Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly. An app installed from Safari starts empty: export your tasks first, then import them in it.";
 
   // 1. values: used of quota, a meter, not persistent; no persist() until the click; "no" from the browser
   await fakeStorage(page, { usage: 12_345_678, quota: 1_000_000_000, persisted: false, persist: false });

@@ -999,7 +999,7 @@ describe('storage, completed tasks, the preview copy', () => {
     }
     assert.deepEqual({ ...persistRequestText({ status: 'unavailable', cause: 'missing' }) }, { text: "This browser can't keep the site's data for good.", granted: false, canRequest: false });
     assert.equal(persistRequestText({ status: 'zzz' }).granted, false);
-    assert.match(DATA_WORDS.safariLine, /^Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen\. On an iPhone or iPad, install it or export regularly\.$/);
+    assert.match(DATA_WORDS.safariLine, /^Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen\. On an iPhone or iPad, install it or export regularly\. An app installed from Safari starts empty: export your tasks first, then import them in it\.$/); // the last sentence: v1.7.0
   });
 
   test('completedRow: the count, then what stays and why', () => {

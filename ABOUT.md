@@ -39,7 +39,7 @@ Your tasks stay in this browser. The app checks this site for updates: when you 
 
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
-- It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.
+- It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly. An app installed from Safari starts empty: export your tasks first, then import them in it.
 
 ## Updates
 - When a new version is ready, **A new version is available** appears at the bottom of the page. **Reload** takes it, after a save or an import has finished; **✕** (Later) hides the message for 4 hours.

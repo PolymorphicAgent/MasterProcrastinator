@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { NOTES_MINORS } from '../../src/core/whatsnew.js';
+import { DATA_WORDS } from '../../src/ui/data-model.js';
 import {
   POLICY_NAME, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
 } from '../../src/ui/project-md.js';
@@ -186,6 +187,12 @@ describe('the project\'s own files', () => {
     assert.doesNotMatch(readme, /The live site serves 1\.1/);
     assert.match(readme, /so nothing of yours leaves your device\./);
     assert.match(readme, /Content Security Policy blocks it, so it never loads and nothing is sent\./);
+  });
+
+  test('ABOUT says an app installed from Safari starts empty, in the words of the Data tab (v1.7.0)', () => {
+    const last = 'An app installed from Safari starts empty: export your tasks first, then import them in it.';
+    assert.ok(DATA_WORDS.safariLine.endsWith(` ${last}`));
+    assert.match(read('ABOUT.md'), /^- .*Safari may delete this site's data after 7 days.* An app installed from Safari starts empty: export your tasks first, then import them in it\.$/m);
   });
 
   test('ABOUT describes the theme editor and no longer sends a theme\'s author to the classic version (v1.6.0)', () => {
