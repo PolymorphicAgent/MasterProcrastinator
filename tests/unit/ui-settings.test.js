@@ -195,16 +195,20 @@ const BUILD = '0123456789abcdef';
 function fakeAbout() {
   const listeners = new Set();
   const storeListeners = new Set();
+  const statusListeners = new Set();
   let last = null;
   let outdated = false;
-  let resolve = null;
+  let status = '';
   const u = {
     reloads: 0,
     listeners,
     storeListeners,
+    statusListeners,
     state: () => ({ last, failures: 0 }),
     onChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
-    reload: () => { u.reloads += 1; return new Promise((r) => { resolve = r; }); },
+    reload: () => { u.reloads += 1; return new Promise(() => {}); },
+    status: () => status,
+    onStatus: (fn) => { statusListeners.add(fn); return () => { statusListeners.delete(fn); }; },
     store: {
       state: () => ({ outdated }),
       on: (type, fn) => { assert.equal(type, 'state'); storeListeners.add(fn); return () => { storeListeners.delete(fn); }; },
@@ -217,7 +221,11 @@ function fakeAbout() {
       outdated = true;
       for (const fn of [...storeListeners]) fn({ outdated });
     },
-    answer: async (result) => { resolve(result); await Promise.resolve(); await Promise.resolve(); },
+    /** The prompt's status text moves (v1.7.1): a step of a running Reload, why it failed, or ''. */
+    step(text) {
+      status = text;
+      for (const fn of [...statusListeners]) fn(text);
+    },
   };
   return u;
 }
@@ -2073,7 +2081,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     assert.equal(u.listeners.size, 1);
     d.close();
     await d.result;
-    assert.equal(u.listeners.size + u.storeListeners.size, 0);
+    assert.equal(u.listeners.size + u.storeListeners.size + u.statusListeners.size, 0);
   });
 
   test('v1.7.0: About is in its panel without waiting for the texts', async (t) => {
@@ -2314,7 +2322,8 @@ describe('buildAbout', () => {
     }
   });
 
-  test('Reload answers a screen reader: a status that is there from the start and holds only what a press answers', async () => {
+  // Changes on purpose in v1.7.1 (item 5): what it says are the prompt's status texts.
+  test('Reload answers a screen reader: a status that is there from the start and holds only the steps of a Reload', async () => {
     const u = fakeAbout();
     const a = await aboutOf(u);
     const status = a.box.children[2];
@@ -2325,14 +2334,11 @@ describe('buildAbout', () => {
     u.mark();
     assert.equal(status.textContent, '', 'a check is not an answer');
     a.button.fire('click');
-    assert.equal(status.textContent, 'Reloading when your changes are saved…');
-    await u.answer('offline');
-    assert.equal(status.textContent, "This device is offline. Reload when it's connected again.");
-    u.say('different');
-    assert.equal(status.textContent, '', 'cleared when the line moves on');
-    a.button.fire('click');
-    await u.answer('dialog');
-    assert.equal(status.textContent, '');
+    assert.equal(status.textContent, '', 'the prompt says it, not the press');
+    for (const text of ['Getting the new version…', 'Reloading when your changes are saved…', "This device is offline. Reload when it's connected again.", '']) {
+      u.step(text);
+      assert.equal(status.textContent, text);
+    }
   });
 
   test('preview mode shows the build only', async () => {
@@ -2368,45 +2374,48 @@ describe('buildAbout', () => {
     const a = await aboutOf(u, { signal: closing.signal });
     assert.equal(u.listeners.size, 1);
     assert.equal(u.storeListeners.size, 1);
+    assert.equal(u.statusListeners.size, 1);
     closing.abort();
     assert.equal(u.listeners.size, 0);
     assert.equal(u.storeListeners.size, 0);
+    assert.equal(u.statusListeners.size, 0);
     u.say('same');
     assert.equal(a.text(), 'Not checked for updates yet.');
     const late = fakeAbout();
     await aboutOf(late, { signal: closing.signal });
-    assert.equal(late.listeners.size + late.storeListeners.size, 0);
+    assert.equal(late.listeners.size + late.storeListeners.size + late.statusListeners.size, 0);
   });
 
-  test('Reload: aria-disabled with the waiting line while it runs, one call; offline says so until the next `different`', async () => {
+  // Changes on purpose in v1.7.1 (item 5): the line shows each step of the prompt's Reload, and a press while one runs is passed on, so Reload is never disabled.
+  test('Reload: the line follows each step and the failure; a press while it runs is passed on', async () => {
     const u = fakeAbout();
     const a = await aboutOf(u);
     u.say('different');
     u.mark();
     const available = a.text();
     a.button.fire('click');
-    assert.equal(a.button.getAttribute('aria-disabled'), 'true');
-    assert.equal(a.text(), 'Reloading when your changes are saved…');
-    a.button.fire('click');
     assert.equal(u.reloads, 1);
+    u.step('Getting the new version…');
+    assert.equal(a.text(), 'Getting the new version…');
+    assert.equal(a.button.getAttribute('aria-disabled'), null);
+    a.button.fire('click');
+    assert.equal(u.reloads, 2, 'pressed again: Settings is no longer waited for');
     u.say('failed');
-    assert.equal(a.text(), 'Reloading when your changes are saved…', 'a check during the wait leaves it');
-    await u.answer('offline');
-    assert.equal(a.button.getAttribute('aria-disabled'), null);
-    assert.equal(a.text(), "This device is offline. Reload when it's connected again.");
-    u.say('offline');
-    u.say('same');
-    assert.equal(a.text(), "This device is offline. Reload when it's connected again.");
-    u.say('different');
-    assert.equal(a.text(), available);
-    a.button.fire('click');
-    await u.answer('dialog');
-    assert.equal(a.button.getAttribute('aria-disabled'), null);
-    assert.equal(a.text(), available);
-    a.button.fire('click');
-    assert.equal(u.reloads, 3);
-    await u.answer('reloading');
-    assert.equal(a.text(), 'Reloading when your changes are saved…', 'the page goes');
+    assert.equal(a.text(), 'Getting the new version…', 'a check during it leaves it');
+    u.step("The new version couldn't be downloaded. The app will keep trying.");
+    assert.equal(a.text(), "The new version couldn't be downloaded. The app will keep trying.");
+    assert.equal(a.button.hidden, false);
+    u.step('');
+    assert.equal(a.text(), available.replace(/^.*Last/, 'A new version is available. Last'));
+  });
+
+  test('an About opened while a Reload runs, or after one failed, shows its text at once', async () => {
+    const u = fakeAbout();
+    u.mark();
+    u.step('Reloading when the import is finished…');
+    const a = await aboutOf(u);
+    assert.equal(a.text(), 'Reloading when the import is finished…');
+    assert.equal(a.box.children[2].textContent, 'Reloading when the import is finished…');
   });
 
   // ---------- v1.3.9, item 12: "Always open classic" ----------
@@ -2574,7 +2583,7 @@ describe('buildAbout', () => {
     await assert.rejects(buildAbout(fakeDoc(), { ...real, updates: fakeAbout() }), /buildAbout: build/);
     await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' }), /buildAbout: build/);
     const u = fakeAbout();
-    for (const updates of [undefined, null, {}, { ...u, state: 1 }, { ...u, onChange: undefined }, { ...u, reload: undefined }, { ...u, store: undefined }, { ...u, store: { state: u.store.state } }]) {
+    for (const updates of [undefined, null, {}, { ...u, state: 1 }, { ...u, onChange: undefined }, { ...u, reload: undefined }, { ...u, status: '' }, { ...u, onStatus: undefined }, { ...u, store: undefined }, { ...u, store: { state: u.store.state } }]) {
       await assert.rejects(buildAbout(fakeDoc(), { ...real, build: BUILD, updates }), /buildAbout: updates/);
     }
   });

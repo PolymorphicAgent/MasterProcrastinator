@@ -16,6 +16,7 @@
 // marks the store and shows the prompt. Preview mode has no check and its tick is as it was.
 //
 // v1.7.1 (item 4): and has a service worker (src/net/worker.js), started at `ready` and told of every check: it is registered only after the first good one.
+// Its page is reloaded only by the prompt's safe path (src/ui/update-prompt.js), in every tab once another build was taken.
 //
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
@@ -508,7 +509,7 @@ async function start() {
   // `S.particles`, `S.data` and the blob cache `files` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach
   // Settings before it. `defaults` (v1.4.4, item 13) is General's default color and icon: the store and the list's blob cache; nothing is read for it at boot.
   // `build` and `updates` (v1.7.0, item 8) are About's build line, its update line and its Reload (null in preview mode).
-  const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, store }));
+  const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, status: S.prompt.status, onStatus: S.prompt.onStatus, store }));
   const settingsOptions = () => ({
     theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(),
   });
@@ -575,18 +576,23 @@ async function start() {
   };
   S.data = Object.freeze({ store, io: S.io, exporter: S.exporter, storage: S.storage, copy: S.copy, onClock: onClockHook });
   wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
-  S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
+  // v1.7.1 (item 5): a plain reload of a page a worker serves gives the kept build again, so the notices' Reload goes through the prompt (preview has none).
+  const reloadFromNotice = () => {
+    if (S.prompt === null) reloadPage();
+    else S.prompt.reloadFromNotice();
+  };
+  S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadFromNotice });
   S.foreign = watchForeign(document, { store, exporter: S.exporter });
   // The update check and its prompt (v1.7.0), real mode only: the one listener for a verdict, registered before the first check and before Settings can open.
   // No caller of `check()` or `look()` calls the prompt itself.
   if (mode === 'real') {
     S.updates = createUpdates({ build });
-    S.prompt = createUpdatePrompt(document, { updates: S.updates, store, reloadPage });
     S.worker = createWorker({
       build,
       onOutdated: () => { if (!S.dead) S.prompt.outdated(); },
-      onTaken: () => { if (!S.dead) S.prompt.outdated(); },
+      onTaken: () => { if (!S.dead) S.prompt.taken(); },
     });
+    S.prompt = createUpdatePrompt(document, { updates: S.updates, store, worker: S.worker, reloadPage });
     S.updates.onChange((state) => {
       if (S.dead) return;
       if (state.last.verdict === 'different') S.prompt.outdated();

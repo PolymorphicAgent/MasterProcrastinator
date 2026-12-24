@@ -1,25 +1,31 @@
-// src/ui/update-prompt.js (v1.7.0, the brief's item 5), in Node over the fake DOM (tests/helpers/fake-ui-dom.js, live), with a fake store, a fake update
-// check and mocked timers: `outdated()` marking the store before the page, the prompt shown once, ✕ and the four hours, Reload (twice, over a pending
-// save, with its look at dialogs and at offline), the focus after ✕ and while it waits, the third failed check, the live region, and every `updateText`.
-// What CSS does (hidden under a toast, under a dialog's backdrop, the room for it) is newapp-css.test.js' and updates.spec.js'.
+// src/ui/update-prompt.js (v1.7.0, the brief's item 5; v1.7.1, its item 5), in Node over the fake DOM (tests/helpers/fake-ui-dom.js, live), with a fake
+// store, a fake update check, a fake worker side and mocked timers: `outdated()` marking the store before the page, the prompt shown once, ✕ and the four
+// hours, the focus after ✕ and while it waits, the third failed check, the live region and every `updateText`; and (v1.7.1) Reload with and without a worker,
+// the safe path (what it waits for, how long, in what order, what it says), a dialog's "Update ready" line, a build taken without a press, the notices'
+// Reload and `status()`. What CSS does (hidden under a toast, under a dialog's backdrop, the room for it) is newapp-css.test.js' and updates.spec.js'.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the page touched before
-// `markOutdated`, the prompt drawn again at each verdict, ✕ for good, ✕ forgotten at once, a second `reloadPage`, background work waited for, no look for
-// a new dialog, the look before the export's own dialog can open, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕, while waiting, under a toast or after a dialog from the prompt closes over one, a focus that scrolls the page, the
-// failure toast early, twice, over a toast or a dialog, in a hidden or outdated tab, and the region turned off when the page was not clear.
+// `markOutdated`, the prompt drawn again at each verdict, ✕ for good, ✕ forgotten at once, a second `reloadPage`, the look before the export's own dialog can
+// open, no offline look (at the press, after the wait), the focus lost to the body after ✕, while waiting, under a toast or after a dialog from the prompt
+// closes over one, a focus that scrolls the page, the failure toast early, twice, over a toast or a dialog, in a hidden or outdated tab, and the region turned
+// off when the page was not clear. v1.7.1: a check in a tab without a worker; a failed download reloading all the same; the 30 s over the user's work too, or
+// for each wait anew; no look at new work after the wait; `dialog[open]`; a dialog of the press waited for, or never again once used, or used by Tab or by
+// About's Reload; no toast rule, or for any toast; the toasts' 30 s for each; the note with its text at once, twice, below the top dialog, left in an exempt
+// one; `taken()` during a Reload forgotten, its failure shown, or a second safe path; ✕ hiding a running step; the notice's Reload plain in a served tab.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import {
-  FAILURES_SAID, LATER_MS, QUIET_MS, UPDATE_WORDS, createUpdatePrompt, updateText,
+  FAILURES_SAID, HOLD_MS, LATER_MS, QUIET_MS, UPDATE_WORDS, createUpdatePrompt, updateText,
 } from '../../src/ui/update-prompt.js';
 import { ACTION_TOAST_MS } from '../../src/ui/toasts.js';
 import { backupWhen } from '../../src/ui/data-model.js';
 
 const navigatorOf = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 let online;
-const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+/** Let every promise, and the prompt's own MessageChannel steps, run (`setImmediate` is not mocked). */
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
@@ -51,18 +57,68 @@ function page() {
   box.setAttribute('role', 'status');
   box.setAttribute('aria-live', 'polite');
   doc.visibilityState = 'visible';
-  const dialogs = [];
+  const dialogs = () => doc.body.byTag('dialog');
   doc.querySelectorAll = (selector) => {
-    assert.equal(selector, 'dialog[open]');
-    return dialogs.filter((d) => d.open);
+    assert.ok(selector === 'dialog' || selector === 'dialog[open]', selector);
+    return dialogs().filter((d) => selector === 'dialog' || d.open);
   };
+  doc.querySelector = (selector) => {
+    assert.equal(selector, '.toast.toast-error, .toast > .toast-action');
+    return doc.body.find((n) => n.classList.contains('toast') && (n.classList.contains('toast-error') || n.children.some((c) => c.classList.contains('toast-action'))))[0] ?? null;
+  };
+  let count = 0;
+  /** A dialog as dialogs.js opens it: the last child of the body, with an input. */
   const openDialog = () => {
-    const d = el('dialog', `d${dialogs.length}`);
+    count += 1;
+    const d = el('dialog', `d${count}`);
     d.open = true;
-    dialogs.push(d);
+    el('input', `d${count}-input`, d);
     return d;
   };
-  return { doc, app, button, list, calendar, toasts, box, openDialog };
+  /** A toast in `host` (#toasts unless given): `action` gives it a button, `error` makes it one. */
+  const showToast = ({ host = toasts, action = false, error = false } = {}) => {
+    const t = doc.createElement('div');
+    t.className = error ? 'toast toast-error' : 'toast';
+    if (action) {
+      const b = doc.createElement('button');
+      b.className = 'small toast-action';
+      t.append(b);
+    }
+    host.append(t);
+    return t;
+  };
+  // The document's own listeners (the fake keeps their names only), and `use`: an event as a user's in `target`, seen by the document first.
+  const listeners = new Map();
+  doc.addEventListener = (type, fn, capture) => { assert.equal(capture, true); listeners.set(type, [...(listeners.get(type) ?? []), fn]); };
+  doc.removeEventListener = (type, fn, capture) => { assert.equal(capture, true); listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn)); };
+  const use = (target, type = 'input', props = {}) => { for (const fn of listeners.get(type) ?? []) fn({ type, target, ...props }); };
+  // Every change of the page calls the observers of <body> a task step later, as a browser does.
+  const observers = new Set();
+  doc.defaultView.MutationObserver = class {
+    constructor(fn) { this.fn = fn; }
+    observe(target, options) {
+      if (target !== doc.body) return; // #toasts' own observer has its tests below
+      assert.deepEqual(options, { childList: true, subtree: true });
+      observers.add(this);
+    }
+
+    disconnect() { observers.delete(this); }
+  };
+  let writes = doc.changes;
+  let queued = false;
+  Object.defineProperty(doc, 'changes', {
+    get: () => writes,
+    set(n) {
+      writes = n;
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        for (const o of [...observers]) o.fn();
+      });
+    },
+  });
+  return { doc, app, button, list, calendar, toasts, box, openDialog, showToast, use, listeners, observers };
 }
 
 /** A fake store: `markOutdated`, `state().outdated`, and `idle` over a set of pending kinds (`busy(kind)` returns its end). */
@@ -74,6 +130,7 @@ function fakeStore(log = []) {
     idleCalls: [],
     markOutdated() { log.push('mark'); store.outdated = true; },
     state: () => ({ outdated: store.outdated }),
+    pending: () => Object.fromEntries(['save', 'import', 'restore', 'export', 'background'].map((k) => [k, pending.get(k) ?? 0])),
     busy(kind) {
       pending.set(kind, (pending.get(kind) ?? 0) + 1);
       return () => {
@@ -93,13 +150,21 @@ function fakeStore(log = []) {
   return store;
 }
 
-/** A fake update check: `say(verdict)` moves the state and calls the listeners, as updates.js does. */
+/** A fake update check: `say(verdict)` moves the state and calls the listeners, as updates.js does; `check()` says `next`. */
 function fakeUpdates() {
   const listeners = new Set();
   let last = null;
   let failures = 0;
-  return {
+  const u = {
     listeners,
+    checks: 0,
+    next: 'different',
+    async check() {
+      u.checks += 1;
+      await null;
+      u.say(u.next);
+      return u.next;
+    },
     state: () => ({ last, failures }),
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     say(verdict) {
@@ -109,23 +174,45 @@ function fakeUpdates() {
       for (const fn of [...listeners]) fn({ last, failures });
     },
   };
+  return u;
 }
 
-function setup({ log = [] } = {}) {
+/** The page's side of the worker: not served unless told; `ready` and `takeOver` answer what they hold (a value, or a promise to wait for). */
+function fakeWorker() {
+  const w = {
+    isServed: false,
+    answer: 'plain',
+    over: true,
+    calls: [],
+    served: () => w.isServed,
+    async ready(last) { w.calls.push(['ready', last]); return w.answer; },
+    async takeOver() { w.calls.push(['takeOver']); return w.over; },
+  };
+  return w;
+}
+
+function setup({ log = [], served = false } = {}) {
   const p = page();
   const store = fakeStore(log);
   const updates = fakeUpdates();
+  const worker = fakeWorker();
+  worker.isServed = served;
   const reloads = [];
   const toasts = [];
   const prompt = createUpdatePrompt(p.doc, {
-    updates, store, reloadPage: () => reloads.push(1), toast: (doc, options) => toasts.push(options),
+    updates, store, worker, reloadPage: () => reloads.push(1), toast: (doc, options) => toasts.push(options),
   });
+  updates.onChange((state) => { if (state.last.verdict === 'different') prompt.outdated(); }); // main.js' listener
+  const steps = [];
+  prompt.onStatus((t) => steps.push(t));
   const buttons = () => p.box.byTag('button');
   const reload = () => buttons().find((b) => b.textContent === UPDATE_WORDS.reload) ?? null;
   const later = () => buttons().find((b) => b.getAttribute('aria-label') === UPDATE_WORDS.later) ?? null;
   const text = () => p.box.byClass('update-text')[0]?.textContent ?? '';
   const live = () => p.box.getAttribute('aria-live');
-  return { ...p, store, updates, reloads, said: toasts, prompt, buttons, reload, later, text, live };
+  /** The "Update ready" lines in the page: the dialog each is in and its text. */
+  const notes = () => p.doc.body.byClass('update-note').map((n) => [n.parent.id, n.textContent]);
+  return { ...p, store, updates, worker, reloads, said: toasts, prompt, buttons, reload, later, text, live, steps, notes };
 }
 
 describe('outdated()', () => {
@@ -227,12 +314,12 @@ describe('a toast over the focused prompt', () => {
     const observers = [];
     class Observer {
       constructor(fn) { this.fn = fn; this.target = null; observers.push(this); }
-      observe(target, options) { assert.deepEqual(options, { childList: true }); this.target = target; }
+      observe(target, options) { assert.deepEqual(options, { childList: true }); this.target = target; } // no safe path runs in these tests
       disconnect() { this.target = null; }
     }
     const p = page();
     p.doc.defaultView.MutationObserver = Observer;
-    const prompt = createUpdatePrompt(p.doc, { updates: fakeUpdates(), store: fakeStore(), reloadPage: () => {} });
+    const prompt = createUpdatePrompt(p.doc, { updates: fakeUpdates(), store: fakeStore(), worker: fakeWorker(), reloadPage: () => {} });
     prompt.outdated();
     const [reload] = p.box.byTag('button');
     const change = () => { for (const o of observers) if (o.target === p.toasts) o.fn(); };
@@ -326,12 +413,12 @@ describe('a toast over the focused prompt', () => {
   });
 });
 
-describe('reload()', () => {
-  test('waits for the user\'s work only, then reloads; the buttons go and the text says it waits', async () => {
+describe('reload() in a tab no worker serves', () => {
+  // Changes on purpose in v1.7.1 (item 5): background work is waited for too, for 30 s at most.
+  test('straight to the safe path, with no check and no other text: it waits for the user\'s work, then reloads; the buttons go meanwhile', async () => {
     const s = setup();
     s.prompt.outdated();
     const end = s.store.busy('save');
-    s.store.busy('background'); // never ends
     let result = null;
     s.reload().click();
     s.prompt.reload().then((r) => { result = r; });
@@ -339,11 +426,13 @@ describe('reload()', () => {
     assert.equal(s.text(), 'Reloading when your changes are saved…');
     assert.equal(s.buttons().length, 0);
     assert.deepEqual(s.reloads, []);
-    assert.deepEqual(s.store.idleCalls, [['save', 'import', 'restore', 'export']]);
     end();
     assert.equal(await s.prompt.reload(), 'reloading'); // the same running promise
     assert.deepEqual(s.reloads, [1]);
     assert.equal(result, 'reloading');
+    assert.equal(s.updates.checks, 0);
+    assert.deepEqual(s.worker.calls, []);
+    assert.deepEqual(s.steps, [UPDATE_WORDS.waiting]);
   });
 
   test('a call during a running one gets the same promise, and a page that is reloading takes no second press', async () => {
@@ -359,9 +448,8 @@ describe('reload()', () => {
   test('a verdict during the wait leaves the waiting text, one that was never read out too', async () => {
     const s = setup();
     s.prompt.outdated();
-    s.store.busy('import');
-    const toast = s.doc.createElement('div');
-    s.toasts.append(toast);
+    s.store.busy('save');
+    const toast = s.showToast();
     s.prompt.reload();
     toast.remove();
     s.prompt.outdated();
@@ -379,89 +467,6 @@ describe('reload()', () => {
     assert.equal(s.box.getAttribute('tabindex'), '-1');
   });
 
-  test('a dialog opened during the wait: no reload, the first text and its buttons again, and it works afterwards', async () => {
-    const s = setup();
-    s.prompt.outdated();
-    const end = s.store.busy('save');
-    const result = s.prompt.reload();
-    const dialog = s.openDialog();
-    end();
-    assert.equal(await result, 'dialog');
-    assert.deepEqual(s.reloads, []);
-    assert.equal(s.text(), UPDATE_WORDS.available);
-    assert.equal(s.buttons().length, 2);
-    dialog.open = false;
-    assert.equal(await s.prompt.reload(), 'reloading');
-    assert.deepEqual(s.reloads, [1]);
-  });
-
-  // An export opens its question or its warning in a continuation of its own, some microtasks after `store.idle` has resolved.
-  test('a dialog that opens a few microtasks after the work ends stops it: \'dialog\', no reload', async () => {
-    const s = setup();
-    s.prompt.outdated();
-    s.store.idle = () => {
-      const done = Promise.resolve();
-      done.then(async () => {
-        for (let i = 0; i < 10; i++) await null;
-        s.openDialog();
-      });
-      return done;
-    };
-    assert.equal(await s.prompt.reload(), 'dialog');
-    assert.deepEqual(s.reloads, []);
-    assert.equal(s.text(), UPDATE_WORDS.available);
-  });
-
-  test('a dialog open at the press (Settings, from About) does not stop it', async () => {
-    const s = setup();
-    s.prompt.outdated();
-    s.openDialog();
-    const end = s.store.busy('save');
-    const result = s.prompt.reload();
-    end();
-    assert.equal(await result, 'reloading');
-    assert.deepEqual(s.reloads, [1]);
-  });
-
-  test('pressed again in a dialog opened during the wait (Settings, About\'s Reload): that dialog does not stop it, a later one still does', async () => {
-    const s = setup();
-    s.prompt.outdated();
-    let end = s.store.busy('save');
-    const first = s.prompt.reload(); // the prompt's press: no dialog
-    s.openDialog();
-    const second = s.prompt.reload();
-    assert.equal(second, first);
-    end();
-    assert.equal(await second, 'reloading');
-    assert.deepEqual(s.reloads, [1]);
-
-    const t = setup();
-    t.prompt.outdated();
-    end = t.store.busy('save');
-    t.prompt.reload();
-    t.openDialog();
-    const again = t.prompt.reload();
-    t.openDialog();
-    end();
-    assert.equal(await again, 'dialog');
-    assert.deepEqual(t.reloads, []);
-  });
-
-  test('a dialog noted at a press that was refused is not remembered at the next', async () => {
-    const s = setup();
-    s.prompt.outdated();
-    const dialog = s.openDialog();
-    online = false;
-    assert.equal(await s.prompt.reload(), 'offline'); // noted, then refused
-    online = true;
-    dialog.open = false;
-    const end = s.store.busy('save');
-    const result = s.prompt.reload();
-    dialog.open = true;
-    end();
-    assert.equal(await result, 'dialog');
-  });
-
   test('offline at the press: nothing is waited for, the offline sentence with the buttons, until the next `different`', async () => {
     const s = setup();
     s.prompt.outdated();
@@ -470,13 +475,15 @@ describe('reload()', () => {
     assert.equal(await s.prompt.reload(), 'offline');
     assert.deepEqual(s.store.idleCalls, []);
     assert.equal(s.text(), "This device is offline. Reload when it's connected again.");
+    assert.equal(s.prompt.status(), s.text());
     assert.equal(s.buttons().length, 2);
     assert.equal(s.doc.activeElement, s.reload(), 'the pressed button keeps the focus');
-    assert.equal(s.box.classList.contains('is-offline'), true, 'the longer sentence is marked, for the room under it');
+    assert.equal(s.box.classList.contains('is-long'), true, 'the longer sentence is marked, for the room under it');
     online = true;
     s.prompt.outdated();
     assert.equal(s.text(), UPDATE_WORDS.available);
-    assert.equal(s.box.classList.contains('is-offline'), false);
+    assert.equal(s.prompt.status(), '');
+    assert.equal(s.box.classList.contains('is-long'), false);
   });
 
   test('offline after the wait: no reload', async () => {
@@ -491,16 +498,577 @@ describe('reload()', () => {
     assert.equal(s.text(), UPDATE_WORDS.offline);
   });
 
-  test('from About after ✕, the prompt stays empty', async () => {
+  // Changes on purpose in v1.7.1 (item 5): a running Reload always shows its text, ✕ or not; until now the prompt stayed empty.
+  test('from About after ✕, the prompt shows what it does and why it did not', async () => {
     const s = setup();
     s.prompt.outdated();
     s.later().click();
     online = false;
     assert.equal(await s.prompt.reload(), 'offline');
-    assert.equal(s.box.nodes.length, 0);
+    assert.equal(s.text(), UPDATE_WORDS.offline);
+    assert.equal(s.buttons().length, 2);
+    s.updates.say('different');
+    assert.equal(s.text(), UPDATE_WORDS.available, '✕\'s four hours are over with it');
+    s.later().click();
+    assert.equal(s.prompt.status(), '');
     online = true;
-    assert.equal(await s.prompt.reload(), 'reloading');
-    assert.equal(s.box.nodes.length, 0);
+    const end = s.store.busy('save');
+    const result = s.prompt.reload();
+    assert.equal(s.text(), UPDATE_WORDS.waiting);
+    end();
+    assert.equal(await result, 'reloading');
+  });
+});
+
+describe('reload() in a served tab', () => {
+  const press = (setting = {}) => {
+    const s = setup({ served: true });
+    s.prompt.outdated();
+    Object.assign(s.worker, setting);
+    return s;
+  };
+
+  test('a check first, then what the worker says of that very answer; `Getting the new version…` meanwhile, without buttons', async () => {
+    const s = press({ answer: new Promise(() => {}) });
+    s.prompt.reload();
+    assert.equal(s.text(), 'Getting the new version…');
+    assert.equal(s.buttons().length, 0);
+    await settle();
+    assert.equal(s.updates.checks, 1);
+    assert.deepEqual(s.worker.calls, [['ready', s.updates.state().last]]);
+    assert.equal(s.text(), UPDATE_WORDS.getting, 'its own `different` changes nothing');
+    assert.deepEqual(s.reloads, []);
+  });
+
+  for (const connected of [true, false]) {
+    describe(connected ? 'online' : 'offline', () => {
+      beforeEach(() => { online = connected; });
+
+      test('`plain`: the safe path, no takeover', async () => {
+        const s = press({ answer: 'plain' });
+        assert.equal(await s.prompt.reload(), 'reloading');
+        assert.deepEqual(s.worker.calls.map(([name]) => name), ['ready']);
+        assert.deepEqual(s.reloads, [1]);
+        assert.deepEqual(s.steps, [UPDATE_WORDS.getting, UPDATE_WORDS.waiting]);
+      });
+
+      test('`waiting`: the takeover, then the safe path', async () => {
+        let over;
+        const s = press({ answer: 'waiting', over: new Promise((resolve) => { over = resolve; }) });
+        const result = s.prompt.reload();
+        await settle();
+        assert.deepEqual(s.worker.calls.map(([name]) => name), ['ready', 'takeOver']);
+        assert.deepEqual(s.reloads, [], 'not before it is active');
+        over(true);
+        assert.equal(await result, 'reloading');
+      });
+
+      for (const [name, setting] of [['`failed`', { answer: 'failed' }], ['a takeover that fails', { answer: 'waiting', over: false }]]) {
+        test(`${name}: no reload; the prompt says so with its buttons, until the next \`different\``, async () => {
+          const s = press(setting);
+          assert.equal(await s.prompt.reload(), connected ? 'failed' : 'offline');
+          await settle();
+          assert.deepEqual(s.reloads, []);
+          assert.equal(s.text(), connected ? "The new version couldn't be downloaded. The app will keep trying." : UPDATE_WORDS.offline);
+          assert.equal(s.prompt.status(), s.text());
+          assert.equal(s.box.classList.contains('is-long'), true);
+          assert.equal(s.buttons().length, 2);
+          s.updates.say('same');
+          s.updates.say('failed');
+          assert.notEqual(s.text(), UPDATE_WORDS.available);
+          s.updates.say('different');
+          assert.equal(s.text(), UPDATE_WORDS.available);
+          s.worker.answer = 'plain';
+          assert.equal(await s.prompt.reload(), 'reloading', 'and it works afterwards');
+        });
+      }
+    });
+  }
+
+  test('a tab whose worker went meanwhile and that is offline then: offline, no reload', async () => {
+    const s = press({ answer: 'plain' });
+    const end = s.store.busy('save');
+    const result = s.prompt.reload();
+    await settle();
+    s.worker.isServed = false;
+    online = false;
+    end();
+    assert.equal(await result, 'offline');
+    assert.deepEqual(s.reloads, []);
+  });
+});
+
+describe('the safe path', () => {
+  /** Has the page been reloaded, once everything that can run has? */
+  const reloaded = async (s) => {
+    await settle();
+    return s.reloads.length;
+  };
+
+  test('the text says what it waits for, and follows it', async () => {
+    const s = setup();
+    s.prompt.outdated();
+    const ends = Object.fromEntries(['save', 'export', 'restore', 'import'].map((kind) => [kind, s.store.busy(kind)]));
+    s.prompt.reload();
+    for (const [kind, text] of [
+      ['import', 'Reloading when the import is finished…'], ['restore', 'Reloading when the restore is finished…'],
+      ['export', 'Reloading when the export is finished…'], ['save', 'Reloading when your changes are saved…'],
+    ]) {
+      await settle();
+      assert.equal(s.text(), text);
+      assert.equal(s.prompt.status(), text);
+      ends[kind]();
+    }
+    assert.equal(await reloaded(s), 1);
+    assert.deepEqual(s.steps, [UPDATE_WORDS.waitingImport, UPDATE_WORDS.waitingRestore, UPDATE_WORDS.waitingExport, UPDATE_WORDS.waiting]);
+  });
+
+  test('the user\'s work is waited for without limit; background work for 30 s at most, over the whole path', async () => {
+    assert.equal(HOLD_MS, 30_000);
+    for (const kind of ['save', 'import', 'restore', 'export']) {
+      const s = setup();
+      const end = s.store.busy(kind);
+      s.prompt.reload();
+      await settle();
+      mock.timers.tick(HOLD_MS * 100);
+      assert.equal(await reloaded(s), 0, kind);
+      end();
+      assert.equal(await reloaded(s), 1, kind);
+    }
+    const s = setup();
+    s.store.busy('background');
+    s.prompt.reload();
+    await settle();
+    mock.timers.tick(20_000);
+    await settle();
+    const end = s.store.busy('save'); // begun during that wait: it starts over
+    mock.timers.tick(9_999);
+    assert.equal(await reloaded(s), 0);
+    mock.timers.tick(1);
+    assert.equal(await reloaded(s), 0, 'the save still holds');
+    mock.timers.tick(HOLD_MS);
+    end();
+    assert.equal(await reloaded(s), 1, 'and no second 30 s for the background');
+  });
+
+  test('background work that ends in time ends the wait', async () => {
+    const s = setup();
+    const end = s.store.busy('background');
+    s.prompt.reload();
+    assert.equal(await reloaded(s), 0);
+    end();
+    assert.equal(await reloaded(s), 1);
+  });
+
+  // An export opens its question or its warning in a continuation of its own, some microtasks after `store.idle` has resolved.
+  test('a dialog that opens a few microtasks after the work ends holds it', async () => {
+    const s = setup();
+    const end = s.store.busy('export');
+    let dialog;
+    const { idle } = s.store;
+    s.store.idle = (options) => {
+      const done = idle.call(s.store, options);
+      if (options.kinds.includes('export')) {
+        done.then(async () => {
+          for (let i = 0; i < 10; i++) await null;
+          dialog = s.openDialog();
+        });
+      }
+      return done;
+    };
+    s.prompt.reload();
+    await settle();
+    end();
+    assert.equal(await reloaded(s), 0);
+    dialog.remove();
+    assert.equal(await reloaded(s), 1);
+  });
+
+  // Changes on purpose in v1.7.1 (item 5): until now an opened dialog ended the Reload with 'dialog'.
+  test('a dialog opened during the wait: the page reloads when it closes, not before', async () => {
+    const s = setup();
+    s.prompt.outdated();
+    const end = s.store.busy('save');
+    const result = s.prompt.reload();
+    const dialog = s.openDialog();
+    end();
+    assert.equal(await reloaded(s), 0);
+    mock.timers.tick(HOLD_MS * 100);
+    assert.equal(await reloaded(s), 0);
+    dialog.remove();
+    assert.equal(await result, 'reloading');
+    assert.deepEqual(s.reloads, [1]);
+  });
+
+  test('a save begun by the closing dialog is waited for', async () => {
+    const s = setup();
+    const dialog = (s.prompt.taken(), s.openDialog());
+    assert.equal(await reloaded(s), 0);
+    dialog.remove();
+    const end = s.store.busy('save'); // in the same step, as a confirm's caller does
+    assert.equal(await reloaded(s), 0);
+    end();
+    assert.equal(await reloaded(s), 1);
+  });
+
+  test('a busy dialog that closes for a moment and opens again still holds', async () => {
+    const s = setup();
+    const dialog = s.openDialog();
+    dialog.open = false; // dialogs.js opens it again in a later task
+    s.prompt.taken();
+    assert.equal(await reloaded(s), 0);
+    dialog.open = true;
+    dialog.remove();
+    assert.equal(await reloaded(s), 1);
+  });
+
+  describe('the "Update ready" line', () => {
+    test('last in the dialog, a status that goes in empty and gets its text a task later, once; it goes with the dialog', async () => {
+      const s = setup();
+      const dialog = s.openDialog();
+      const seen = [];
+      const insert = dialog.insertBefore.bind(dialog);
+      dialog.insertBefore = (node, ref) => { seen.push(node.textContent); insert(node, ref); };
+      s.prompt.taken();
+      await settle();
+      assert.deepEqual(seen, ['']);
+      assert.deepEqual(s.notes(), [[dialog.id, 'Update ready — reloads when you close this']]);
+      const note = dialog.children.at(-1);
+      assert.equal(note.tagName, 'P');
+      assert.equal(note.getAttribute('role'), 'status');
+      s.list.setAttribute('x', '1'); // any change of the page
+      await settle();
+      assert.equal(s.notes().length, 1);
+      assert.equal(dialog.children.at(-1), note);
+      dialog.remove();
+      assert.equal(await reloaded(s), 1);
+      assert.deepEqual(s.notes(), []);
+    });
+
+    test('a second dialog over the first gets its own; the first keeps its own and holds on', async () => {
+      const s = setup();
+      const first = s.openDialog();
+      s.prompt.taken();
+      await settle();
+      const second = s.openDialog();
+      await settle();
+      assert.deepEqual(s.notes().map(([id]) => id), [first.id, second.id]);
+      second.remove();
+      assert.equal(await reloaded(s), 0);
+      assert.deepEqual(s.notes().map(([id]) => id), [first.id]);
+      first.remove();
+      assert.equal(await reloaded(s), 1);
+    });
+
+    test('with two open at the start only the top one has it; the lower one when it is the top', async () => {
+      const s = setup();
+      const first = s.openDialog();
+      const second = s.openDialog();
+      s.prompt.taken();
+      await settle();
+      assert.deepEqual(s.notes().map(([id]) => id), [second.id]);
+      second.remove();
+      await settle();
+      assert.deepEqual(s.notes().map(([id]) => id), [first.id]);
+    });
+
+    test('not while the work or the download still runs: the update is not ready', async () => {
+      const s = setup({ served: true });
+      s.prompt.outdated();
+      let answer;
+      s.worker.answer = new Promise((resolve) => { answer = resolve; });
+      const end = s.store.busy('save');
+      s.prompt.reload();
+      s.openDialog();
+      await settle();
+      assert.deepEqual(s.notes(), []);
+      answer('plain');
+      await settle();
+      assert.deepEqual(s.notes(), []);
+      end();
+      await settle();
+      assert.equal(s.notes().length, 1);
+    });
+  });
+
+  describe('a dialog that was there at the press', () => {
+    const settings = async (setting = {}) => {
+      const s = setup({ served: true });
+      s.prompt.outdated();
+      const dialog = s.openDialog();
+      let answer;
+      s.worker.answer = new Promise((resolve) => { answer = resolve; });
+      Object.assign(s.worker, setting);
+      const result = s.prompt.reload();
+      await settle();
+      return { ...s, dialog, input: dialog.children[0], answer, result };
+    };
+
+    test('unused, it does not hold: the page reloads under it', async () => {
+      const s = await settings();
+      s.answer('plain');
+      assert.equal(await s.result, 'reloading');
+      assert.deepEqual(s.notes(), []);
+    });
+
+    for (const [type, props] of [['input', {}], ['change', {}], ['pointerdown', {}], ['keydown', { key: 'a' }], ['keydown', { key: 'Enter' }]]) {
+      test(`used during the download (${type}${props.key === undefined ? '' : ` ${props.key}`}): it gets the line, and the page reloads when it closes`, async () => {
+        const s = await settings();
+        s.use(s.input, type, props);
+        s.answer('plain');
+        assert.equal(await reloaded(s), 0);
+        assert.deepEqual(s.notes().map(([id]) => id), [s.dialog.id]);
+        s.dialog.remove();
+        assert.equal(await s.result, 'reloading');
+      });
+    }
+
+    test('Tab, a modifier alone, About\'s own Reload, and a use outside it are no use of it', async () => {
+      const s = await settings();
+      const about = s.doc.createElement('div');
+      about.className = 'about-update';
+      const reload = s.doc.createElement('button');
+      about.append(reload);
+      s.dialog.append(about);
+      for (const key of ['Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta']) s.use(s.input, 'keydown', { key });
+      s.use(reload, 'pointerdown');
+      s.use(reload, 'keydown', { key: 'Enter' });
+      s.use(s.button, 'pointerdown');
+      s.use(s.doc, 'keydown', { key: 'a' }); // the document has no closest()
+      s.answer('plain');
+      assert.equal(await s.result, 'reloading');
+    });
+
+    test('used, and Reload pressed in it again: it is exempt again, its line goes, and the page reloads', async () => {
+      const s = await settings();
+      s.use(s.input);
+      s.answer('plain');
+      assert.equal(await reloaded(s), 0);
+      assert.equal(s.notes().length, 1);
+      assert.equal(s.prompt.reload(), s.result);
+      assert.equal(await s.result, 'reloading');
+      assert.deepEqual(s.notes(), []);
+      assert.deepEqual(s.reloads, [1]);
+    });
+
+    test('used while a toast holds the reload: it holds next', async () => {
+      const s = await settings();
+      const toast = s.showToast({ host: s.dialog, action: true });
+      s.answer('plain');
+      await settle();
+      s.use(s.input);
+      toast.remove();
+      assert.equal(await reloaded(s), 0);
+      assert.equal(s.notes().length, 1);
+    });
+
+    test('a dialog opened from it, or later, holds', async () => {
+      const s = await settings();
+      const confirm = s.openDialog();
+      s.answer('plain');
+      assert.equal(await reloaded(s), 0);
+      assert.deepEqual(s.notes().map(([id]) => id), [confirm.id]);
+      confirm.remove();
+      assert.equal(await s.result, 'reloading');
+    });
+
+    test('is not remembered at the next press', async () => {
+      const s = await settings();
+      s.answer('failed');
+      assert.equal(await s.result, 'failed');
+      s.dialog.remove();
+      s.worker.answer = 'plain';
+      s.prompt.reload();
+      s.doc.body.append(s.dialog);
+      assert.equal(await reloaded(s), 0);
+    });
+  });
+
+  describe('a toast', () => {
+    test('with an Undo after the closing dialog holds; its Undo lands first', async () => {
+      const s = setup();
+      const dialog = s.openDialog();
+      s.prompt.taken();
+      await settle();
+      const saved = s.store.busy('save'); // the confirmed delete
+      dialog.remove();
+      await settle();
+      saved();
+      const toast = s.showToast({ action: true });
+      assert.equal(await reloaded(s), 0);
+      const undone = s.store.busy('save'); // Undo: its write begins, then the toast goes
+      toast.remove();
+      assert.equal(await reloaded(s), 0);
+      undone();
+      assert.equal(await reloaded(s), 1);
+    });
+
+    test('of an error holds, a plain one does not', async () => {
+      const s = setup();
+      const toast = s.showToast({ error: true });
+      s.prompt.taken();
+      assert.equal(await reloaded(s), 0);
+      toast.remove();
+      assert.equal(await reloaded(s), 1);
+      const plain = setup();
+      plain.showToast();
+      plain.prompt.taken();
+      assert.equal(await reloaded(plain), 1);
+    });
+
+    test('kept by a pointer over it: 30 s at most, over all toasts of the path', async () => {
+      const s = setup();
+      const first = s.showToast({ action: true });
+      s.prompt.taken();
+      await settle();
+      mock.timers.tick(20_000);
+      first.remove();
+      s.showToast({ error: true }); // replaced by another
+      assert.equal(await reloaded(s), 0);
+      mock.timers.tick(9_999);
+      assert.equal(await reloaded(s), 0);
+      mock.timers.tick(1);
+      assert.equal(await reloaded(s), 1);
+    });
+  });
+});
+
+describe('taken(): another build was taken for this tab', () => {
+  test('the store is marked first, then the safe path runs without a press; no worker is asked', async () => {
+    const log = [];
+    const s = setup({ log, served: true });
+    const append = s.box.insertBefore.bind(s.box);
+    s.box.insertBefore = (node, ref) => { log.push('page'); append(node, ref); };
+    s.prompt.taken();
+    assert.equal(log[0], 'mark');
+    assert.equal(s.store.outdated, true);
+    await settle();
+    assert.deepEqual(s.reloads, [1]);
+    assert.equal(s.updates.checks, 0);
+    assert.deepEqual(s.worker.calls, []);
+  });
+
+  test('nobody pressed: a dialog that is open holds, used or not; Reload pressed in it lets it go', async () => {
+    const s = setup();
+    s.openDialog();
+    s.prompt.taken();
+    await settle();
+    assert.deepEqual(s.reloads, []);
+    s.prompt.reload();
+    await settle();
+    assert.deepEqual(s.reloads, [1]);
+  });
+
+  test('after ✕, with an import running: the text shows all the same', async () => {
+    const s = setup({ served: true });
+    s.prompt.outdated();
+    s.later().click();
+    s.store.busy('import');
+    s.prompt.taken();
+    assert.equal(s.text(), 'Reloading when the import is finished…');
+    assert.equal(s.buttons().length, 0);
+  });
+
+  for (const [name, setting] of [['`failed`', { answer: 'failed' }], ['a takeover that fails', { answer: 'waiting', over: false }]]) {
+    test(`during a Reload that then ends in ${name}: one reload, and no failure is shown`, async () => {
+      const s = setup({ served: true });
+      s.prompt.outdated();
+      let go;
+      const gate = new Promise((resolve) => { go = resolve; });
+      s.worker.answer = gate.then(() => setting.answer);
+      s.worker.over = setting.over;
+      const result = s.prompt.reload();
+      await settle();
+      s.prompt.taken();
+      await settle();
+      assert.deepEqual(s.reloads, [], 'remembered: the running one goes on');
+      go();
+      assert.equal(await result, 'reloading');
+      await settle();
+      assert.deepEqual(s.reloads, [1]);
+      assert.deepEqual(s.steps, [UPDATE_WORDS.getting, UPDATE_WORDS.waiting]);
+    });
+  }
+
+  test('twice, or during the safe path: one reload', async () => {
+    const s = setup();
+    const end = s.store.busy('save');
+    s.prompt.taken();
+    s.prompt.taken();
+    s.prompt.reload();
+    await settle();
+    end();
+    await settle();
+    s.prompt.taken();
+    await settle();
+    assert.deepEqual(s.reloads, [1]);
+  });
+
+  test('in a tab no worker serves that is offline: it says so, and does not try for ever', async () => {
+    const s = setup();
+    const end = s.store.busy('save');
+    s.prompt.taken();
+    s.prompt.taken(); // remembered
+    online = false;
+    await settle();
+    end();
+    await settle();
+    assert.deepEqual(s.reloads, []);
+    assert.equal(s.text(), UPDATE_WORDS.offline);
+    assert.equal(s.buttons().length, 2);
+  });
+});
+
+describe('reloadFromNotice()', () => {
+  test('in a tab no worker serves: the plain reload, at once', async () => {
+    const s = setup();
+    assert.equal(await s.prompt.reloadFromNotice(), 'reloading');
+    assert.deepEqual(s.reloads, [1]);
+    assert.deepEqual(s.steps, []);
+    assert.equal(s.store.outdated, false);
+  });
+
+  test('in a served tab that turns out outdated: as Reload, the text at the press', async () => {
+    const s = setup({ served: true });
+    s.worker.answer = 'waiting';
+    const result = s.prompt.reloadFromNotice();
+    assert.equal(s.text(), UPDATE_WORDS.getting);
+    assert.equal(await result, 'reloading');
+    assert.equal(s.updates.checks, 1);
+    assert.deepEqual(s.worker.calls.map(([name]) => name), ['ready', 'takeOver']);
+    assert.deepEqual(s.reloads, [1]);
+  });
+
+  test('in a served tab that is not outdated: no worker is asked, and the page reloads, but not over what came during the check', async () => {
+    const s = setup({ served: true });
+    s.updates.next = 'same';
+    const result = s.prompt.reloadFromNotice();
+    const dialog = s.openDialog();
+    await settle();
+    assert.deepEqual(s.reloads, []);
+    dialog.remove();
+    assert.equal(await result, 'reloading');
+    assert.deepEqual(s.worker.calls, []);
+    assert.equal(s.store.outdated, false);
+  });
+
+  test('after ✕, failing: the sentence shows with the buttons', async () => {
+    const s = setup({ served: true });
+    s.prompt.outdated();
+    s.later().click();
+    s.worker.answer = 'failed';
+    assert.equal(await s.prompt.reloadFromNotice(), 'failed');
+    assert.equal(s.text(), UPDATE_WORDS.notDownloaded);
+    assert.equal(s.buttons().length, 2);
+  });
+
+  test('during a running Reload it is that one', async () => {
+    const s = setup({ served: true });
+    s.worker.answer = new Promise(() => {});
+    const first = s.prompt.reload();
+    assert.equal(s.prompt.reloadFromNotice(), first);
+    await settle();
+    assert.equal(s.updates.checks, 1);
   });
 });
 
@@ -516,8 +1084,8 @@ describe('the live region: read out once', () => {
   });
 
   for (const [name, block] of [
-    ['a toast', (s) => { const t = s.doc.createElement('div'); s.toasts.append(t); return () => t.remove(); }],
-    ['a dialog', (s) => { const d = s.openDialog(); return () => { d.open = false; }; }],
+    ['a toast', (s) => { const t = s.showToast(); return () => t.remove(); }],
+    ['a dialog', (s) => { const d = s.openDialog(); return () => d.remove(); }],
     ['a hidden page', (s) => { s.doc.visibilityState = 'hidden'; return () => { s.doc.visibilityState = 'visible'; }; }],
   ]) {
     test(`with ${name} at the show it stays polite; the next verdict that finds the page clear says it again, then off`, () => {
@@ -586,8 +1154,8 @@ describe('checks that keep failing', () => {
   });
 
   for (const [name, block] of [
-    ['a toast shows', (s) => { const x = s.doc.createElement('div'); s.toasts.append(x); return () => x.remove(); }],
-    ['a dialog is open', (s) => { const d = s.openDialog(); return () => { d.open = false; }; }],
+    ['a toast shows', (s) => { const t = s.showToast(); return () => t.remove(); }],
+    ['a dialog is open', (s) => { const d = s.openDialog(); return () => d.remove(); }],
     ['the page is hidden', (s) => { s.doc.visibilityState = 'hidden'; return () => { s.doc.visibilityState = 'visible'; }; }],
   ]) {
     test(`held back while ${name}; said at the next failed check after`, () => {
@@ -613,7 +1181,8 @@ describe('checks that keep failing', () => {
     const s = setup();
     s.prompt.outdated();
     s.prompt.dispose();
-    assert.equal(s.updates.listeners.size, 0);
+    assert.equal(s.updates.listeners.size, 1, 'main.js\' own stays');
+    assert.equal([...s.listeners.values()].flat().length, 0);
     mock.timers.tick(QUIET_MS);
     assert.equal(s.live(), 'polite');
   });
@@ -644,11 +1213,13 @@ describe('updateText', () => {
 describe('arguments', () => {
   test('a wrong argument is a TypeError naming it', () => {
     const p = page();
-    const good = { updates: fakeUpdates(), store: fakeStore(), reloadPage: () => {} };
+    const good = { updates: fakeUpdates(), store: fakeStore(), worker: fakeWorker(), reloadPage: () => {} };
     assert.throws(() => createUpdatePrompt(null, good), /createUpdatePrompt: doc/);
     assert.throws(() => createUpdatePrompt(p.doc), /createUpdatePrompt: options/);
     assert.throws(() => createUpdatePrompt(p.doc, { ...good, updates: {} }), /createUpdatePrompt: updates/);
     assert.throws(() => createUpdatePrompt(p.doc, { ...good, store: {} }), /createUpdatePrompt: store/);
+    assert.throws(() => createUpdatePrompt(p.doc, { ...good, worker: { ready: () => {} } }), /createUpdatePrompt: worker/);
+    assert.throws(() => createUpdatePrompt(p.doc, { ...good, updates: { ...good.updates, check: undefined } }), /createUpdatePrompt: updates/);
     assert.throws(() => createUpdatePrompt(p.doc, { ...good, reloadPage: null }), /createUpdatePrompt: reloadPage/);
     p.box.remove();
     assert.throws(() => createUpdatePrompt(p.doc, good), /createUpdatePrompt: the page has no #update-prompt/);

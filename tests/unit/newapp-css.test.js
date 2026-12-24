@@ -1936,7 +1936,7 @@ function selectCssProblems({ list, header, overlays, layout }) {
   // Changes on purpose in v1.7.0 (item 5): the update prompt rides above the bar as the toast does, and its room adds to the bar's.
   const want = ['overlays.css: body.selecting .toast', 'layout.css: body.selecting .app-footer', 'layout.css: :root', 'overlays.css: body.selecting .update-prompt',
     'layout.css: :root:has(#update-prompt:not(:empty))', 'layout.css: :root:has(#update-prompt:not(:empty)) body.selecting .app-footer',
-    'layout.css: :root:has(#update-prompt.is-offline:not(:empty))', 'layout.css: :root:has(#update-prompt.is-offline:not(:empty)) body.selecting .app-footer'];
+    'layout.css: :root:has(#update-prompt.is-long:not(:empty))', 'layout.css: :root:has(#update-prompt.is-long:not(:empty)) body.selecting .app-footer'];
   if (users.slice().sort().join('|') !== want.slice().sort().join('|')) out.push(`--bulk-room is used by ${users.join(' and ') || 'nobody'}, not by ${want.join(', ')}`);
   return out;
 }
@@ -2792,7 +2792,7 @@ describe('the theme editor judge, on planted sheets (it can fail)', () => {
 // ---------- v1.7.0: the update prompt and its room (item 5) ----------
 
 const HAS_PROMPT = ':root:has(#update-prompt:not(:empty))';
-const HAS_OFFLINE = ':root:has(#update-prompt.is-offline:not(:empty))';
+const HAS_LONG = ':root:has(#update-prompt.is-long:not(:empty))';
 
 /** The problems of the prompt's rules in overlays.css and of its room in layout.css: [] when all hold. */
 function promptCssProblems({ overlays, layout }) {
@@ -2815,12 +2815,31 @@ function promptCssProblems({ overlays, layout }) {
   need(layout, HAS_PROMPT, ['scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px)']);
   need(layout, `${HAS_PROMPT} .app-footer`, ['padding-bottom: 112px']);
   need(layout, `${HAS_PROMPT} body.selecting .app-footer`, ['padding-bottom: calc(var(--bulk-room, 112px) + 88px)']);
-  // the offline sentence is a line longer on a phone
-  need(layout, HAS_OFFLINE, ['scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px)']);
-  need(layout, `${HAS_OFFLINE} .app-footer`, ['padding-bottom: 136px']);
-  need(layout, `${HAS_OFFLINE} body.selecting .app-footer`, ['padding-bottom: calc(var(--bulk-room, 112px) + 112px)']);
+  // Changes on purpose in v1.7.1 (item 5): the offline sentence and the one of a failed download are a line longer on a phone: `is-long`, not `is-offline`
+  need(layout, HAS_LONG, ['scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px)']);
+  need(layout, `${HAS_LONG} .app-footer`, ['padding-bottom: 136px']);
+  need(layout, `${HAS_LONG} body.selecting .app-footer`, ['padding-bottom: calc(var(--bulk-room, 112px) + 112px)']);
   return out;
 }
+
+describe('the "Update ready" line in a dialog (v1.7.1, item 5)', () => {
+  const problems = (css) => {
+    const bodies = positionedRules(css).filter((r) => r.selectors.join(', ') === '.update-note').map((r) => r.body);
+    if (bodies.length !== 1) return [`${bodies.length} rules`];
+    const has = bodies[0].split(';').map(squash);
+    const out = ['flex: none', 'margin: 0', 'color: var(--muted)', 'text-align: center'].filter((d) => !has.includes(d)).map((d) => `lacks ${d}`);
+    if (/position|display|z-index/.test(bodies[0])) out.push('out of the flow');
+    return out;
+  };
+
+  test('overlays.css keeps it in the dialog\'s flow, whole, never over Save; empty it takes no padding', () => {
+    const css = readSheet('overlays.css');
+    assert.deepEqual(problems(css), []);
+    assert.ok(positionedRules(css).some((r) => r.selectors.includes('.update-note:empty') && squash(r.body).includes('padding: 0')));
+    assert.deepEqual(problems(css.replace('.update-note {', '.update-note {\n  position: fixed;')), ['out of the flow']);
+    assert.deepEqual(problems(css.replace('.update-note {\n  flex: none;', '.update-note {')), ['lacks flex: none']);
+  });
+});
 
 describe('About\'s answer for a screen reader (v1.7.0)', () => {
   test('settings.css hides .about-answer from sight only', () => {
@@ -2854,9 +2873,9 @@ describe('the update prompt\'s looks and room (v1.7.0, item 5)', () => {
       [plant('layout', 'scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px);', ''), `${HAS_PROMPT} lacks scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px)`],
       [plant('layout', 'padding-bottom: 112px;', 'padding-bottom: 60px;'), `${HAS_PROMPT} .app-footer lacks padding-bottom: 112px`],
       [plant('layout', 'padding-bottom: calc(var(--bulk-room, 112px) + 88px);', 'padding-bottom: 112px;'), `${HAS_PROMPT} body.selecting .app-footer lacks padding-bottom: calc(var(--bulk-room, 112px) + 88px)`],
-      [plant('layout', 'padding-bottom: 136px;', 'padding-bottom: 112px;'), `${HAS_OFFLINE} .app-footer lacks padding-bottom: 136px`],
-      [plant('layout', 'scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px);', ''), `${HAS_OFFLINE} lacks scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px)`],
-      [plant('layout', 'padding-bottom: calc(var(--bulk-room, 112px) + 112px);', 'padding-bottom: 112px;'), `${HAS_OFFLINE} body.selecting .app-footer lacks padding-bottom: calc(var(--bulk-room, 112px) + 112px)`],
+      [plant('layout', 'padding-bottom: 136px;', 'padding-bottom: 112px;'), `${HAS_LONG} .app-footer lacks padding-bottom: 136px`],
+      [plant('layout', 'scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px);', ''), `${HAS_LONG} lacks scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px)`],
+      [plant('layout', 'padding-bottom: calc(var(--bulk-room, 112px) + 112px);', 'padding-bottom: 112px;'), `${HAS_LONG} body.selecting .app-footer lacks padding-bottom: calc(var(--bulk-room, 112px) + 112px)`],
     ];
     for (const [sheets, problem] of cases) assert.ok(promptCssProblems(sheets).includes(problem), `${problem}: ${JSON.stringify(promptCssProblems(sheets))}`);
   });

@@ -3,7 +3,7 @@
 
 import { expect } from '@playwright/test';
 import { REAL_URL } from '../../helpers/urls.js';
-import { waitBooted } from '../app/support.js';
+import { storeIdle, waitBooted } from '../app/support.js';
 
 /** One stored task. */
 export const item = (id, title, extra = {}) => ({ id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra });
@@ -49,4 +49,32 @@ export async function openControlled(page) {
   expect(await waitBooted(page)).toBe('ready');
   expect((await workerOf(page)).controlled).toBe(true);
   await expect.poll(() => verdictOf(page), 'the check answered').not.toBeNull();
+}
+
+/** The navigations of the page's main frame from now on. */
+export function navigationsOf(page) {
+  const seen = [];
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) seen.push(request.url());
+  });
+  return seen;
+}
+
+/**
+ * The tab looks at the server as it does when the user comes back to it: past the minute between two looks, then a `focus`. The page needs `clock.install()`
+ * before its first load. That clock drives worker.js' deadlines too, so call it only while no check, no question to a worker and no takeover is pending; and
+ * wait afterwards for what the case expects (`waitWaiting`, or the prompt's sentence). No tab is reloaded or opened between the deploy and that moment: a
+ * reload makes the browser look at `/sw.js` by itself, so the test would not show that the app asked.
+ */
+export async function seeDeploy(page) {
+  await storeIdle(page);
+  const before = await lastAt(page);
+  await page.clock.runFor(61_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => lastAt(page), 'the focus check answered').toBeGreaterThan(before);
+}
+
+/** Wait until a new worker waits beside the active one. */
+export async function waitWaiting(page) {
+  await expect.poll(async () => (await workerOf(page)).waiting, 'a new worker waits').toBe('installed');
 }

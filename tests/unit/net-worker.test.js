@@ -393,6 +393,15 @@ describe('retiring', () => {
     assert.deepEqual([...w.names], ['other']);
   });
 
+  test('after killSW this page registers no more, though its unregister() rejected and another tab\'s did not', async () => {
+    const w = world({ reg: servedReg() });
+    w.reg.onUnregister = async () => { throw new Error('no'); };
+    await w.worker.heard(kill());
+    w.reg = null;
+    await w.worker.heard(same());
+    assert.equal(w.registered.length, 0);
+  });
+
   test('another build on the server and a 404 for /sw.js: retired, with no look at / and no update', async () => {
     const w = world({ reg: servedReg(), status: { '/sw.js': 404 } });
     await w.worker.heard(different());
