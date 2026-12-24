@@ -679,6 +679,8 @@ const PREVIEW_FILES = [
   'src/ui/rail-model.js', 'src/ui/rail.js',
   // v1.6.0: the theme editor's draft, its writer, its words, the editor and the shadow picker (skipped while missing)
   'src/theme/draft.js', 'src/theme/library.js', 'src/ui/settings/theme-model.js', 'src/ui/settings/theme-editor.js', 'src/ui/settings/shadow-picker.js',
+  // v1.6.1: the theme's color functions, moved out of engine.js
+  'src/theme/color.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1927,6 +1929,19 @@ describe('the seen keys and the v1.3.3 files are in the rules (skeleton)', () =>
     assert.deepEqual(plant('local.set("mp.lastSeenVersion", v);', FIRSTLOAD), [FIRSTLOAD]);
     assert.deepEqual(plant("const a = local.get(KEYS.welcomed); const b = local.get('mp.lastSeenVersion');", FIRSTLOAD), []);
     assert.deepEqual(plant("local.set('mp.welcomedX', x); local.set(KEYS.lastSeenVersions, y);", FIRSTLOAD), []);
+  });
+
+  test('PREVIEW_FILES holds src/theme/color.js (v1.6.1), which exists; a planted one that names a storage API is found', () => {
+    assert.ok(PREVIEW_FILES.includes('src/theme/color.js'));
+    assert.ok(fs.existsSync(fileURLToPath(new URL('../../src/theme/color.js', import.meta.url))));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src/theme'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/theme/color.js'), '// reads localStorage\n');
+      assert.deepEqual(previewFileStorageWords(root), [{ file: 'src/theme/color.js', text: 'localStorage' }]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('PREVIEW_FILES holds every new src/ file of v1.3.3 (skipped while missing); a planted one that names a storage API is found', () => {
