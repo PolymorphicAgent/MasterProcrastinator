@@ -2729,7 +2729,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
   - **Smaller images (S6):** the 697 KB logo becomes 140 / 280 px versions, and the 206 KB favicon a small set.
   - The manifest and the icons join the allowlist, the Dockerfile and `.dockerignore` in one commit (v1.1.5).
 - [ ] **v1.7.1 — Service worker** ★ (S2)
-  - **Status (2026-12-24 22:31 UTC):** planned (no owner question, nine told fills); on `v1.7.1-sw` Parts 1 to 4 are done (sw.js and the precache list, live stamped files in dev, the page side and its reloads, the deploy checks and texts); Part 5 (e2e) is running, then Integrate.
+  - **Status (2026-12-24 23:31 UTC):** planned (no owner question, nine told fills); on `v1.7.1-sw` Parts 1 to 5 are done (sw.js and the precache list, live stamped files in dev, the page side and its reloads, the deploy checks and texts, e2e); the full test run (Integrate) is running, then review.
   - **`sw.js`**, registered through the `mp-sw` Trusted Types policy with `updateViaCache: 'none'`:
     - **Atomic precache.** The whole app (HTML, modules, styles, vendor, images) is precached into a cache named after
       the version and build hash (`npm run stamp`). Install fetches every file with `?b=<build>` and
