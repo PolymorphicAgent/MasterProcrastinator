@@ -2649,7 +2649,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - A drag or "Move to date…" of an item whose inline files haven't moved (§4.4) is refused: the chip goes back to its
     day, and a toast gives the reason.
 - [ ] **v1.5.3 — F3 rail**
-  - **Status (2026-12-24 02:54 UTC):** built on `v1.5.3-rail` (unit 6102, server 501, e2e 4802 passed with 4 load-class failures that pass alone, matrix 1080 PNGs); in review.
+  - **Status (2026-12-24 03:01 UTC):** reviewed (five minor findings: the focus after a resize below 1200 px with a dialog open, a hidden focus ring, a tall rail under the header at the page end, two test gaps; no fix loop, fixed in Finalize); finalizing (stamp 1.5.3, matrix 1080).
   - At 1200 px and wider (A11, U9):
     - Upcoming events (the next 7 days);
     - the mini week strip, whose days open Calendar › Week on that day.
