@@ -172,7 +172,8 @@ export function themeView(raw) {
 /**
  * The theme an import stores: a new plain object with every own key of `raw` in order (the reserved keys never copied), the
  * invalid values left out (see the header), unknown top-level fields kept as parsed, `isPreset: false`, a `name` that is not a string, is
- * over 200 characters or is empty after `trim()` replaced by 'Imported theme' in its place. `null` when `raw`
+ * over 200 characters or is empty after `trim()` replaced by 'Imported theme' in its place. A theme without `vars` gets an empty one, as its
+ * last key: classic reads `theme.vars['--bg']` of every stored theme at each load and throws without it (v1.6.0, B39). `null` when `raw`
  * isn't an object or has no valid `id`.
  */
 export function cleanImportedTheme(raw) {
@@ -211,5 +212,6 @@ export function cleanImportedTheme(raw) {
   }
   if (!hasName) defineData(out, 'name', FALLBACK_NAME);
   if (!hasPreset) defineData(out, 'isPreset', false);
+  if (!Object.hasOwn(out, 'vars')) defineData(out, 'vars', {});
   return out;
 }
