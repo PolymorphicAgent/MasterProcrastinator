@@ -2668,10 +2668,9 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
 ∥ v1.5. v1.6 owns `src/theme/` (including `usercolor.js`), `src/ui/settings/appearance.js` and `styles/tokens.css`.
 v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
 
-- [ ] **v1.6.0 — Theme editor** ★ (O1, R5). The first new-app UI that saves, overwrites and deletes entries in the
+- [x] **v1.6.0 — Theme editor** ★ (O1, R5). The first new-app UI that saves, overwrites and deletes entries in the
   shared `hw.mp_custom_themes_v1` while `/v1/` tabs may be open, so it gets the Opus review and the data safety and
   classic coexistence dimension. The classic e2e cases below are acceptance criteria.
-  - **Status (2026-12-24 03:18 UTC):** planning (3 maps, an Opus brief, 3 Opus lenses with verifiers, the revise).
   - All 11 variables, the particle color, the opacity slider, the shadow-direction picker (the math from
     `shadowPicker.js`) and the shadow color. The shadow is saved in the theme's top-level `shadow` field (B12, §4.7).
   - Live preview; Save as custom (✦ tiles, deleted with Undo); Reset.
