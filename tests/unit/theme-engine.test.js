@@ -961,8 +961,8 @@ describe('Force Dark: applyTheme and swatchesOf', () => {
     assert.equal(midnight.style.get('--day-ring'), '#a682f1');
   });
 
-  test('a variable a custom theme lacks counts as Midnight\'s; a pale --primary-500 is scaled, with forced black on it and a black knob', () => {
-    const [bare, pale] = customThemesOf([custom('bare', {}), custom('pale', { '--primary-500': '#fde68a' })]);
+  test('a variable a custom theme lacks counts as Midnight\'s; a pale --primary-500 is scaled, with forced black on it and a black knob; pale accent and muted fills too', () => {
+    const [bare, pale] = customThemesOf([custom('bare', {}), custom('pale', { '--primary-500': '#fde68a', '--accent': '#fef9c3', '--muted': '#fef9c3' })]);
     const a = fakeDoc();
     applyTheme(a.doc, bare, true);
     const want = Object.fromEntries([...Object.keys(MIDNIGHT.vars)].filter((n) => ['--text', '--link', '--muted', '--accent', '--primary', '--primary-500'].includes(n)).map((n) => [n, MIDNIGHT.vars[n]]));
@@ -975,6 +975,10 @@ describe('Force Dark: applyTheme and swatchesOf', () => {
     assert.notEqual(b.style.get('--primary-500'), '#fde68a');
     assert.equal(b.style.get('--on-primary-500'), '#00fa00');
     assert.equal(b.style.get('--knob-on'), TEXT.black);
+    // accent and muted are fills as well as text: a pale one is scaled as a background too, and only while forcing
+    for (const name of ['--accent', '--muted']) assert.equal(b.style.get(name), '#d5d0a3', name);
+    applyTheme(b.doc, pale, false);
+    for (const name of ['--accent', '--muted']) assert.equal(b.style.get(name), '#fef9c3', name);
   });
 
   test("swatchesOf while forcing is each color as a background: a light theme's tile stays light", () => {
@@ -1055,6 +1059,15 @@ describe('Force Dark: the fallback', () => {
     world.data.set(KEYS.settings, json({ lastDarkTheme: 'cyberpunk' }));
     win.state.forced = true;
     win.fire('focus');
+    assert.equal(shownId(engine), 'cyberpunk');
+    assert.deepEqual(world.writes, []);
+  });
+
+  test('a remembered theme another tab changes while the page is forced is read again at that event\'s refresh', () => {
+    const { engine, world } = rig({ stored: remembering('soft-light', 'ocean-depths'), forced: true });
+    assert.equal(shownId(engine), 'ocean-depths');
+    world.data.set(KEYS.settings, json({ lastDarkTheme: 'cyberpunk' }));
+    world.emit({ key: KEYS.settings });
     assert.equal(shownId(engine), 'cyberpunk');
     assert.deepEqual(world.writes, []);
   });
