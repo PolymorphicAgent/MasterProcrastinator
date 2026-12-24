@@ -121,6 +121,7 @@ export function createUpdatePrompt(doc, options) {
     heard = clear();
     if (!box.contains(message)) box.append(message);
     message.textContent = text;
+    box.classList.toggle('is-offline', text === UPDATE_WORDS.offline); // a line longer on a phone: the page keeps more room (styles/layout.css)
     if (buttons) {
       if (!box.contains(reloadButton)) box.append(reloadButton, later);
     } else {

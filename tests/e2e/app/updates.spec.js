@@ -15,7 +15,7 @@
 //   UP4   any verdict but `same` marks the tab; the tick makes no check
 //   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file)
 //   UP5b  the same, and classic then deletes the file
-//   UP6   no scroll padding; no footer room; the toast doesn't hide the prompt; the prompt moves into an open dialog; ✕ doesn't give the focus back
+//   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; the prompt moves into an open dialog; ✕ doesn't give the focus back
 //   UP7   `store.idle` not awaited
 //   UP7b  no look for a dialog after the wait; no offline refusal
 //   UP8   the About head built only when the texts load; an `offline` verdict counted as a failure; the toast shown over another one
@@ -554,6 +554,16 @@ test('UP6. the prompt keeps out of the way of a toast, a dialog, the bulk bar, n
   expect((await tabToPrompt(page)).covered, 'select mode: no focused control is under the prompt').toEqual([]);
   await footerClear(page, 'select mode');
   await selectMode(page, false);
+
+  // the offline sentence takes a third line: the footer still ends above it, also in select mode
+  await context.setOffline(true);
+  await reloadButton(page).click();
+  await expect(promptText(page)).toHaveText(UPDATE_WORDS.offline);
+  await footerClear(page, 'the offline sentence');
+  await selectMode(page);
+  await footerClear(page, 'the offline sentence in select mode');
+  await selectMode(page, false);
+  await context.setOffline(false);
 
   // by keyboard: ✕ hides it and the focus goes back into the page
   await tabToPrompt(page);

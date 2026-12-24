@@ -310,9 +310,11 @@ describe('reload()', () => {
     assert.equal(s.text(), "This device is offline. Reload when it's connected again.");
     assert.equal(s.buttons().length, 2);
     assert.equal(s.doc.activeElement, s.reload(), 'the pressed button keeps the focus');
+    assert.equal(s.box.classList.contains('is-offline'), true, 'the longer sentence is marked, for the room under it');
     online = true;
     s.prompt.outdated();
     assert.equal(s.text(), UPDATE_WORDS.available);
+    assert.equal(s.box.classList.contains('is-offline'), false);
   });
 
   test('offline after the wait: no reload', async () => {

@@ -118,6 +118,19 @@ body.selecting .app-footer {
   padding-bottom: calc(var(--bulk-room, 112px) + 88px);
 }
 
+/* The offline sentence takes the prompt to three lines on a phone (101.5 px): 24 px more while it shows. */
+:root:has(#update-prompt.is-offline:not(:empty)) {
+  scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px);
+}
+
+:root:has(#update-prompt.is-offline:not(:empty)) .app-footer {
+  padding-bottom: 136px;
+}
+
+:root:has(#update-prompt.is-offline:not(:empty)) body.selecting .app-footer {
+  padding-bottom: calc(var(--bulk-room, 112px) + 112px);
+}
+
 .app-footer a {
   color: var(--link);
   text-decoration: none;
