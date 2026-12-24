@@ -244,6 +244,67 @@ h3.sec-title {
   color: var(--accent);
 }
 
+/* The theme editor's shadow direction picker (v1.6.0, item 7; ui/settings/shadow-picker.js). A departure from F3 for contrast: the line, the arrowhead
+   and the center are --text and the circle's edge is --muted (F3's --primary is 2.32:1 on --surface in Midnight, its --border edge at most 1.71:1 in
+   nine presets). The dot stays --accent. The focus ring is base.css'. */
+.shadow-picker {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+  font-size: 13px;
+}
+
+/* The circle alone takes a finger's swipe: beside it, the panel still scrolls. */
+.shp-svg {
+  width: 140px;
+  height: 140px;
+  touch-action: none;
+  cursor: crosshair;
+  border-radius: 50%;
+}
+
+.shp-circle {
+  fill: var(--surface);
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+
+.shp-center,
+.shp-arrow {
+  fill: var(--text);
+}
+
+.shp-line {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.shp-dot {
+  fill: var(--accent);
+  cursor: grab;
+}
+
+.shp-value {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The words again, for a screen reader after an arrow key: visually hidden, still in the accessibility tree (the shell's .app-status rule). */
+.shp-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* About. */
 .about-head {
   display: flex;
@@ -383,7 +444,8 @@ h3.sec-title {
   }
 }
 
-/* Forced colors: the swatches keep their colors, and the selected tab stays marked where the tint is forced away and every transparent border is repainted. */
+/* Forced colors: the swatches keep their colors, and the selected tab stays marked where the tint is forced away and every transparent border is repainted.
+   The shadow picker's svg is not forced by itself, so it names system colors. */
 @media (forced-colors: active) {
   .sw4 {
     forced-color-adjust: none;
@@ -395,6 +457,28 @@ h3.sec-title {
 
   .stabs [role="tab"][aria-selected="true"] {
     border-left-color: Highlight;
+  }
+
+  .shp-circle {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .shp-line {
+    stroke: CanvasText;
+  }
+
+  .shp-center,
+  .shp-arrow {
+    fill: CanvasText;
+  }
+
+  .shp-dot {
+    fill: Highlight;
+  }
+
+  .shp-svg:focus-visible {
+    outline-color: Highlight;
   }
 }
 

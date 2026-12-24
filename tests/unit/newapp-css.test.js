@@ -44,6 +44,8 @@
 // Changes on purpose in v1.4.4 (item 11): settings.css holds the row of General's default color and icon; `defaultsCssProblems` asserts that it wraps at 320 px.
 // Changes on purpose in v1.5.0 (item 6): styles/ holds twelve sheets (`calendar.css`, linked after `task.css`: the calendar's panel, grid, chips, notes and the
 // phone's dots); `calendarCssProblems` below asserts it, on planted sheets too.
+// Changes on purpose in v1.6.0 (item 7): settings.css holds the theme editor's shadow picker (the 140 px circle, the only `touch-action: none` of the sheet,
+// its tokens, the visually hidden status and the forced-colors rules); `pickerCssProblems` below asserts it, on planted sheets too.
 // Changes on purpose in v1.5.0 (item 7): header.css keeps the title's width (`min-width: 116px`, `margin: 0`), puts the switch at the left (`.b-toolbar .seg`) and gives
 // the tools a row from 640 px down (the 480 px title row is gone); layout.css shows and hides by `#app[data-view]` alone and widens only #calendar (`--wide`);
 // `switchCssProblems` below asserts them, on planted sheets too.
@@ -2592,5 +2594,96 @@ describe('the rail sheet\'s looks (v1.5.3, item 4)', () => {
       const problems = railLookProblems(css);
       for (const re of res) assert.ok(problems.some((p) => re.test(p)), `${re}: ${JSON.stringify(problems)}`);
     }
+  });
+});
+
+// ---------- v1.6.0: the theme editor's shadow picker ----------
+
+/** What item 7 fixes in settings.css for the shadow direction picker: [] when all hold. `css` has its comments removed. */
+function pickerCssProblems(css) {
+  const out = [];
+  const forcedBlocks = mediaBlocks(css, '(forced-colors: active)').filter((b) => b.includes('.shp-'));
+  let main = css;
+  for (const b of forcedBlocks) main = main.replace(b, '');
+  const rules = rulesOf(main);
+  const need = (list, selector, decls, where = '') => {
+    const body = list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!`; ${body}`.includes(`; ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  need(rules, '.shadow-picker', ['position: relative', 'min-width: 0']);
+  need(rules, '.shp-svg', ['width: 140px', 'height: 140px', 'touch-action: none']);
+  need(rules, '.shp-circle', ['fill: var(--surface)', 'stroke: var(--muted)', 'stroke-width: 2']);
+  need(rules, '.shp-center, .shp-arrow', ['fill: var(--text)']);
+  need(rules, '.shp-line', ['stroke: var(--text)', 'stroke-width: 2']);
+  need(rules, '.shp-dot', ['fill: var(--accent)']);
+  need(rules, '.shp-status', ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip-path: inset(50%)', 'white-space: nowrap']);
+  for (const r of rulesOf(css)) {
+    if (/touch-action\s*:/.test(r.body) && squash(r.selector) !== '.shp-svg') out.push(`touch-action in ${squash(r.selector)}`);
+    if (/\.shp-status/.test(r.selector) && /display\s*:\s*none|visibility\s*:\s*hidden/.test(r.body)) out.push('the status is taken out of the accessibility tree');
+    if (/\.shp-svg:focus/.test(r.selector) && /outline\s*:\s*(none|0)/.test(r.body)) out.push('the focus ring of the circle is removed');
+  }
+  if (forcedBlocks.length !== 1) out.push('the forced-colors rules of the picker are missing or repeated');
+  else {
+    const forced = rulesOf(forcedBlocks[0]);
+    need(forced, '.shp-circle', ['fill: Canvas', 'stroke: CanvasText'], 'forced colors: ');
+    need(forced, '.shp-line', ['stroke: CanvasText'], 'forced colors: ');
+    need(forced, '.shp-center, .shp-arrow', ['fill: CanvasText'], 'forced colors: ');
+    need(forced, '.shp-dot', ['fill: Highlight'], 'forced colors: ');
+    need(forced, '.shp-svg:focus-visible', ['outline-color: Highlight'], 'forced colors: ');
+  }
+  return out;
+}
+
+describe("the theme editor's shadow picker (v1.6.0, item 7)", () => {
+  const css = readSheet('settings.css');
+
+  test('settings.css holds the 140px circle, its tokens, the hidden status and the forced colors', () => {
+    assert.deepEqual(pickerCssProblems(css), []);
+  });
+
+  test('every class the sheet styles for the picker is one the module sets, and the other way round', () => {
+    const module = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/settings/shadow-picker.js'), 'utf8');
+    const styled = [...new Set([...css.matchAll(/\.(shp-[a-z]+|shadow-picker)\b/g)].map((m) => m[1]))].sort();
+    const set = [...new Set([...module.matchAll(/(?:class: |html\('[a-z]+', )'(shp-[a-z]+|shadow-picker)'/g)].map((m) => m[1]))].sort();
+    assert.deepEqual(styled, set);
+    assert.equal(set.length, 9);
+  });
+});
+
+describe('the shadow picker judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('settings.css');
+  const swap = (from, to) => {
+    const out = good.replace(from, to);
+    assert.notEqual(out, good, from);
+    return out;
+  };
+
+  test('each planted fault is named', () => {
+    const cases = [
+      [swap('  touch-action: none;\n  cursor: crosshair;', '  cursor: crosshair;'), '.shp-svg lacks touch-action: none'],
+      [swap('  width: 140px;\n  height: 140px;', '  width: 132px;\n  height: 132px;'), '.shp-svg lacks width: 140px'],
+      [`${good}\n.shadow-picker { touch-action: none; }`, 'touch-action in .shadow-picker'],
+      [swap('  stroke: var(--text);\n  stroke-width: 2;', '  stroke: var(--primary);\n  stroke-width: 2;'), '.shp-line lacks stroke: var(--text)'],
+      [swap('  stroke: var(--muted);', '  stroke: var(--border);'), '.shp-circle lacks stroke: var(--muted)'],
+      [swap('.shp-center,\n.shp-arrow {\n  fill: var(--text);', '.shp-center,\n.shp-arrow {\n  fill: var(--primary);'), '.shp-center, .shp-arrow lacks fill: var(--text)'],
+      [swap('  fill: var(--accent);\n  cursor: grab;', '  fill: var(--primary);\n  cursor: grab;'), '.shp-dot lacks fill: var(--accent)'],
+      [swap('  clip-path: inset(50%);', '  display: none;'), 'the status is taken out of the accessibility tree'],
+      [`${good}\n.shp-svg:focus-visible { outline: none; }`, 'the focus ring of the circle is removed'],
+      [swap('    fill: Canvas;\n    stroke: CanvasText;', '    stroke: CanvasText;'), 'forced colors: .shp-circle lacks fill: Canvas'],
+      [swap('  .shp-line {\n    stroke: CanvasText;\n  }\n\n', ''), 'forced colors: .shp-line has no rule'],
+      [swap('    fill: Highlight;', '    fill: CanvasText;'), 'forced colors: .shp-dot lacks fill: Highlight'],
+      [swap('    outline-color: Highlight;', '    outline-color: CanvasText;'), 'forced colors: .shp-svg:focus-visible lacks outline-color: Highlight'],
+    ];
+    for (const [css, problem] of cases) assert.ok(pickerCssProblems(css).includes(problem), `${problem}: ${JSON.stringify(pickerCssProblems(css))}`);
+  });
+
+  test('without its forced-colors rules the picker is named', () => {
+    const planted = good.replace(/\n  \.shp-circle \{\n    fill: Canvas;[\s\S]*?outline-color: Highlight;\n  \}/, '');
+    assert.notEqual(planted, good);
+    assert.deepEqual(pickerCssProblems(planted), ['the forced-colors rules of the picker are missing or repeated']);
   });
 });

@@ -64,6 +64,10 @@
 // (--surface-2 at its alpha over --bg), which also covers the dots' --muted rings and --danger outline (4.5:1); and the picked day's ring against its cell (3:1).
 // v1.5.1 (item 5): and the week's heading of today (--accent, read from the sheet) on its day's --surface (4.5:1); the week's rows, `free` and the other
 // headings are pairs above.
+//
+// v1.6.0 (item 9): `pickerPairsOf` judges the theme editor's shadow picker over each of the ten presets and both modes, its tokens read from settings.css: the
+// line, the arrowhead and center, the circle's edge and the dot against the circle's fill (--surface), 3:1 (non-text parts that carry the direction). F3's
+// --primary line is under 3:1 in Midnight and Coffee House and its --border edge in every preset but one, which the planted cases show.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1400,5 +1404,84 @@ describe('the rail and the block (v1.5.3, item 4)', () => {
     assert.throws(() => railTokensOf(css.replace('var(--c) 10%, transparent', 'var(--c) 10%, var(--surface)')), /\.up:hover is not/);
     assert.throws(() => railTokensOf(css.replace('.up:hover small {', '.up:hover em {')), /no rule for \.up:hover small/);
     assert.throws(() => railTokensOf(css.replace('var(--surface-2) 55%, transparent', 'var(--surface-2) 55%, var(--bg)')), /\.rcard is not/);
+  });
+});
+
+// ---------- v1.6.0: the theme editor's shadow picker ----------
+
+/** The tokens of the picker's parts, as settings.css names them; a part that is not a token throws, so a changed rule is not judged on a stale name. */
+export function pickerTokensOf(css) {
+  const token = (selector, property) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/, /g, ',\\s*');
+    const rule = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^{}]*)\\}`).exec(css);
+    if (rule === null) throw new Error(`no rule for ${selector}`);
+    const m = new RegExp(`(?:^|;)\\s*${property}:\\s*var\\((--[a-z0-9-]+)\\)\\s*;`).exec(rule[1]);
+    if (m === null) throw new Error(`${selector} has no ${property} of a token`);
+    return m[1];
+  };
+  return Object.freeze({
+    fill: token('.shp-circle', 'fill'),
+    edge: token('.shp-circle', 'stroke'),
+    line: token('.shp-line', 'stroke'),
+    head: token('.shp-center, .shp-arrow', 'fill'),
+    dot: token('.shp-dot', 'fill'),
+  });
+}
+
+/** The picker's pairs for one theme: [label, ratio needed, foreground, background]. */
+export function pickerPairsOf(theme, sheet) {
+  const c = (name) => colorOf(theme, name);
+  const back = c(sheet.fill);
+  return [['line', sheet.line], ['arrowhead and center', sheet.head], ['edge', sheet.edge], ['dot', sheet.dot]]
+    .map(([part, token]) => [`the picker's ${part} (${token}) on ${sheet.fill}`, 3, c(token), back]);
+}
+
+/** The picker pairs of the themes that miss their ratio, as strings. */
+export function pickerFailuresOf(themes, sheet) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of pickerPairsOf(theme, sheet)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe("the theme editor's shadow picker (v1.6.0, item 9)", () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const css = readSheet('settings.css');
+  const sheet = pickerTokensOf(css);
+
+  test("the sheet's tokens: a --surface circle with a --muted edge, a --text line, arrowhead and center, and an --accent dot", () => {
+    assert.deepEqual({ ...sheet }, { fill: '--surface', edge: '--muted', line: '--text', head: '--text', dot: '--accent' });
+  });
+
+  test('the ten presets and both modes pass every picker pair', () => {
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(pickerFailuresOf(presets, sheet), []);
+    assert.deepEqual(pickerFailuresOf(themesOf(tokens), sheet), []);
+  });
+
+  test("the brief's margins: the line and the edge are at least 6.1:1 in all ten presets, the dot at least 5.3:1", () => {
+    for (const [name, theme] of Object.entries(presets)) {
+      const [line, head, edge, dot] = pickerPairsOf(theme, sheet).map(([, , fg, bg]) => contrast(fg, bg));
+      const tenth = (r) => Number(r.toFixed(1)); // the brief's numbers are to one decimal (Arctic Frost's dot is 5.30)
+      assert.ok(tenth(line) >= 6.1 && tenth(head) >= 6.1 && tenth(edge) >= 6.1 && tenth(dot) >= 5.3, `${name}: ${[line, head, edge, dot].map((r) => r.toFixed(2))}`);
+    }
+  });
+
+  test("planted: F3's --primary line fails in Midnight (2.32:1) and Coffee House (2.75:1), and its --border edge in the presets", () => {
+    const primary = pickerFailuresOf(presets, { ...sheet, line: '--primary' });
+    assert.ok(primary.includes("Midnight: the picker's line (--primary) on --surface is 2.32:1, under 3:1"), primary.join('\n'));
+    assert.ok(primary.includes("Coffee House: the picker's line (--primary) on --surface is 2.75:1, under 3:1"), primary.join('\n'));
+    const border = pickerFailuresOf(presets, { ...sheet, edge: '--border' });
+    assert.ok(border.filter((l) => l.includes("the picker's edge (--border)")).length >= 9, border.join('\n'));
+  });
+
+  test('a sheet whose line is not a token, or whose rule is gone, throws', () => {
+    assert.throws(() => pickerTokensOf(css.replace('stroke: var(--text);', 'stroke: CanvasText;')), /\.shp-line has no stroke of a token/);
+    assert.throws(() => pickerTokensOf(css.replaceAll('.shp-line {', '.shp-ray {')), /no rule for \.shp-line/);
   });
 });
