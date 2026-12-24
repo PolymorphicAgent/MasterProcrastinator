@@ -140,6 +140,16 @@ describe('the project\'s own files', () => {
     const whatsnew = projectMarkdownToHTML(read('version-readmes', '1.3.md'), { headingOffset: 2 });
     assert.match(whatsnew, /^<h3>Version 1\.3<\/h3>/);
     assert.match(whatsnew, /<h4>Themes<\/h4>/);
+    const editor = projectMarkdownToHTML(read('version-readmes', '1.6.md'), { headingOffset: 2 });
+    assert.match(editor, /^<h3>Version 1\.6<\/h3>/);
+    assert.match(editor, /<h4>Theme editor<\/h4>/);
+  });
+
+  test('ABOUT describes the theme editor and no longer sends a theme\'s author to the classic version (v1.6.0)', () => {
+    const about = read('ABOUT.md');
+    assert.match(about, /\*\*Theme editor\*\*/);
+    assert.match(about, /\*\*Save as custom theme\*\*/);
+    assert.doesNotMatch(about, /coming in 1\.6|arrives in version 1\.6|Editing arrives|use the classic version for now/);
   });
 });
 
