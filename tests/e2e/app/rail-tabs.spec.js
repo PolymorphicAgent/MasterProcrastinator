@@ -9,7 +9,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   RT1  the rail not drawn after the list's draws; no focus rule for a moved row; a row built again instead of updated; a draw that writes to storage; the mode
 //        stored only when this page was in Month
-//   RT2  the rail not drawn after the list's draws; a stale tab's closed dialog giving the focus nowhere; the focus lost when the row under it goes
+//   RT2  the rail not drawn after the list's draws; a closed dialog taking the focus off the stale tab's row; the focus lost when the row under it goes
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
