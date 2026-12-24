@@ -41,17 +41,36 @@ afterEach(async () => {
   mock.timers.reset();
 });
 
-/** The engine's page: the inline properties of `<html>` and the color-scheme meta. */
-function enginePage() {
+/**
+ * The engine's page: the inline properties of `<html>` and the color-scheme meta. With `forced` (a boolean) it has a window too, so that the
+ * engine's probe answers what `probe.forced` says now; `flip(value)` changes it and gives the window the focus, where the engine looks again.
+ */
+function enginePage(forced) {
   const style = new Map();
   const meta = { content: '' };
-  return {
-    style,
-    doc: {
-      documentElement: { dataset: {}, style: { setProperty: (n, v) => style.set(n, v), removeProperty: (n) => style.delete(n) } },
-      querySelector: () => meta,
-    },
+  const doc = {
+    documentElement: { dataset: {}, style: { setProperty: (n, v) => style.set(n, v), removeProperty: (n) => style.delete(n) } },
+    querySelector: () => meta,
   };
+  if (forced === undefined) return { style, doc };
+  const probe = { forced };
+  let focused = () => {};
+  doc.defaultView = {
+    matchMedia: (query) => ({ matches: false, addEventListener: () => {} }),
+    getComputedStyle: () => {
+      const color = probe.forced ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)';
+      return { backgroundColor: probe.forced ? 'rgb(18, 18, 18)' : color, color };
+    },
+    addEventListener: (type, fn) => { focused = fn; },
+  };
+  doc.createElement = () => ({ style: { setProperty: () => {} }, remove: () => {} });
+  doc.documentElement.append = () => {};
+  doc.addEventListener = () => {};
+  const flip = (value) => {
+    probe.forced = value;
+    focused();
+  };
+  return { style, doc, flip };
 }
 
 /** A promise and its `release()`. */
@@ -65,13 +84,13 @@ function gate() {
  * A page over a stored themes list and active id: a loaded store, the engine wired as src/main.js wires it, and the editor. `holdWrite` and
  * `holdPick` are promises a save's write and its pick wait for; `pickFails` makes the store fail every pick; `afterWrite` runs after a write.
  */
-async function setup({ themes = [entry('th1', 'Mine')], active = 'midnight', initial = {}, pickFails = false } = {}) {
+async function setup({ themes = [entry('th1', 'Mine')], active = 'midnight', initial = {}, pickFails = false, forced = undefined } = {}) {
   const w = storeWorld({
     initial: { ...sealedLocal(JSON.stringify([item('t_a')])), [KEYS.themes]: typeof themes === 'string' ? themes : JSON.stringify(themes), [KEYS.activeTheme]: active, ...initial },
   });
   const { store, local } = w.tab('A');
   stores.push(store);
-  const html = enginePage();
+  const html = enginePage(forced);
   const engine = createThemeEngine(html.doc);
   engine.attach(local);
   await finish(store.load(), 400);
@@ -586,6 +605,56 @@ describe('createThemeEditor: Save', () => {
     await p.save();
     assert.deepEqual(p.toasts, [{ text: THEME_WORDS.unreadable, kind: 'error' }]);
     assert.equal(p.w.read(KEYS.themes), '{');
+  });
+});
+
+describe('createThemeEditor: while the browser forces its dark colors (v1.6.1)', () => {
+  test('a flip redraws the hint over a dirty light draft, both ways, and changes nothing in the editor or in storage', async () => {
+    const p = await setup({ active: 'soft-light', forced: false });
+    p.color('Background', '#fefefe');
+    p.type('Paper');
+    assert.equal(p.hint(), THEME_WORDS.hintPreset('Soft Light'));
+    const before = p.w.origin.log.length;
+    p.html.flip(true);
+    assert.equal(p.engine.forced(), true);
+    assert.equal(p.hint(), THEME_WORDS.hintForced('Soft Light', false));
+    assert.deepEqual([p.labelled('Background').value, p.nameInput.value, p.engine.previewing()], ['#fefefe', 'Paper', true]);
+    await p.press(THEME_WORDS.exportTheme);
+    assert.equal(JSON.parse(p.files[0].text).theme.vars['--bg'], '#fefefe', 'Export keeps the true color');
+    p.html.flip(false);
+    assert.equal(p.hint(), THEME_WORDS.hintPreset('Soft Light'));
+    assert.equal(p.labelled('Background').value, '#fefefe');
+    assert.equal(p.w.origin.log.length, before, 'nothing was written');
+  });
+
+  test('the hint goes by the draft\'s background: a light one says its changes can\'t show, a dark one does not', async () => {
+    const p = await setup({ active: 'soft-light', forced: true });
+    assert.equal(p.hint(), THEME_WORDS.hintForced('Soft Light', false), 'from the load');
+    p.color('Background', '#000000');
+    assert.equal(p.hint(), THEME_WORDS.hintPreset('Soft Light'));
+    p.color('Background', '#ffffff');
+    assert.equal(p.hint(), THEME_WORDS.hintForced('Soft Light', false));
+    await p.press(THEME_WORDS.reset);
+    assert.equal(p.hint(), THEME_WORDS.hintForced('Soft Light', false));
+  });
+
+  test('a light draft of a dark custom theme says it with the custom sentence; a dark custom theme as it is does not', async () => {
+    const p = await setup({ active: 'th1', forced: true });
+    assert.equal(p.hint(), THEME_WORDS.hintCustom('Mine'));
+    p.color('Background', '#eeeeee');
+    assert.equal(p.hint(), THEME_WORDS.hintForced('Mine', true));
+    await p.press(THEME_WORDS.reset);
+    assert.equal(p.hint(), THEME_WORDS.hintCustom('Mine'));
+  });
+
+  test('Save while forcing stores the true colors', async () => {
+    const p = await setup({ active: 'soft-light', forced: true });
+    p.color('Background', '#ffffff');
+    p.type('Paper');
+    await p.save();
+    const saved = p.list().find((t) => t.name === 'Paper');
+    assert.equal(saved.vars['--bg'], '#ffffff');
+    assert.equal(p.hint(), THEME_WORDS.hintForced('Paper', true));
   });
 });
 

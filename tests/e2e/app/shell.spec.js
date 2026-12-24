@@ -17,7 +17,7 @@
 //   6   the meta not updated; the light rule's `color-scheme: light`; a toggle that also writes `mp.theme` (v1.3.3: the stored-keys comparison fails);
 //       a toggle that stores nothing, or that stores the other id (the poll for `hw.mp_active_theme_v1` fails); `mp.settings` without the two
 //       remembered ids
-//   7   `:root`'s `color-scheme: normal`
+//   7   `:root`'s `color-scheme: normal`; (forcedark, v1.6.1) 🌗 toggling while dark colors are forced (the pick is stored, no toast)
 //   8   `startToday` without the re-arm at midnight (the last step stays Sat, Dec 5)
 //   10  `onMore` without the `isMenuOpen` toggle (the second click leaves the menu open); `onNew` opening no dialog (v1.3.7); `onSettings` opening nothing
 //       (v1.3.3: the dialog's role and name fail); the menu's Settings item opening nothing; the dialog not closed by Esc; the focus not back on
@@ -440,7 +440,7 @@ test('6. 🌗 switches the theme mode, color-scheme follows it, and the pick is 
   await expect(page.locator('.toast'), 'a stored pick says nothing').toHaveCount(0);
 });
 
-test('7. Force Dark, basic: Midnight is painted as declared, Soft Light is pinned @forcedark', async ({ page, context }, testInfo) => {
+test('7. Force Dark, basic: Midnight is painted as declared; 🌗 shows Soft Light, or under forced dark says why it cannot @forcedark', async ({ page, context }, testInfo) => {
   await openReady(page);
   const corner = async () => {
     const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
@@ -450,13 +450,24 @@ test('7. Force Dark, basic: Midnight is painted as declared, Soft Light is pinne
   const midnight = await corner();
   expect(withinTolerance(midnight, MIDNIGHT, 3), `Midnight is painted ${midnight}`).toBe(true);
 
-  await page.getByRole('button', { name: 'Toggle light or dark theme', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const light = await corner();
+  const toggle = page.getByRole('button', { name: 'Toggle light or dark theme', exact: true });
   if (testInfo.project.name === 'forcedark') {
-    // Pinned (v1.3.2's finding): Chromium's forced dark darkens a page that declares `only light`. v1.6.1's probe and fallback change this.
-    expect(light.every((c) => c < 60), `Soft Light is painted ${light}: darkened by Force Dark`).toBe(true);
+    // Changes on purpose in v1.6.1: forced dark would darken Soft Light, so 🌗 stores nothing, leaves Midnight on the page and says so.
+    const themeKeys = async () => {
+      const local = await readLocal(page);
+      return [local['hw.mp_active_theme_v1'], local['mp.settings']];
+    };
+    const before = await themeKeys();
+    await toggle.click();
+    await expect(page.locator('.toast')).toContainText("Your browser is forcing dark colors on this page, so light themes can't show. 🌗 works again when it stops.");
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const still = await corner();
+    expect(withinTolerance(still, MIDNIGHT, 3), `Midnight is still painted ${still}`).toBe(true);
+    expect(await themeKeys(), 'no theme key was written').toEqual(before);
   } else {
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const light = await corner();
     expect(withinTolerance(light, SOFT_LIGHT, 3), `Soft Light is painted ${light}`).toBe(true);
   }
 });

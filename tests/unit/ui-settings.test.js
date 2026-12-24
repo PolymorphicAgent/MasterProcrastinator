@@ -31,7 +31,7 @@ import { THEME_NOT_SAVED, swatchesOf } from '../../src/theme/engine.js';
 import { forgetFetched } from '../../src/ui/project-md.js';
 import { NARROW_QUERY, createTabs, tabStep } from '../../src/ui/tabs.js';
 import { CUSTOM_BADGE_TEXT, buildAppearance } from '../../src/ui/settings/appearance.js';
-import { REASON_ID, THEME_WORDS } from '../../src/ui/settings/theme-model.js';
+import { FORCED_ID, REASON_ID, THEME_WORDS } from '../../src/ui/settings/theme-model.js';
 import { customThemesOf } from '../../src/theme/engine.js';
 import { KEYS } from '../../src/core/schema.js';
 import { WORDS, readOnlyText } from '../../src/ui/list-model.js';
@@ -365,12 +365,21 @@ function themeStore(list = [], state = {}) {
 function fakeEngine({ customs = [], active = 'midnight' } = {}) {
   const fns = new Set();
   const e = {
+    /** Does the browser force its dark colors, and the dark theme of the editor's draft when one is on the page. */
+    forcing: false,
+    draft: null,
     list: customs,
     active,
     picks: [],
     pickResult: { status: 'saved' },
     themes: () => ({ presets: PRESETS, customs: e.list }),
     current: () => ({ theme: presetById(e.active) ?? e.list.find((t) => t.id === e.active), source: 'stored' }),
+    forced: () => e.forcing,
+    shown: () => {
+      if (e.draft !== null) return e.draft;
+      const { theme } = e.current();
+      return e.forcing && theme.mode === 'light' ? presetById('midnight') : theme;
+    },
     onApply(fn) { fns.add(fn); return () => fns.delete(fn); },
     pick(id) { e.picks.push(id); return Promise.resolve(e.pickResult); },
     previews: [],
@@ -395,8 +404,10 @@ describe('buildAppearance', () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'Mine')] });
     const a = buildAppearance(doc, { theme: engine, store: themeStore() });
-    const [t1, grid, reason, t2, editor] = a.element.children;
-    assert.equal(a.element.children.length, 5);
+    const [t1, note, grid, reason, t2, editor] = a.element.children;
+    assert.equal(a.element.children.length, 6);
+    // Changes on purpose in v1.6.1: the note about forced dark colors, hidden and empty without them
+    assert.deepEqual([note.tagName, note.className, note.id, note.hidden, note.textContent], ['P', 'hint-line', FORCED_ID, true, '']);
     assert.deepEqual([t2.tagName, t2.className, t2.textContent], ['H3', 'sec-title', 'Theme editor']);
     assert.equal(editor.className, 'theme-editor');
     assert.equal(t1.tagName, 'H3');
@@ -557,8 +568,121 @@ describe('buildAppearance', () => {
     assert.match(problem(() => buildAppearance(doc, { theme: {}, store: themeStore() })), /buildAppearance: theme/);
     const noRefresh = { ...fakeEngine(), refresh: undefined };
     assert.match(problem(() => buildAppearance(doc, { theme: noRefresh, store: themeStore() })), /buildAppearance: theme/);
+    for (const name of ['forced', 'shown']) {
+      assert.match(problem(() => buildAppearance(doc, { theme: { ...fakeEngine(), [name]: undefined }, store: themeStore() })), /buildAppearance: theme/, name);
+    }
     assert.match(problem(() => buildAppearance(doc, { theme: fakeEngine() })), /buildAppearance: store/);
     assert.match(problem(() => buildAppearance(doc, { theme: fakeEngine(), store: { state() {}, on() {} } })), /buildAppearance: store/);
+  });
+});
+
+// ---------- Appearance while the browser forces its dark colors (v1.6.1) ----------
+
+const NOTE = "Your browser is forcing dark colors on this page, so light themes can't show, nor can changes to one in the editor.";
+const PICK = `${NOTE} A light theme you pick shows when that stops.`;
+const kept = (name, shown = 'Midnight') => `${NOTE} The page shows “${shown}” in place of “${name}” until that stops.`;
+
+describe('buildAppearance: forced dark colors', () => {
+  function forcedPage({ customs = [customTheme('th1', 'Mine'), { ...customTheme('th2', 'Pale', '#ffffff'), mode: 'light' }], active = 'midnight', forcing = false } = {}) {
+    const w = createFakeUiDom({ live: true });
+    const host = w.doc.createElement('div');
+    host.id = 'toasts';
+    w.doc.body.append(host);
+    const engine = fakeEngine({ customs, active });
+    engine.forcing = forcing;
+    const a = buildAppearance(w.doc, { theme: engine, store: themeStore() });
+    w.doc.body.append(a.element);
+    const tiles = () => a.element.byClass('theme-tile');
+    return {
+      ...w, a, engine, host, tiles,
+      note: () => a.element.find((n) => n.id === FORCED_ID)[0],
+      tile: (id) => tiles().find((t) => t.getAttribute('data-theme-id') === id),
+      described: () => tiles().filter((t) => t.getAttribute('aria-describedby') !== null).map((t) => [t.getAttribute('data-theme-id'), t.getAttribute('aria-describedby')]),
+      swatches: (id) => tiles().find((t) => t.getAttribute('data-theme-id') === id).byClass('sw4')[0].children.map((s) => s.style.map.get('background-color')),
+      set(changes) { Object.assign(engine, changes); engine.apply(); },
+    };
+  }
+  const shownNote = (p) => [p.note().hidden, p.note().textContent];
+
+  test('the note: hidden without forcing; with a dark current theme what a light pick does, with a light one what the page shows; it follows every apply', () => {
+    const p = forcedPage();
+    assert.deepEqual(shownNote(p), [true, '']);
+    p.set({ forcing: true });
+    assert.deepEqual(shownNote(p), [false, PICK]);
+    p.set({ active: 'soft-light' });
+    assert.deepEqual(shownNote(p), [false, kept('Soft Light')]);
+    p.set({ active: 'th2' });
+    assert.deepEqual(shownNote(p), [false, kept('Pale')]);
+    // a dark draft of the editor over a light theme is on the page: no theme is named in its place
+    p.set({ draft: { id: 'preview', name: 'Untitled theme', mode: 'dark', vars: {} } });
+    assert.deepEqual(shownNote(p), [false, PICK]);
+    p.set({ draft: null, forcing: false });
+    assert.deepEqual(shownNote(p), [true, '']);
+    assert.equal(p.note().getAttribute('aria-live'), null);
+    assert.equal(p.note().getAttribute('role'), null);
+    p.a.dispose();
+  });
+
+  test('forced at the build: the note is there, a name is text and a long one wraps', () => {
+    const p = forcedPage({ customs: [{ ...customTheme('th2', '<b>x</b>', '#ffffff'), mode: 'light' }], active: 'th2', forcing: true });
+    assert.deepEqual(shownNote(p), [false, kept('<b>x</b>')]);
+    assert.equal(p.note().children.length, 0);
+    assert.equal(p.note().style.map.get('overflow-wrap'), 'anywhere');
+    assert.deepEqual(p.described().map(([id]) => id), ['soft-light', 'arctic-frost', 'th2']);
+    p.a.dispose();
+  });
+
+  test('while forcing every light theme\'s tile is described by the note, and no other; over a flip both ways', () => {
+    const p = forcedPage();
+    assert.deepEqual(p.described(), []);
+    p.set({ forcing: true });
+    assert.deepEqual(p.described(), [['soft-light', FORCED_ID], ['arctic-frost', FORCED_ID], ['th2', FORCED_ID]]);
+    const before = p.tiles();
+    p.set({ active: 'soft-light' });
+    p.tiles().forEach((t, i) => assert.equal(t, before[i], 'an apply with the same list rebuilds nothing'));
+    assert.equal(p.described().length, 3);
+    p.set({ forcing: false });
+    assert.deepEqual(p.described(), []);
+    p.a.dispose();
+  });
+
+  test('the swatches are the corrected ones while forcing, and the chosen ones again after', () => {
+    const p = forcedPage();
+    const own = p.swatches('soft-light');
+    p.set({ forcing: true });
+    assert.deepEqual(p.swatches('soft-light'), swatchesOf(presetById('soft-light'), true));
+    assert.equal(p.swatches('th2')[0], '#cdcdcd');
+    p.set({ forcing: false });
+    assert.deepEqual(p.swatches('soft-light'), own);
+    assert.equal(p.swatches('th2')[0], '#ffffff');
+    p.a.dispose();
+  });
+
+  test('a flip keeps the focus on its tile, and does not scroll to it', () => {
+    const p = forcedPage();
+    for (const forcing of [true, false]) {
+      const old = p.tile('cyberpunk');
+      old.focus();
+      p.set({ forcing });
+      assert.notEqual(p.tile('cyberpunk'), old, 'the tiles are rebuilt');
+      assert.equal(p.doc.activeElement, p.tile('cyberpunk'), String(forcing));
+      assert.deepEqual(p.tile('cyberpunk').focusOptions, { preventScroll: true }, String(forcing));
+    }
+    p.a.dispose();
+  });
+
+  test('a light theme picked while forcing that can\'t be stored: the toast says so, the note what the page shows', async () => {
+    const p = forcedPage({ forcing: true });
+    p.engine.pick = (id) => {
+      p.set({ active: id });
+      return Promise.resolve({ status: 'failed', cause: 'full' });
+    };
+    p.tile('soft-light').click();
+    await flushed();
+    assert.equal(p.host.byClass('toast-text')[0].textContent, THEME_NOT_SAVED);
+    assert.deepEqual(shownNote(p), [false, kept('Soft Light')]);
+    assert.equal(p.tile('soft-light').getAttribute('aria-pressed'), 'true');
+    p.a.dispose();
   });
 });
 
@@ -576,6 +700,8 @@ function storeEngine(store, active) {
     refreshes: 0,
     themes: () => ({ presets: PRESETS, customs }),
     current: () => ({ theme: presetById(e.active) ?? customs.find((t) => t.id === e.active) ?? presetById('midnight') }),
+    forced: () => false,
+    shown: () => e.current().theme,
     onApply(fn) { fns.add(fn); return () => fns.delete(fn); },
     pick(id) { e.picks.push(id); return Promise.resolve({ status: 'saved' }); },
     preview() {},
@@ -601,7 +727,7 @@ function appearancePage(list = [entry('th1', 'One'), entry('th2', 'Two')], { sta
   const a = buildAppearance(w.doc, { theme: engine, store });
   w.doc.body.append(a.element);
   const tile = (id) => a.element.find((n) => n.getAttribute('data-theme-id') === id)[0] ?? null;
-  const reason = () => a.element.byClass('hint-line')[0];
+  const reason = () => a.element.find((n) => n.id === REASON_ID)[0];
   return {
     ...w,
     a,
@@ -663,6 +789,7 @@ describe('buildAppearance: the delete of a custom theme', () => {
     p.tile('th1').fire('keydown', { key: 'Delete' });
     await flushed();
     assert.equal(p.doc.activeElement, p.tile(PRESETS.at(-1).id));
+    assert.equal(p.tile(PRESETS.at(-1).id).focusOptions, undefined, 'a focus that moves to another tile scrolls it into view');
     p.a.dispose();
   });
 

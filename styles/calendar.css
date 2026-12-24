@@ -12,7 +12,7 @@
      phone the title takes a row of its own.
    - A day of the week has no letter spacing (today's heading would wrap), its row's time wraps and is never cut off, and the days stand under each other
      from 960 px down (F3: 900; from there to about 957 px today's heading would take two lines and its rows start lower than the other days').
-   - The day a press of the rail opened (`.wday.hl`) is outlined in --primary-500 mixed toward --text: F3's plain --primary-500 is 2.89:1 on --surface.
+   - The day a press of the rail opened (`.wday.hl`) is outlined in --day-ring, --primary-500 mixed toward --text: F3's plain --primary-500 is 2.89:1 on --surface.
    - A drag (F3 stops every chip and row from scrolling): stacked, a finger or a pen on a row or on a note's chip scrolls the page, and a row has a grip
      `⋮⋮` that drags it. overlays.css comes after this sheet with `.drag-handle { touch-action: none; cursor: grab }`, so a rule here that has to beat it has
      two classes or more in its selector (a one-class `.cal-item` loses without a sign).
@@ -322,7 +322,7 @@
 
 /* The day openWeek opened, inside its box; a day a drag is held over shows the drag's dashes instead. */
 .wday.hl:not([data-drop-target]) {
-  outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text));
+  outline: 2px solid var(--day-ring);
   outline-offset: -2px;
 }
 

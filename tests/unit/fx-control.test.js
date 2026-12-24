@@ -54,6 +54,7 @@ function fakeTheme(start = MIDNIGHT) {
   const listeners = [];
   const theme = {
     current: () => cur,
+    shown: () => cur.theme,
     onApply: (fn) => { listeners.push(fn); return () => {}; },
   };
   return { theme, apply: (t) => { cur = { theme: t, source: 'page' }; for (const fn of listeners) fn(cur, t); } };
@@ -125,7 +126,8 @@ describe('createParticleControl: arguments', () => {
     bad(call, 'field', (o) => { o.field = {}; });
     bad(call, 'field', (o) => { o.field = { apply: () => {}, colors: () => {} }; });
     bad(call, 'field', (o) => { o.field = null; });
-    bad(call, 'theme', (o) => { o.theme = { current: () => ({}) }; });
+    bad(call, 'theme', (o) => { o.theme = { shown: () => ({}) }; });
+    bad(call, 'theme', (o) => { o.theme = { current: () => ({}), onApply: () => {} }; });
     bad(call, 'theme', (o) => { o.theme = { onApply: () => {} }; });
     bad(call, 'theme', (o) => { delete o.theme; });
   });
@@ -161,6 +163,14 @@ describe('createParticleControl: arguments', () => {
 // ---------- reading ----------
 
 describe('createParticleControl: the first read', () => {
+  test("the first colors are the shown theme's, not the current one's (v1.6.1: the Force Dark fallback)", () => {
+    const world = fakeLocal();
+    const f = fakeField();
+    const theme = { current: () => ({ theme: presetById('soft-light'), source: 'stored' }), shown: () => CYBER, onApply: () => () => {} };
+    createParticleControl({ local: world.local, field: f.field, theme });
+    assert.deepEqual(f.colored, [CYBER.particles]);
+  });
+
   test('the colors reach the field before the first read, from the theme now active, and the values are applied once', () => {
     const w = make({}, { themeStart: CYBER });
     assert.deepEqual(w.log, ['colors', 'apply']);

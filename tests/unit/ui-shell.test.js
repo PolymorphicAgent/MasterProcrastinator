@@ -656,7 +656,7 @@ describe('importing the shell modules touches no global', () => {
     assert.equal(typeof document, 'undefined');
     assert.equal(typeof window, 'undefined');
     const expected = {
-      'src/theme/forcedark.js': ['colorSchemeOf', 'applyThemeMode'],
+      'src/theme/forcedark.js': ['colorSchemeOf', 'applyThemeMode', 'isForcedDark', 'fdBg', 'fdFg', 'fdText'], // Changes on purpose in v1.6.1
       'src/ui/progress.js': ['countsOf', 'progressText', 'progressValueText', 'renderProgress', 'msToNextLocalMidnight', 'startToday'],
       'src/ui/header.js': ['wireHeader'],
       'src/ui/toolbar.js': ['wireToolbar'],

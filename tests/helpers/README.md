@@ -33,7 +33,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `desktop` | 1440x900 | every spec outside `tests/e2e/sw/` |
 | `tablet` | 1024x768 | every spec outside `tests/e2e/sw/` |
 | `mobile` | 390x844, touch, mobile emulation (CDP touch from `helpers/touch.js`, v1.3.5) | every spec outside `tests/e2e/sw/` |
-| `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark` | specs tagged `@forcedark` |
+| `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark`, under the default light preference (forced dark acts only there) | specs tagged `@forcedark` |
 | `nowebgl` | `--disable-3d-apis`: `canvas.getContext('webgl')` returns `null` | specs tagged `@nowebgl` |
 | `sw` | Desktop Chrome 1440x900 with `serviceWorkers: 'allow'` (v1.1.5) | only `tests/e2e/sw/`, every test tagged `@timing` |
 | `firefox` | Desktop Firefox, 1440x900 (v1.1.1) | tests tagged `@smoke` |
@@ -1172,7 +1172,16 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
 - **`pixelAt(context, png, x, y)`** (`support.js`) is the painted pixel `[r, g, b]` of a PNG screenshot, decoded in a `setContent` page of the
   same context (which has no CSP, so `fetch` of a `data:` URL works there) that is closed again. A screenshot shows what the browser painted,
   so a forced dark mode is in it: `shell.spec.js` test 7 (`@forcedark`, the project of Chromium Force Dark) reads the corner's pixel in
-  Midnight and in Soft Light.
+  Midnight, and either Soft Light's (without forcing) or, after 🌗 under forced dark, Midnight's again. `pixelAt(context, png, [[x, y], ...])`
+  (v1.6.1) resolves a pixel per point from one decode, and throws for a point outside the picture. **`darkestIn(context, png)`** and
+  **`brightestIn`** are the darkest and the brightest pixel of a picture: give them a crop of the inside of an element, because a rounded
+  corner of an element's screenshot shows what is behind it, and for a text's color crop to the text node alone (a child's border in
+  `currentColor` is painted dimmed under forced dark, which is dark too).
+- **Force Dark (v1.6.1, `forcedark.spec.js`).** The browser repaints at paint time only: a computed value never shows it, so "painted" is a pixel,
+  always beside the computed value. It repaints only while the system prefers light (`test.use({ colorScheme: 'dark' })` turns it off). Turning
+  forcing on or off fires no event: `const cdp = await context.newCDPSession(page)` and `cdp.send('Emulation.setAutoDarkModeOverride',
+  { enabled })` switch it live, and the page notices at a dispatched `focus` or `visibilitychange` (Playwright's pages are always visible and
+  focused, and `bringToFront` fires nothing) or at `page.emulateMedia({ colorScheme })`.
 - **The unit judges of the shell's files.** `next-html.test.js` judges the page (its judge runs on planted pages too); `newapp-css.test.js`
   the sheets, and `newapp-contrast.test.js` computes the WCAG ratio of every text pair and the focus ring from `styles/tokens.css` (Midnight,
   and Soft Light as the light rule over it), reading the menu's tinted background from `overlays.css`: a token change that drops a pair under
@@ -1187,8 +1196,9 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   `seedKeys(page, local, { seen })` seeds `localStorage` keys alone (a theme spec's `hw.mp_active_theme_v1`) and `seedFixtureLocal(page, name, { seen,
   local })` seeds every key of a fixture's `local` (the `v2-themes` shape). **A spec that opens a page without one of these and without `seen: false`
   gets a first-load dialog over its page.**
-- **`themeState(page)`** is `{ id, source, mode, scheme, meta, props }` as plain data: the engine's `current()` (`boot.theme`), `<html data-theme>`, the
-  computed `color-scheme`, the meta's content, and every managed property (`ENGINE_PROPS`: name to inline value, `null` when absent) that `<html>` carries.
+- **`themeState(page)`** is `{ id, source, mode, scheme, meta, props, shown, forced }` as plain data: the engine's `current()` (`boot.theme`), `<html data-theme>`, the
+  computed `color-scheme`, the meta's content, every managed property (`ENGINE_PROPS`: name to inline value, `null` when absent) that `<html>` carries, and
+  (v1.6.1) the id of `theme.shown()` (the theme on the page: the fallback while forced dark hides a light one) and `theme.forced()`.
   **`firstLoadOf(page)`** is `boot.firstLoad` as `{ shown, why, saved }` (`null` for a page that never got ready); the promise settles when the dialog it
   opened has closed (the keys are written then), so a test that sees a dialog closes it before it asks.
 - **How the three new specs are written** (v1.3.2's rules still hold): a case per test where a load is the cost (T1, T4 and T10

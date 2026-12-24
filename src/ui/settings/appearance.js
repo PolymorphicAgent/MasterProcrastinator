@@ -15,13 +15,17 @@
 // writes; the active theme key is never touched, so both apps show Midnight until Undo or another pick). While `themesBlocked` gives a reason, the
 // one line under the tiles (`REASON_ID`) shows it, and every × is `aria-disabled` with it: ×, Delete and Backspace only say why. A click on a tile
 // still picks.
+//
+// While the browser forces its dark colors (`theme.forced()`, v1.6.1) a note over the tiles says so and what the page shows, every light theme's tile
+// is described by it, and the swatches are the corrected ones (a change of forcing is then a change of the list: the tiles are rebuilt, and the
+// focus stays on its tile). A tile's click still picks.
 
 import { THEME_NOT_SAVED, swatchesOf } from '../../theme/engine.js';
 import { removeTheme, restoreTheme } from '../../theme/library.js';
 import { WORDS } from '../list-model.js';
 import { showToast } from '../toasts.js';
 import { createThemeEditor } from './theme-editor.js';
-import { REASON_ID, THEME_WORDS, themeText, themesBlocked } from './theme-model.js';
+import { FORCED_ID, REASON_ID, THEME_WORDS, themeText, themesBlocked } from './theme-model.js';
 
 export const CUSTOM_BADGE_TEXT = '✦ Custom';
 
@@ -30,7 +34,7 @@ function fail(what) {
 }
 
 /** What a rebuild depends on: each theme's id, name and swatches. */
-const signatureOf = (list) => list.map((t) => [t.id, t.name, ...swatchesOf(t)].join('\u0001')).join('\u0002');
+const signatureOf = (list, forced) => list.map((t) => [t.id, t.name, ...swatchesOf(t, forced)].join('\u0001')).join('\u0002');
 
 const throwLater = (error) => setTimeout(() => { throw error; }, 0);
 
@@ -38,7 +42,7 @@ export function buildAppearance(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
   const { theme, store } = options;
-  if (theme === null || typeof theme !== 'object' || ['themes', 'current', 'pick', 'preview', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
+  if (theme === null || typeof theme !== 'object' || ['themes', 'current', 'shown', 'forced', 'pick', 'preview', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
     throw fail('theme must be a theme engine');
   }
   if (store === null || typeof store !== 'object' || ['state', 'on', 'mutateKey'].some((m) => typeof store[m] !== 'function')) {
@@ -50,6 +54,12 @@ export function buildAppearance(doc, options) {
   const themesTitle = doc.createElement('h3');
   themesTitle.className = 'sec-title';
   themesTitle.textContent = 'Themes';
+  const note = doc.createElement('p');
+  note.className = 'hint-line';
+  note.id = FORCED_ID;
+  note.hidden = true;
+  // a theme's name is any string: one long word wraps here and never widens the panel
+  note.style.setProperty('overflow-wrap', 'anywhere');
   const grid = doc.createElement('div');
   grid.className = 'presets';
   const reasonLine = doc.createElement('p');
@@ -60,7 +70,7 @@ export function buildAppearance(doc, options) {
   editorTitle.className = 'sec-title';
   editorTitle.textContent = THEME_WORDS.title;
   const editor = createThemeEditor(doc, { theme, store });
-  element.append(themesTitle, grid, reasonLine, editorTitle, editor.element);
+  element.append(themesTitle, note, grid, reasonLine, editorTitle, editor.element);
 
   /** id -> { root, tile, x }: a preset's root is its tile and it has no ×. */
   let entries = new Map();
@@ -131,7 +141,7 @@ export function buildAppearance(doc, options) {
     });
   }
 
-  function makeTile(t) {
+  function makeTile(t, forced) {
     const b = doc.createElement('button');
     b.type = 'button';
     b.className = 'theme-tile';
@@ -139,7 +149,7 @@ export function buildAppearance(doc, options) {
     b.setAttribute('aria-pressed', 'false');
     const sw = doc.createElement('span');
     sw.className = 'sw4';
-    for (const color of swatchesOf(t)) {
+    for (const color of swatchesOf(t, forced)) {
       const i = doc.createElement('i');
       i.style.setProperty('background-color', color);
       sw.append(i);
@@ -165,8 +175,8 @@ export function buildAppearance(doc, options) {
   }
 
   /** A grid entry: a preset's tile as it is, a custom theme's in its `span.tw` with the ×. */
-  function makeEntry(t) {
-    const tile = makeTile(t);
+  function makeEntry(t, forced) {
+    const tile = makeTile(t, forced);
     if (t.custom !== true) return { root: tile, tile, x: null };
     const root = doc.createElement('span');
     root.className = 'tw theme-tw';
@@ -213,11 +223,31 @@ export function buildAppearance(doc, options) {
     for (const [id, { tile }] of entries) tile.setAttribute('aria-pressed', id === active ? 'true' : 'false');
   }
 
+  /** The note and the light tiles' description of it, in place. The second sentence says what the page shows. */
+  function paintForced(list, forced) {
+    let text = '';
+    if (forced) {
+      const cur = theme.current().theme;
+      const shown = theme.shown();
+      // a dark draft of the editor may be on show in place of a light theme: it is no listed theme, so no name would be right for it
+      const inPlace = cur.mode === 'light' && list.includes(shown);
+      text = THEME_WORDS.forced + (inPlace ? THEME_WORDS.forcedKept(cur.name, shown.name) : THEME_WORDS.forcedPick);
+    }
+    note.textContent = text;
+    note.hidden = !forced;
+    for (const t of list) {
+      const { tile } = entries.get(t.id);
+      if (forced && t.mode === 'light') tile.setAttribute('aria-describedby', FORCED_ID);
+      else tile.removeAttribute('aria-describedby');
+    }
+  }
+
   function update() {
     if (disposed) return;
     const { presets, customs } = theme.themes();
     const list = [...presets, ...customs];
-    const next = signatureOf(list);
+    const forced = theme.forced();
+    const next = signatureOf(list, forced);
     if (next !== signature) {
       // the place of the tile that holds the focus, on itself or on its ×, read before anything moves
       const focused = doc.activeElement;
@@ -226,14 +256,20 @@ export function buildAppearance(doc, options) {
         return tile === focused || (x !== null && x === focused);
       });
       const had = at < 0 ? null : order[at];
-      entries = new Map(list.map((t) => [t.id, makeEntry(t)]));
+      entries = new Map(list.map((t) => [t.id, makeEntry(t, forced)]));
       order = list.map((t) => t.id);
       signature = next;
       for (const { x } of entries.values()) markCross(x);
       grid.replaceChildren(...order.map((id) => entries.get(id).root));
-      if (had !== null) (entries.get(had) ?? entries.get(order[Math.min(at, order.length - 1)])).tile.focus();
+      if (had !== null) {
+        // the same tile again: the panel stays where the user scrolled it (a flip of forced dark rebuilds with no action of theirs)
+        const again = entries.get(had);
+        if (again !== undefined) again.tile.focus({ preventScroll: true });
+        else entries.get(order[Math.min(at, order.length - 1)]).tile.focus();
+      }
     }
     paintPressed();
+    paintForced(list, forced);
   }
 
   drawBlocked();

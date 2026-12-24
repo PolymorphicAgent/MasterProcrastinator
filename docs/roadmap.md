@@ -369,7 +369,7 @@ src/
   ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
-  theme/  presets engine draft library forcedark usercolor
+  theme/  presets engine draft library color forcedark usercolor
   fx/     particles
   net/    updates reminders feedback
 styles/   tokens.css base.css layout.css + one file per component group
@@ -1159,7 +1159,8 @@ item's types, v1.2.5). File references follow §4.12.
   - light themes declare `color-scheme: only light`, and dark themes `dark`, on `:root` and in the meta tag;
   - under detected forcing, the app falls back to a dark theme and paints user-chosen colors pre-inverted (v1.6.1). v1.3.2's probe
     found that Chromium's forced dark (`WebContentsForceDark`) darkens a page that declares `only light`: the declaration
-    protects the dark themes, and v1.6.1's probe and fallback protect the light ones.
+    protects the dark themes, and v1.6.1's probe and fallback protect the light ones;
+  - with a dark system preference Chromium leaves the app's pages alone; with a light one it repaints dark themes too.
 - **Search, filter and sort (O26):** they live in the ⋯ menu.
   - A toolbar Search button can be switched on in Settings › General (off by default); it sits left of Select (v1.4.3).
   - Sort: manual (the default), due date ascending or descending, title.
@@ -1250,7 +1251,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Unit | `node --test "tests/unit/**/*.test.js"` (Node 24, no dependencies) | `src/core` through adapters (Map-backed fakes for storage and IndexedDB), the server libs, the tools (stamp, vendor manifest), the frozen formats (§4.12) and the source greps (§3). |
 | Server | `node --test "tests/server/**/*.test.js"` | Real HTTP on a free port, a fake ntfy upstream and a fake clock (`node:test` mock timers): static serving and headers in both modes, auth, limits, budgets, schedules, firing, persistence across restart. |
 | E2E | `@playwright/test` pinned to **1.64.1** (it reuses the installed Chromium build 1248), against `mp-server --dev` | Every feature at 1440 / 1024 / 390 px under the production CSP and allowlist. Fixtures seed `localStorage` and IndexedDB. |
-| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** Chromium with `--disable-3d-apis`: WebGL contexts are null, in workers and on `OffscreenCanvas` too, while 2d canvases keep working (an init script that nulled `getContext` would break those as well). **touch:** the `mobile` project's `hasTouch` and `isMobile`, with CDP `Input.dispatchTouchEvent` from the test (`tests/helpers/touch.js`, v1.3.5; Chromium only). **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests, and any test in another project that uses `/__dev/fault` or a simulated deploy, gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
+| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark`. **nowebgl:** Chromium with `--disable-3d-apis`: WebGL contexts are null, in workers and on `OffscreenCanvas` too, while 2d canvases keep working (an init script that nulled `getContext` would break those as well). **touch:** the `mobile` project's `hasTouch` and `isMobile`, with CDP `Input.dispatchTouchEvent` from the test (`tests/helpers/touch.js`, v1.3.5; Chromium only). **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests, and any test in another project that uses `/__dev/fault` or a simulated deploy, gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
@@ -2681,19 +2682,20 @@ v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
     - a stale `/v1/` tab saving another theme doesn't drop one created here;
     - deleting a theme here, and its Undo, while a `/v1/` tab saves another theme, keeps the other theme;
     - a malformed themes key is never overwritten by a save here (§4.4).
-- [ ] **v1.6.1 — Force Dark resistance** (U6)
-  - **Status (2026-12-24 14:13 UTC):** reviewed on `v1.6.1-forcedark`: no blocker or major; four verified minors (two test gaps, a scroll jump at a flip, High Contrast's month grid lines under forcing) go into Finalize, now running (stamp 1.6.1).
-  - The off-screen probe (`light-dark()` and `Canvas`), as in Folio's `src/look.js`. It re-checks on focus, on
-    `visibilitychange` and when `prefers-color-scheme` changes. The theme engine starts it and its listeners, so the
-    boot code (v1.5's) isn't edited.
+- [x] **v1.6.1 — Force Dark resistance** (U6)
+  - The off-screen probe (`light-dark()` and `Canvas`), designed in v1.6.1's brief from Chromium's measured forced dark
+    (the owner, 2026-12-24). It re-checks on focus, on `visibilitychange` and when `prefers-color-scheme` changes. The
+    theme engine starts it and its listeners, so the boot code (v1.5's) isn't edited.
   - **If forcing is detected:**
     - the app falls back to the last dark theme and shows the Appearance note;
     - `applyUserColor()` paints user-chosen colors (cards, calendar chips, color tiles) pre-inverted, using the
-      thresholds of Folio's `fdInv`, `fdBg` and `fdFg`. v1.6.1 changes only that helper and `src/theme/`, so it never
-      edits v1.5's files;
+      thresholds designed in v1.6.1's brief from Chromium's measured forced dark (the owner, 2026-12-24).
+      v1.6.1 changes that helper, `src/theme/`, the note and the editor's hint (`src/ui/settings/`), the particles'
+      first colors (`src/fx/control.js`), 🌗's toast (one line of `main.js`) and two tokens (`tokens.css`, used once
+      each in `forms.css` and `calendar.css`; v1.5 is merged);
     - pre-inverted swatches.
-  - The forcedark e2e project covers the flag's variants (inversion method, image behaviour) and asserts those computed
-    colors. The calendar-chip assertions run once v1.5 is on `main`, at Finalize at the latest.
+  - The forcedark e2e project covers the flag under a light and a dark system preference and asserts the computed and
+    the painted colors; the flag's own variants do nothing in this Chromium.
 
 ### v1.7 — Updates, offline, storage tools
 
@@ -3483,7 +3485,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
 | U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |
-| U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
+| U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 (the probe, the fallback and the corrected colors: done) |
 | U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement: done) |
 | U8 | Ctrl+S exports everything | v1.3.8 (Ctrl+S, toolbar ⋯) |
 | U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail: done) |
