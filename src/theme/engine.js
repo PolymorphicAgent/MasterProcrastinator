@@ -149,8 +149,9 @@ function mix6040(a, b) {
 
 /**
  * The values that replace a theme's own while the browser forces its dark colors, as `[property, value]` pairs: text colors it would darken are
- * lightened, fills it would darken are scaled, the texts on the two buttons follow their new colors, and the checked switch's knob and the opened
- * day's ring get colors of their own. A variable the theme lacks counts as Midnight's.
+ * lightened, fills it would darken are scaled (the border too: the month grid draws its lines with it as a background), the texts on the two buttons
+ * follow their new colors, and the checked switch's knob and the opened day's ring get colors of their own. A variable the theme lacks counts as
+ * Midnight's.
  */
 function forcedValuesOf(theme) {
   const of = (name) => (Object.hasOwn(theme.vars, name) ? theme.vars[name] : MIDNIGHT.vars[name]);
@@ -164,6 +165,7 @@ function forcedValuesOf(theme) {
     ['--accent', fdBg(fdText(of('--accent')))],
     ['--primary', primary],
     ['--primary-500', primary500],
+    ['--border', fdBg(of('--border'))],
     ['--on-primary', fdFg(primary)],
     ['--on-primary-500', fdFg(primary500)],
     ['--knob-on', contrastRatio(knob, primary500) >= 3 ? knob : TEXT.black],

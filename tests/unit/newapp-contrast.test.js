@@ -74,7 +74,8 @@
 // v1.6.1 (item 4): `forcedPairsOf` judges what `applyTheme` sets while the browser forces its dark colors, over the eight dark presets and a custom theme with a
 // pale --primary-500, each color AS PAINTED by the measured rules of Chromium 156's forced dark (a text color with `br < 150` and a background with `br > 205`
 // get the lightness `min(110 - L, 100)` in Lab, hue kept): the text on both buttons (3.2:1), the checked knob on its track (3:1), --accent, --link, --muted and
-// --text on --surface (4.5:1) and the opened day's ring on it (3:1).
+// --text on --surface (4.5:1) and the opened day's ring on it (3:1). And the month grid's lines, `--border` painted as a background, stay as far from a
+// day's --surface as the theme has them (or 3:1).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1634,6 +1635,27 @@ describe('forced dark: the values as painted (v1.6.1, item 4)', () => {
     assert.equal(Object.keys(themes).length, 9);
     for (const theme of Object.values(themes)) assert.equal(forcedPairsOf(theme).length, 8);
     assert.deepEqual(forcedFailuresOf(themes), []);
+  });
+
+  // The month grid draws its lines as `--border` behind the 1 px spacing between the cells: a background there, a border everywhere else.
+  test("the month grid lines stay: --border as a painted background is as far from a day's --surface as the theme has it, or 3:1", () => {
+    const sheet = readSheet('calendar.css');
+    assert.match(sheet, /\.cal-grid \{[^{}]*background: var\(--border\);/);
+    assert.match(sheet, /\.cal-grid td \{[^{}]*background: var\(--surface\);/);
+    const darkRoot = themesOf(readSheet('tokens.css')).Midnight;
+    const lost = (name, painted, declared) => {
+      const line = contrast(asBackground(colorOf(painted, '--border')), asBackground(colorOf(painted, '--surface')));
+      const own = contrast(colorOf(declared, '--border'), colorOf(declared, '--surface'));
+      return line < Math.min(3, own) ? [`${name}: the grid line is ${line.toFixed(2)}:1`] : [];
+    };
+    const dark = PRESETS.filter((p) => p.mode === 'dark');
+    assert.deepEqual(dark.flatMap((p) => lost(p.name, themes[p.name], { ...darkRoot, ...p.vars })), []);
+    const high = PRESETS.find((p) => p.id === 'high-contrast');
+    assert.equal(themes[high.name]['--border'], '#cdcdcd');
+    // planted: the white border left as the theme has it is repainted as dark as the cell
+    const planted = lost(high.name, { ...themes[high.name], '--border': high.vars['--border'] }, high.vars);
+    assert.equal(planted.length, 1);
+    assert.match(planted[0], /^High Contrast: the grid line is 1\.0\d:1$/);
   });
 
   test('planted: a light gray knob on every track, and accent text left as the theme has it, fail by name', () => {

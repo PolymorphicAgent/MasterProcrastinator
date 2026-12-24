@@ -929,7 +929,7 @@ describe('Force Dark: applyTheme and swatchesOf', () => {
     }
   });
 
-  test('while forcing the ten values replace the theme\'s own; every other value stays', () => {
+  test('while forcing the eleven values replace the theme\'s own; every other value stays', () => {
     for (const theme of PRESETS.filter((t) => t.mode === 'dark')) {
       const { doc, style } = fakeDoc();
       applyTheme(doc, theme, true);
@@ -937,7 +937,7 @@ describe('Force Dark: applyTheme and swatchesOf', () => {
       const want = Object.fromEntries(plainValuesOf(theme));
       Object.assign(want, {
         '--text': fdText(v['--text']), '--link': fdText(v['--link']), '--muted': fdBg(fdText(v['--muted'])), '--accent': fdBg(fdText(v['--accent'])),
-        '--primary': fdBg(v['--primary']), '--primary-500': fdBg(v['--primary-500']),
+        '--primary': fdBg(v['--primary']), '--primary-500': fdBg(v['--primary-500']), '--border': fdBg(v['--border']),
         '--on-primary': fdFg(fdBg(v['--primary'])), '--on-primary-500': fdFg(fdBg(v['--primary-500'])),
       });
       const got = Object.fromEntries(style);
@@ -949,6 +949,10 @@ describe('Force Dark: applyTheme and swatchesOf', () => {
     const solar = fakeDoc();
     applyTheme(solar.doc, presetById('solar-warm'), true);
     assert.equal(solar.style.get('--accent'), '#fa7b22');
+    assert.equal(solar.style.get('--border'), presetById('solar-warm').vars['--border']);
+    const high = fakeDoc();
+    applyTheme(high.doc, presetById('high-contrast'), true);
+    assert.equal(high.style.get('--border'), '#cdcdcd', 'a white border is also the month grid\'s line color, a background');
     assert.equal(solar.style.get('--day-ring'), '#f2cc6e');
     assert.equal(solar.style.get('--on-primary-500'), '#00fa00');
     assert.equal(solar.style.get('--knob-on'), TEXT.black);
@@ -965,7 +969,7 @@ describe('Force Dark: applyTheme and swatchesOf', () => {
     const [bare, pale] = customThemesOf([custom('bare', {}), custom('pale', { '--primary-500': '#fde68a', '--accent': '#fef9c3', '--muted': '#fef9c3' })]);
     const a = fakeDoc();
     applyTheme(a.doc, bare, true);
-    const want = Object.fromEntries([...Object.keys(MIDNIGHT.vars)].filter((n) => ['--text', '--link', '--muted', '--accent', '--primary', '--primary-500'].includes(n)).map((n) => [n, MIDNIGHT.vars[n]]));
+    const want = Object.fromEntries([...Object.keys(MIDNIGHT.vars)].filter((n) => ['--text', '--link', '--muted', '--accent', '--primary', '--primary-500', '--border'].includes(n)).map((n) => [n, MIDNIGHT.vars[n]]));
     assert.deepEqual(Object.fromEntries(a.style), {
       ...want, '--on-primary': TEXT.white, '--on-primary-500': TEXT.white, '--knob-on': '#cdcdcd', '--day-ring': '#a682f1',
     });
