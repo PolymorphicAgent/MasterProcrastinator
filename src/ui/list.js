@@ -2,7 +2,7 @@
 // the Active section (a `ul` of cards, the Active empty text), the Completed accordion and, from v1.4.0, the Past & dismissed events accordion (each a `details.b-acc`),
 // filtered and sorted by the search bar, and is the one place that decides WHEN a draw may happen.
 //
-//   const list = createList(document, { store, files, sort, filter, raster, onExport, onClock });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control and `filter` the type filter's (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
+//   const list = createList(document, { store, files, sort, filter, raster, onExport, onClock, onDrawn });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control and `filter` the type filter's (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
 //   list.state()          frozen { query, sort, sortStored, type, searchOpen, deferred, selecting, selected: [ids], active: [keys], completed: [keys], past: [keys] }
 //   list.openSearch(focus, opener)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects; `opener` (v1.4.3, optional) is the
 //                            element that opened it (the toolbar's Search button): the bar's Close gives the focus back to it
@@ -26,6 +26,8 @@
 //   `created` (v1.4.1, item 7, optional): the "Show date created" control (src/ui/sort.js's `createCreatedControl`: `state`, `change`, `onChange`); `state().on` is the card model's `showCreated`,
 //                      a change redraws (held back by a drag as any redraw); absent: off. `holdMs` (optional): a function returning the ms a task just checked off stays in Active (absent: 0).
 //   `onClock` (v1.4.0, item 10, optional): called when the clock wakes the list (a local midnight, the end of an event, the page becoming visible), so the page can redraw what shows counts.
+//   `onDrawn` (v1.5.3, item 5, optional): called last in each draw of the list, a failed one too (its own error is thrown again from a timer), and never for a draw held back by a drag; the
+//                      rail draws from it.
 //
 // It subscribes to the store itself: a `change` of `tasks` whose `tasks().views` is a new array, and every `state` event that changes what a card shows
 // (a store state's phase, read-only reason, files, inline move or pending foreign write), redraw; `busy` is `aria-busy` and the class `busy` on `#list` at once.
@@ -135,6 +137,7 @@ export function createList(doc, options = {}) {
   if (!hasFns(drag, ['createPointerDrag', 'dropPlace'])) throw typeError('drag must hold the engine');
   if (options.onExport !== undefined && typeof options.onExport !== 'function') throw typeError('onExport must be a function');
   if (options.onClock !== undefined && typeof options.onClock !== 'function') throw typeError('onClock must be a function');
+  if (options.onDrawn !== undefined && typeof options.onDrawn !== 'function') throw typeError('onDrawn must be a function');
   const { created, holdMs } = options;
   if (created !== undefined && !hasFns(created, ['state', 'change', 'onChange'])) throw typeError('created must have state, change and onChange');
   if (holdMs !== undefined && typeof holdMs !== 'function') throw typeError('holdMs must be a function');
@@ -701,6 +704,12 @@ export function createList(doc, options = {}) {
       } catch {
         // nothing more to do: the error above is the one that matters
       }
+    }
+    if (options.onDrawn === undefined) return;
+    try {
+      options.onDrawn(); // after a failed draw too: what the page shows beside the list follows the store, not the cards
+    } catch (err) {
+      throwLater(err);
     }
   }
 

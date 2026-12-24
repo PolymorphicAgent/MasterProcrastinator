@@ -84,6 +84,19 @@ const isObj = (v) => v !== null && typeof v === 'object';
 const throwLater = (err) => setTimeout(() => { throw err; }, 0);
 const sameMonth = (a, b) => a.year === b.year && a.month === b.month;
 
+/** Make `wanted` the children of `parent`, in order, moving only those out of order (a longest increasing run stays). The rail's rows use it too (rail.js). */
+export function setChildren(parent, wanted) {
+  const keeping = new Set(wanted);
+  for (const child of Array.from(parent.children)) if (!keeping.has(child)) child.remove();
+  const at = new Map(Array.from(parent.children).map((child, i) => [child, i]));
+  const stays = keepFlags(wanted.map((child) => at.get(child) ?? -1));
+  let ref = null;
+  for (let i = wanted.length - 1; i >= 0; i--) {
+    if (!stays[i]) parent.insertBefore(wanted[i], ref);
+    ref = wanted[i];
+  }
+}
+
 export function createMonth(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
@@ -212,19 +225,6 @@ export function createMonth(doc, options = {}) {
   root.replaceChildren(head);
 
   // ---------- the chips ----------
-
-  /** Make `wanted` the children of `parent`, in order, moving only those out of order (a longest increasing run stays). */
-  function setChildren(parent, wanted) {
-    const keeping = new Set(wanted);
-    for (const child of Array.from(parent.children)) if (!keeping.has(child)) child.remove();
-    const at = new Map(Array.from(parent.children).map((child, i) => [child, i]));
-    const stays = keepFlags(wanted.map((child) => at.get(child) ?? -1));
-    let ref = null;
-    for (let i = wanted.length - 1; i >= 0; i--) {
-      if (!stays[i]) parent.insertBefore(wanted[i], ref);
-      ref = wanted[i];
-    }
-  }
 
   function buildChip(place, key) {
     const li = el('li', 'cal-item drag-handle');

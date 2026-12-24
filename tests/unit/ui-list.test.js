@@ -29,6 +29,9 @@
 // v1.4.1 (Part 3, items 6 to 8), the rows at the very end; mutations shown once in a scratch copy, never committed: the hold started after the action; the clock
 // ignoring tasks; `completing` left on after the move; the handle removed at completion during the hold; the counts taken from the held sections; a piece
 // appended after the mark; `created` left out of sameModel's use (a setting change not drawn); a refused write not ending the hold; Undo not dropping the hold.
+//
+// v1.5.3 (Part 2a, item 5), `onDrawn` at the very end; mutations shown once in a scratch copy, never committed: not called; called only after a draw that did not
+// throw; called from the clock hook alone; called while a draw is held back by a drag.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -489,9 +492,9 @@ function fakeOpenTask() {
 /** A page with a list over a fake store (or the one given). */
 function mount({
   list = [], store = fakeStore(list), sort = fakeSort(), filter = fakeFilter(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
-  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, created, holdMs, askDate,
+  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, onDrawn, created, holdMs, askDate,
 } = {}) {
-  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, created, holdMs, askDate });
+  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, onDrawn, created, holdMs, askDate });
   const el = (id) => doc.getElementById(id);
   return {
     doc, store, sort, filter, files, drag, ui, el, openTask,
@@ -4788,5 +4791,113 @@ describe('v1.5.2: reschedule over the real store (items 1 and 3)', () => {
     await settle(300);
     assert.equal(raw(), withTwin, 'nothing written');
     assert.deepEqual(m.toastText(), [WORDS.undoChanged]);
+  });
+});
+
+describe('v1.5.3: onDrawn (item 5)', () => {
+  const two = () => [task('a', { title: 'A' }), task('b', { title: 'B' })];
+  /** A list whose `onDrawn` records the titles in Active at each call. */
+  function counted(opts = {}) {
+    const seen = [];
+    let m = null;
+    m = mount({ list: two(), ...opts, onDrawn: () => seen.push(m === null ? 'first' : m.titles('active').join()) });
+    return { m, seen };
+  }
+
+  test('once per draw, at its end: the first draw, a store change, a search, the clock and the end of a hold', async () => {
+    const { m, seen } = counted({ holdMs: () => 900 });
+    assert.deepEqual(seen, ['first']);
+    m.store.setList([...two(), task('c', { title: 'C' })]);
+    assert.deepEqual(seen, ['first', 'A,B,C'], 'after the cards are in the page');
+    m.ui.openSearch('search');
+    m.el('search-input').value = 'B';
+    m.el('search-input').fire('input');
+    assert.deepEqual(seen.slice(2), ['B']);
+    mock.timers.tick(14 * 3600 * 1000 + 1001);
+    assert.equal(seen.length, 4, 'the midnight wake draws once');
+    m.el('search-input').value = '';
+    m.el('search-input').fire('input');
+    assert.equal(seen.length, 5);
+    m.store.script.updateItem = () => new Promise(() => {});
+    controlOf(m.card('A'), 'chk').click();
+    const held = seen.length;
+    mock.timers.tick(899);
+    assert.equal(seen.length, held);
+    mock.timers.tick(2);
+    assert.equal(seen.length, held + 1, 'the hold ended with a draw');
+    m.ui.destroy();
+  });
+
+  test('a state event that draws nothing calls nothing', () => {
+    const { m, seen } = counted();
+    m.store.setState({ busy: true });
+    m.store.setState({ busy: false });
+    assert.equal(seen.length, 1);
+  });
+
+  test('after a draw that failed too', () => {
+    let calls = 0;
+    const m = mount({ list: two(), onDrawn: () => { calls += 1; } });
+    m.card('A').byClass('title')[0].fail = 'text';
+    assert.doesNotThrow(() => m.store.setList([task('a', { title: 'Changed' }), task('b', { title: 'B' })]));
+    assert.equal(calls, 2, 'the failed draw calls it');
+    assert.throws(() => mock.timers.tick(1), /planted text failure/);
+  });
+
+  test('its own error is thrown again from a timer, never out of the store\'s emit, and the list goes on', () => {
+    let calls = 0;
+    let boom = false;
+    const m = mount({
+      list: two(),
+      onDrawn: () => {
+        calls += 1;
+        if (boom) throw new Error('planted onDrawn');
+      },
+    });
+    boom = true;
+    assert.doesNotThrow(() => m.store.setList([task('b', { title: 'B' })]));
+    assert.equal(calls, 2);
+    assert.deepEqual(m.titles('active'), ['B']);
+    assert.throws(() => mock.timers.tick(1), /planted onDrawn/);
+  });
+
+  test('none during a drag or a pending drop, once after it', async () => {
+    const { m, seen } = counted();
+    m.drag.active = true;
+    m.store.setList([task('a', { title: 'A renamed' }), task('b', { title: 'B' })]);
+    mock.timers.tick(15 * 3600 * 1000);
+    assert.equal(seen.length, 1, 'held back');
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.equal(seen.length, 2);
+
+    const gate = deferred();
+    m.store.script.moveItem = () => gate.promise;
+    const [a, b] = m.cards();
+    m.drag.opts.onDrop({ mode: 'list', item: a, items: [b], slot: 1 });
+    m.drag.opts.onEnd({ mode: 'list', dropped: true, reason: 'drop' });
+    m.store.setList([task('b', { title: 'B' }), task('a', { title: 'A renamed' })]);
+    assert.equal(seen.length, 2, 'the move has not settled');
+    gate.resolve({ status: 'written', id: 'a', from: { before: ['b'], after: [] }, ctx: {} });
+    await microtasks();
+    assert.equal(seen.length, 3);
+  });
+
+  test('a search half a second after an event\'s end calls it, though it uses that end\'s wake up', () => {
+    let calls = 0;
+    const m = mount({ list: [ev('e')], onDrawn: () => { calls += 1; } }); // 14:00 to 16:00 on 2026-12-19
+    mock.timers.tick(6 * 3600 * 1000 + 500);
+    assert.equal(calls, 1, 'the timer is a second after the end');
+    m.ui.openSearch('search');
+    m.el('search-input').value = 'x';
+    m.el('search-input').fire('input');
+    assert.equal(calls, 2);
+    mock.timers.tick(5000);
+    assert.equal(calls, 2, 'the draw re-armed the clock past that end: only onDrawn tells');
+    m.ui.destroy();
+  });
+
+  test('onDrawn must be a function', () => {
+    assert.throws(() => mount({ onDrawn: 5 }), /createList: onDrawn must be a function/);
   });
 });
