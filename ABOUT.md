@@ -11,7 +11,7 @@ To keep opening the classic version in this browser, turn on **Always open class
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
 ## Privacy
-Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
 
 ## Your tasks
 - Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder, or use **↑ Move to top**, **⇄ Swap with…** and the ⋯ menu; **＋ New task here** under a card adds a task right after it (all in Manual order, with Undo). **Move to date…**, in the ⋯ menu of an active card, gives it another date (with Undo), under any search or sort.
@@ -42,7 +42,11 @@ Your tasks stay in this browser. The app checks this site for updates: when you 
 - It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly. An app installed from Safari starts empty: export your tasks first, then import them in it.
 
 ## Updates
-- When a new version is ready, **A new version is available** appears at the bottom of the page. **Reload** takes it, after a save or an import has finished; **✕** (Later) hides the message for 4 hours.
+- When a new version is ready, **A new version is available** appears at the bottom of the page. **✕** (Later) hides the message for 4 hours.
+- **Reload** brings the new version to every open tab of the site. Each tab first finishes its own saves, imports, restores and exports, and lets an Undo or error message go. A tab with an open dialog says **Update ready — reloads when you close this**, and reloads when you close it.
+- Refreshing the page no longer brings the new version: press Reload, or close every tab of the site and open it again.
+- If the new version can't be downloaded whole, the old one stays, and **Reload** says so.
+- After one visit, the app opens without a connection. An installed app too: open it once while connected. The classic version needs a connection.
 - **Settings ⚙️ › About** shows the version, the build and the last check for updates, and has **Reload** when a new version is ready.
 
 ## Themes

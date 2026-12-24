@@ -93,8 +93,14 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
    byte for byte, as `text/html`, `no-cache` and the classic CSP): the two answers that keep the way back to the new version
    and the way to classic open. It fails on purpose while `CSP_MODE=report-only` is set.
 
+   Its `precache` check is the service worker's install, judged from outside: it takes the list of files from the served
+   `/sw.js`, compiles that script, compares the list with the checkout's files, asks for every file on it the way a browser's
+   worker does (`?b=<build>`) and compares each with its sha256. A `sw.js` that was never stamped, or an empty list, fails:
+   no browser could install it.
+
 2. **The container, from the inside** (`check-container`): the user isn't root, the data folder is writable and a new file
    there gets mode 0600, the path resolver refuses a symlink, the capabilities are gone and the app folder is read-only.
+   Its `precache` check compares the list of `sw.js` with the image's own files (the same names, each with its sha256).
 
    ```sh
    docker compose -f deploy/docker-compose.mp.yml run --rm -v "$PWD/tools/check-container.mjs:/t/check-container.mjs:ro" mp node /t/check-container.mjs
@@ -136,7 +142,14 @@ Before the cutover, check what Cloudflare does to the site on a hostname nobody 
    served HTML, then on classic's page `/v1/` (it must answer 200) and the three files it names, taken from that page and
    resolved against `/v1/` (a versioned vendor script, a stylesheet and the first script outside `vendor/`). It fails if
    Cloudflare changed any HTML (an injected script or style, Cloudflare Fonts, Rocket Loader), added a `max-age`, or put a
-   challenge page in front of the check. `cf-cache-status` is printed, never failed.
+   challenge page in front of the check.
+
+   `cf-cache-status` is judged for three paths, by the `edge-cache` check: `/sw.js`, `/version.json` and `/` are asked twice
+   each, at their own URL. It fails on `HIT`, `STALE` or `UPDATING` (the edge answered from its own copy, which would hold
+   every browser on an old build) and on a `Cache-Control` that isn't `no-cache`; `MISS`, `EXPIRED` and `REVALIDATED` only
+   warn, naming the Cache Rule that should bypass the edge cache for them (the edge stores the path, so the rule doesn't match
+   it); `BYPASS`, `DYNAMIC` or no header is right. For every other path the value is only printed. `precache` judges every file
+   of the worker's list as delivered; Cloudflare's beacon in the page gives a `warn`, like in `bytes`.
 3. Fix what it names (the next section), then delete the temporary hostname.
 
 ## The cutover
@@ -177,7 +190,8 @@ added the header.
 - **Cloudflare Web Analytics** stays on (the owner's choice, 2026-12-13: switching it off for one hostname is a paid
   feature). Its automatic setup injects a `beacon.min.js` script into every page; the site's CSP (the new app's at `/`,
   classic's under `/v1/`) blocks it, so it loads nothing and sends nothing, and the console shows one CSP error.
-  `check-host --public` takes exactly that tag out before comparing and prints `bytes` as a `warn` line, not a failure.
+  `check-host --public` takes exactly that tag out before comparing and prints `bytes` (and `precache`) as a `warn` line, not
+  a failure. The service worker takes the same tag out of the page it keeps, so a kept page holds none and shows no such error.
 - **Off for this hostname:** Rocket Loader, Email Address Obfuscation, Zaraz,
   **Cloudflare Fonts** (it replaces the Google Fonts link with an inline `<style>`), **Page Shield** (client-side security
   monitoring: it adds a `Content-Security-Policy-Report-Only` header with a `report-uri` on another origin, so browsers
@@ -186,10 +200,28 @@ added the header.
   `max-age=31536000` header. `check-host --public` passes the delivered header when it is the server's own value or has a
   max-age of at least 15552000 (`includeSubDomains` and `preload` allowed) and says which; origin mode stays exact.
 - **Cache Rules, scoped to the hostname, two of them:**
-  - one that **bypasses the edge cache** for HTML, `sw.js`, `version.json` and `/api/*`;
+  - one that **bypasses the edge cache** for HTML, `sw.js`, `version.json` and `/api/*` (`check-host --public`'s `edge-cache`
+    check verifies it for `/sw.js`, `/version.json` and `/`);
   - one that sets Browser TTL to **"Respect origin"**, created at the cutover, when the new server sends its own
     `Cache-Control` on every response.
 - The zone-wide Browser Cache TTL stays as it is: it also covers Folio.
+
+## The service worker (v1.7.1)
+
+From v1.7.1 the app registers `/sw.js`, which keeps one whole, checked copy of the app's files in the browser, so the app
+opens without a connection. The copy holds only shipped files, never a task.
+
+- **After a deploy** a browser that has the worker downloads the new build in the background and takes it when **Reload** is
+  pressed, or when every tab of the site was closed. A refresh never does: it shows the kept build and offers Reload.
+- **`--kill-sw` switches the worker off for everyone.** `npm run stamp -- <X.Y.Z> --kill-sw` adds `"killSW": true` to
+  `version.json`: at its next check every running page removes its worker and the kept copy, and registers none while the line
+  is there. The next stamp without the flag takes the line out, and browsers register again. Use it when the worker itself is
+  at fault (it keeps serving something broken, or an update can't get through). It needs a page that runs far enough to check:
+  for a build that doesn't boot, roll back instead (below).
+- **`CSP_MODE=report-only` and workers.** While `CSP_MODE=report-only` is on, no browser installs a worker and a served page
+  keeps its enforced policy. The way out of a policy that breaks the app is a build with the corrected policy, deployed with
+  the switch off, or `--kill-sw`.
+- **A Finalize that fails** after the stamp restores three files, not two: `git restore src/version.js version.json sw.js`.
 
 ## Rollback
 
@@ -198,8 +230,9 @@ A release that fails to boot is rolled back, not fixed forward. There are two ro
 **To the previous checkpoint's commit, on the homelab** (the usual one): `git checkout <that commit>` and redeploy as in
 the next section. It serves the same origin, and every release reads and writes the data of the next one without loss.
 Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes), because these targets serve a
-`version.json`; older tabs move on their next load. A target with no service worker retires installed ones through the
-server's built-in `/sw.js`.
+`version.json`; older tabs move on their next load. To a checkpoint: a browser with a worker moves when Reload is pressed or
+all its tabs were closed, never by a refresh. A target with no service worker retires installed ones through the server's
+built-in `/sw.js`.
 
 **Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of
 the site first. That host has no `version.json`, so no open tab learns of the rollback or stops its background work:
@@ -217,6 +250,10 @@ script on the site) come back too.
 1.0's page loads `js/` and `css/` by the same unversioned URLs that `check-host --public` fetched from the homelab through
 the edge, so the edge may hold 1.1's copies, and a 1.0 page running a 1.1 script on real data is the result.
 
+**Oracle: a browser with a worker opens the kept new app once more**, drops the worker at that page's first check without a
+message, and gets classic 1.0 at the next load. So after the purge, open the site, wait a few seconds and reload, once in each
+browser, before you judge or use it.
+
 Coming back from the fallback, to the homelab:
 the first 1.1 load after the fallback shows the seal-broken notice and deletes no file for 24 h; that is expected.
 
@@ -229,7 +266,8 @@ in that run). Then Purge Everything in Cloudflare as a precaution, so that nothi
 
 - **What comes back.** Classic 1.1 is at `/` again and the preview is at `/next.html` again. `/v1/` is still classic's copy,
   byte for byte the root. Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes),
-  because these targets serve a `version.json`; older tabs move on their next load.
+  because these targets serve a `version.json`; older tabs move on their next load. A browser with a service worker moves when
+  Reload is pressed or all its tabs were closed, never by a refresh.
 - **Data.** The new app's data is read and edited by classic 1.1 without loss (tested: classic 1.1 boots over data the new app
   wrote, renders it and edits it). Backups the new app took (the `pre2` backup and the prerelease ones) stay in IndexedDB, in the
   `files` store, and classic never lists them.
@@ -283,4 +321,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `check-host`'s `switch-over` fails on `/v1/mp-check-host-missing` | The answer isn't the server's `/v1/` page: the edge replaced the 404 (a custom error page) or the body, or `CSP_MODE=report-only` is set | Turn off error-page rewriting for this hostname; comment out `CSP_MODE` and `up -d` again |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
 | `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
+| `check-host`'s `precache` fails: "the placeholder (not stamped)", "the list lacks" or "not the bytes of the list's sha256" | The checkout isn't a stamped commit (a branch before Finalize, a hand-edited or CRLF file), or something between the server and the check changes a file | Deploy the commit the parent named; clone on the Linux host; turn off the edge feature that rewrites files; purge the cache |
+| `check-host --public`'s `edge-cache` fails with `HIT`, `STALE` or `UPDATING`, or warns with `MISS`, `EXPIRED` or `REVALIDATED` | The Cache Rule that bypasses the edge cache for HTML, `sw.js` and `version.json` is missing or doesn't match the hostname | Fix the rule (Cloudflare settings, above), purge the cache and run the check again |
+| `check-container`'s `precache` fails | The image's files aren't the ones `sw.js` lists: an unstamped checkout, or a file the image lost | Deploy the commit the parent named and build again |
 | `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |
