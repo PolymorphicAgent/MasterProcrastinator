@@ -12,6 +12,8 @@
 export const TEXT = Object.freeze({ white: '#ffffff', black: '#000000' });
 export const DEFAULT_DARK = 'midnight';
 export const DEFAULT_LIGHT = 'soft-light';
+/** The dark text of a user color or a button under Chromium's forced dark (v1.6.1): the browser paints a text color of `set` as `painted`. */
+export const FORCED_BLACK = Object.freeze({ set: '#00fa00', painted: '#004b00' });
 
 /** The `--danger` of tokens.css's dark rule, which Solar Warm and High Contrast override: the About line's `from`. */
 const DANGER_FROM = '#f87171';
