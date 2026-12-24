@@ -2078,7 +2078,7 @@ const exactMediaBlocks = (css, query) => {
   return mediaBlocks(css, `${query} {`).slice(0, marked);
 };
 
-/** What the briefs of v1.5.0 (item 6), v1.5.1 (item 5) and v1.5.2 (item 7) fix in calendar.css: [] when all hold. `css` has its comments removed. */
+/** What the briefs of v1.5.0 (item 6), v1.5.1 (item 5), v1.5.2 (item 7) and v1.5.3 (item 4) fix in calendar.css: [] when all hold. `css` has its comments removed. */
 function calendarCssProblems(css) {
   const out = [];
   const rules = rulesOf(css);
@@ -2142,8 +2142,10 @@ function calendarCssProblems(css) {
   // v1.5.1: the week
   needIn(plain, '', '.week', ['display: grid', 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'gap: 8px', 'margin: 0', 'padding: 0', 'list-style: none']);
   needIn(plain, '', '.wday', ['min-width: 0', 'min-height: 150px', 'padding: 8px', 'border: 1px solid var(--border)', 'border-radius: 12px',
-    'background: var(--surface)']);
+    'background: var(--surface)', 'scroll-margin: 130px 0 16px']); // v1.5.3: openWeek's day clears the sticky header
   needIn(plain, '', '.wday.today', ['border-color: var(--accent)', 'box-shadow: 0 0 0 1px var(--accent)']);
+  // v1.5.3: the opened day; a held drag's day shows the drag's own look
+  needIn(plain, '', '.wday.hl:not([data-drop-target])', ['outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'outline-offset: -2px']);
   needIn(plain, '', '.wday h4', ['margin: 0', 'color: var(--muted)', 'font: 13px var(--mono)', 'text-transform: uppercase']);
   needIn(plain, '', '.wday.today h4', ['color: var(--accent)']);
   needIn(plain, '', '.week .wev small', ['white-space: normal']);
@@ -2216,6 +2218,12 @@ function calendarCssProblems(css) {
     needIn(forced, at, '.cal-grid td.sel:not([data-drop-target])', ['outline: 2px solid Highlight']);
     needIn(forced, at, '.cal-cell.today .dn', ['forced-color-adjust: none', 'background: Highlight', 'color: HighlightText']);
     needIn(forced, at, '.wday.today', ['outline: 2px solid Highlight']);
+    // v1.5.3: the opened day is a double line; today keeps an outline of its own
+    needIn(forced, at, '.wday.hl', ['padding: 6px', 'border: 3px double CanvasText']);
+    needIn(forced, at, '.wday.hl:not(.today):not([data-drop-target])', ['outline: none']);
+    needIn(forced, at, '.wday.today.hl:not([data-drop-target])', ['outline: 2px solid Highlight', 'outline-offset: 0']);
+    const inOrder = forced.map((r) => squash(r.selector));
+    if (inOrder.indexOf('.wday.hl') < inOrder.indexOf('.wday.today')) out.push('forced colors: .wday.hl comes before .wday.today');
   }
   if (dotBlocks.length !== 1) out.push('the forced-colors block of the dots is missing or repeated');
   else {
@@ -2376,7 +2384,21 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
       .includes('.week lacks grid-template-columns: repeat(7, minmax(0, 1fr))'));
     assert.ok(problems(swap('  min-height: 150px;\n', '')).includes('.wday lacks min-height: 150px'));
     assert.ok(problems(swap('  box-shadow: 0 0 0 1px var(--accent);\n', '')).includes('.wday.today lacks box-shadow: 0 0 0 1px var(--accent)'));
-    assert.ok(problems(swap('    outline: 2px solid Highlight;\n  }\n}', '  }\n}')).includes('forced colors: .wday.today has no rule'));
+    // Changes on purpose in v1.5.3: the opened day's rules follow it, so it is no longer the block's last
+    assert.ok(problems(swap('  .wday.today {\n    outline: 2px solid Highlight;\n  }\n', '')).includes('forced colors: .wday.today has no rule'));
+  });
+
+  test("v1.5.3: a day without its margin, an opened day in plain --primary-500 or over a drag's look, and a forced-colors rule that is lost or first fail", () => {
+    assert.ok(problems(swap('  scroll-margin: 130px 0 16px;\n', '')).includes('.wday lacks scroll-margin: 130px 0 16px'));
+    assert.ok(problems(swap('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)'))
+      .includes('.wday.hl:not([data-drop-target]) lacks outline: 2px solid color-mix(in oklab, var(--primary-500) 60%, var(--text))'));
+    assert.ok(problems(swap('.wday.hl:not([data-drop-target]) {\n  outline', '.wday.hl {\n  outline')).includes('.wday.hl:not([data-drop-target]) has no rule'));
+    assert.ok(problems(swap('    border: 3px double CanvasText;\n', '')).includes('forced colors: .wday.hl lacks border: 3px double CanvasText'));
+    assert.ok(problems(swap('    outline: none;\n', '')).includes('forced colors: .wday.hl:not(.today):not([data-drop-target]) has no rule'));
+    assert.ok(problems(swap('    outline-offset: 0;\n', '')).includes('forced colors: .wday.today.hl:not([data-drop-target]) lacks outline-offset: 0'));
+    const hl = '  .wday.hl {\n    padding: 6px;\n    border: 3px double CanvasText;\n  }\n\n';
+    const first = swap(hl, '').replace('  .wday.today {\n    outline: 2px solid Highlight;', `${hl}  .wday.today {\n    outline: 2px solid Highlight;`);
+    assert.ok(problems(first).includes('forced colors: .wday.hl comes before .wday.today'));
   });
 
   test('v1.5.2: a one-class touch-action rule, one outside the 960 px block, a grip or a row that loses its rule and a ghost that shows the hidden states fail', () => {

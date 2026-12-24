@@ -1184,6 +1184,8 @@ export function calendarTokensOf(css) {
     today: part('.wday.today h4', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
     grip: part('.agenda .cal-grip', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
     hint: part('.cal-hint', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
+    // v1.5.3: the share of --primary-500 in the opened day's outline (the rest is --text)
+    hl: Number(part('.wday.hl:not([data-drop-target])', /outline:\s*2px solid color-mix\(in oklab, var\(--primary-500\) (\d+)%, var\(--text\)\)\s*;/)) / 100,
   });
 }
 
@@ -1212,6 +1214,10 @@ export function chipPairsOf(theme, tokens) {
   for (const [where, bg] of cells) out.push([`the picked day's ring (${tokens.ring}) on ${where}`, 3, c(tokens.ring), bg]);
   out.push([`the week's heading of today (${tokens.today}) on --surface`, 4.5, c(tokens.today), surface]);
   out.push([`the drag's hint (${tokens.hint}) on the panel`, 4.5, c(tokens.hint), over(c('--surface-2'), tokens.panel, c('--bg'))]);
+  // v1.5.3: the opened day's outline is inside its box, over --surface, with the panel outside
+  const outline = mixOklab(c('--primary-500'), tokens.hl, c('--text'));
+  out.push([`the opened day's outline on --surface`, 3, outline, surface]);
+  out.push([`the opened day's outline on the panel`, 3, outline, over(c('--surface-2'), tokens.panel, c('--bg'))]);
   return out;
 }
 
@@ -1227,14 +1233,15 @@ export function chipFailuresOf(themes, tokens) {
   return out;
 }
 
-describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
+describe('the calendar (v1.5.0, item 6; v1.5.1, item 5; v1.5.3, item 4)', () => {
   const tokensCss = readSheet('tokens.css');
   const presets = presetThemesOf(tokensCss);
   const modes = themesOf(tokensCss);
   const sheet = calendarTokensOf(readSheet('calendar.css'));
 
   test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8%, the picked day's ring and today's heading in the week are --accent, a row's grip --text and the hint --muted", () => {
-    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent', grip: '--text', hint: '--muted' });
+    // Changes on purpose in v1.5.3: the opened day's outline
+    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent', grip: '--text', hint: '--muted', hl: 0.6 });
   });
 
   test('the ten presets and both modes pass every calendar pair, for every item color', () => {
@@ -1243,8 +1250,16 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
     assert.deepEqual(chipFailuresOf(modes, sheet), []);
   });
 
-  test("each theme is judged on 88 pairs: five for each of 15 colors, nine on the three grounds, the ring twice, today's heading and the drag's hint", () => {
-    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 88);
+  // Changes on purpose in v1.5.3: the opened day's outline on two grounds
+  test("each theme is judged on 90 pairs: five for each of 15 colors, nine on the three grounds, the ring twice, today's heading, the drag's hint and the opened day twice", () => {
+    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 90);
+  });
+
+  test("planted: F3's plain --primary-500 outline of the opened day is under 3:1 in Midnight; a sheet without the mix throws", () => {
+    const f = chipFailuresOf(presets, { ...sheet, hl: 1 });
+    assert.ok(f.some((l) => l.startsWith("Midnight: the opened day's outline on --surface is 2.89:1")), f.join('\n'));
+    const css = readSheet('calendar.css');
+    assert.throws(() => calendarTokensOf(css.replace('color-mix(in oklab, var(--primary-500) 60%, var(--text))', 'var(--primary-500)')), /\.wday\.hl:not\(\[data-drop-target\]\) is not/);
   });
 
   test("planted: --muted on a chip's own 22% tint fails, and F3's --primary-500 ring is under 3:1 in Midnight", () => {
