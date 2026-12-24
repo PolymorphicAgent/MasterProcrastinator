@@ -166,12 +166,16 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
     if (its !== build && reg !== null && reg.waiting === w && !retired) onOutdated();
   }
 
-  function onFound(e) {
-    const w = e.currentTarget.installing;
-    if (w === null) return;
+  /** A worker that installs marks the tab once it waits. */
+  function noteInstall(w) {
     untilState(w, () => w.state !== 'installing').then(() => {
       if (w.state === 'installed') noteWaiting(w);
     });
+  }
+
+  function onFound(e) {
+    const w = e.currentTarget.installing;
+    if (w !== null) noteInstall(w);
   }
 
   /** The registration as it is now, another tab's too. */
@@ -193,6 +197,7 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
       followed.add(reg);
       reg.addEventListener('updatefound', onFound);
     }
+    if (reg.installing !== null) noteInstall(reg.installing); // its `updatefound` may be gone already
     if (reg.waiting !== null) noteWaiting(reg.waiting);
   }
 

@@ -465,6 +465,17 @@ describe('a waiting worker', () => {
     assert.equal(later.heard.outdated, 1);
   });
 
+  test('one whose install had begun before the registration was first looked at marks it too, once it waits', async () => {
+    const reg = servedReg();
+    reg.installing = new FakeWorker(B2, 'installing'); // its `updatefound` is gone
+    const w = world({ reg });
+    await settle();
+    assert.equal(w.heard.outdated, 0, 'not while it installs');
+    reg.end();
+    await settle();
+    assert.equal(w.heard.outdated, 1);
+  });
+
   test('of the own build does not (a page loaded past the worker), nor one whose install failed', async () => {
     const w = world({ reg: new FakeRegistration({ active: active(B1), waiting: waiting(B0) }) });
     await settle();
