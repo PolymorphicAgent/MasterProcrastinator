@@ -104,6 +104,8 @@
 //             callback, and the new files in PREVIEW_FILES.
 //             v1.3.7 adds src/ui/{dialog-task,task-model,keyboard}.js to those files and to PREVIEW_FILES (src/core/tasksave.js joins PREVIEW_FILES).
 //             v1.4.4 adds src/ui/{tile-model,tiles}.js to both (and src/core/tiles.js to PREVIEW_FILES).
+//             v1.6.0 adds the theme editor's src/theme/{draft,library}.js and src/ui/settings/{theme-model,theme-editor,shadow-picker}.js to
+//             PREVIEW_FILES, and none of the five names `createObjectURL` (comment-stripped; a theme file is downloaded through download.js).
 //   task      (v1.3.7, brief "Changed, unit") the task dialog and its sequence make no URL and open no page: in src/ui/dialog-task.js, src/ui/task-model.js,
 //             src/ui/keyboard.js and src/core/tasksave.js (comment-stripped) no `createObjectURL`, `FileReader`, `readAsDataURL`, `new Blob(`, `window.open`,
 //             `.target =`, `location.assign`, `location.replace` or `location.href`, and no string or template literal that starts `blob:` or `data:`:
@@ -674,6 +676,8 @@ const PREVIEW_FILES = [
   'src/ui/dialog-date.js',
   // v1.5.3: the rail's model and the rail
   'src/ui/rail-model.js', 'src/ui/rail.js',
+  // v1.6.0: the theme editor's draft, its writer, its words, the editor and the shadow picker (skipped while missing)
+  'src/theme/draft.js', 'src/theme/library.js', 'src/ui/settings/theme-model.js', 'src/ui/settings/theme-editor.js', 'src/ui/settings/shadow-picker.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -2340,5 +2344,32 @@ describe('list: every write is a store operation, and the list files put no mark
   test("this file's header names the list rule", () => {
     const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 150).join('\n').replace(/\n\/\/\s*/g, ' ');
     assert.match(head, /list {6}\(v1\.3\.6, brief "Changed, unit"\) every list write is a store operation with an Undo/);
+  });
+});
+
+describe('v1.6.0: the preview files and the URL rule hold the theme editor\'s modules', () => {
+  const FILES = ['src/theme/draft.js', 'src/theme/library.js', 'src/ui/settings/theme-model.js', 'src/ui/settings/theme-editor.js',
+    'src/ui/settings/shadow-picker.js'];
+  /** The theme editor's files that name `createObjectURL` in their code. */
+  const objectUrlUses = (sources) => FILES.filter((f) => Object.hasOwn(sources, f) && /\bcreateObjectURL\b/.test(stripComments(sources[f])));
+
+  test('PREVIEW_FILES holds the five new src/ files (skipped while missing); a planted one that names a storage API is found', () => {
+    for (const f of FILES) assert.ok(PREVIEW_FILES.includes(f), f);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      assert.deepEqual(previewFileStorageWords(root), [], 'missing files are skipped');
+      fs.mkdirSync(path.join(root, 'src/theme'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'src/ui/settings'), { recursive: true });
+      for (const f of FILES) fs.writeFileSync(path.join(root, f), '// it never reads localStorage\n');
+      assert.deepEqual(previewFileStorageWords(root), FILES.map((file) => ({ file, text: 'localStorage' })));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('none of them makes an object URL; a planted one is found, a comment and another file are not', () => {
+    assert.deepEqual(objectUrlUses(readSources()), []);
+    for (const file of FILES) assert.deepEqual(objectUrlUses({ [file]: 'const u = URL.createObjectURL(blob);' }), [file], file);
+    assert.deepEqual(objectUrlUses({ 'src/theme/library.js': '// no createObjectURL here', 'src/ui/download.js': 'URL.createObjectURL(b);' }), []);
   });
 });
