@@ -1,19 +1,27 @@
-// Settings > Appearance (roadmap section 7 v1.3.3; the brief's item 14): the theme tiles, F3's preset grid. Text only: a name, a description
-// and a note are put in the page with `textContent`, the four swatch colors with `style.setProperty` (a color the engine already validated).
+// Settings > Appearance (roadmap section 7 v1.3.3; the brief's item 14, and v1.6.0's item 8): the theme tiles, F3's preset grid, and the delete of a
+// custom theme. Text only: a name and a description are put in the page with `textContent`, the four swatch colors with `style.setProperty` (a
+// color the engine already validated).
 //
-//   const a = buildAppearance(document, { theme });   a.element (append it to the panel), a.dispose()
+//   const a = buildAppearance(document, { theme, store });   a.element (append it to the panel), a.dispose()
 //
 // A click on a tile runs `theme.pick(id)` (the engine applies at once and stores through the store); a `failed` result shows THEME_NOT_SAVED as an
 // error toast. The tiles follow `theme.onApply`: when nothing about the list of themes changed (the ids, the names, the swatches), only each tile's
 // `aria-pressed` is updated in place, so the focus and a screen reader's place stay; when the list changed the tiles are rebuilt, and the focus moves
-// only if it was on a tile the rebuild removed (to the new tile with the same id, else to the first). `dispose()` ends the subscription.
+// only if it was on a tile or its × that the rebuild removed or replaced: to the tile with the same id, else to the tile now at that place, else the
+// last. `dispose()` ends the subscriptions.
+//
+// A custom theme's tile is `span.tw.theme-tw` > `button.theme-tile` + `button.tx` (×, one Tab stop per tile; Delete or Backspace on the tile does
+// the same), as the saved tiles of tiles.js. Deleting asks nothing and offers Undo, which works after Settings closed (`theme/library.js` does the
+// writes; the active theme key is never touched, so both apps show Midnight until Undo or another pick). While `themesBlocked` gives a reason, the
+// one line under the tiles (`REASON_ID`) shows it, and every × is `aria-disabled` with it: ×, Delete and Backspace only say why. A click on a tile
+// still picks.
 
 import { THEME_NOT_SAVED, swatchesOf } from '../../theme/engine.js';
+import { removeTheme, restoreTheme } from '../../theme/library.js';
+import { WORDS } from '../list-model.js';
 import { showToast } from '../toasts.js';
+import { REASON_ID, THEME_WORDS, themeText, themesBlocked } from './theme-model.js';
 
-export const EDITOR_NOTE_BEFORE = 'Editing a theme, and importing or exporting one: coming in 1.6; until then, use ';
-export const EDITOR_NOTE_LINK = 'the classic version';
-export const EDITOR_NOTE_AFTER = '.';
 export const CUSTOM_BADGE_TEXT = '✦ Custom';
 
 function fail(what) {
@@ -23,13 +31,17 @@ function fail(what) {
 /** What a rebuild depends on: each theme's id, name and swatches. */
 const signatureOf = (list) => list.map((t) => [t.id, t.name, ...swatchesOf(t)].join('\u0001')).join('\u0002');
 
+const throwLater = (error) => setTimeout(() => { throw error; }, 0);
+
 export function buildAppearance(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
-  const { theme } = options;
-  if (theme === null || typeof theme !== 'object' || typeof theme.themes !== 'function' || typeof theme.current !== 'function'
-    || typeof theme.pick !== 'function' || typeof theme.onApply !== 'function') {
+  const { theme, store } = options;
+  if (theme === null || typeof theme !== 'object' || ['themes', 'current', 'pick', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
     throw fail('theme must be a theme engine');
+  }
+  if (store === null || typeof store !== 'object' || ['state', 'on', 'mutateKey'].some((m) => typeof store[m] !== 'function')) {
+    throw fail('store must be a store');
   }
 
   const element = doc.createElement('div');
@@ -39,21 +51,68 @@ export function buildAppearance(doc, options) {
   themesTitle.textContent = 'Themes';
   const grid = doc.createElement('div');
   grid.className = 'presets';
-  const editorTitle = doc.createElement('h3');
-  editorTitle.className = 'sec-title';
-  editorTitle.textContent = 'Theme editor';
-  const note = doc.createElement('p');
-  note.className = 'hint-line';
-  const link = doc.createElement('a');
-  link.href = 'v1/';
-  link.textContent = EDITOR_NOTE_LINK;
-  note.append(EDITOR_NOTE_BEFORE, link, EDITOR_NOTE_AFTER);
-  element.append(themesTitle, grid, editorTitle, note);
+  const reasonLine = doc.createElement('p');
+  reasonLine.className = 'hint-line';
+  reasonLine.id = REASON_ID;
+  reasonLine.hidden = true;
+  element.append(themesTitle, grid, reasonLine);
 
-  /** id -> tile button, for the tiles now in the grid. */
-  let tiles = new Map();
+  /** id -> { root, tile, x }: a preset's root is its tile and it has no ×. */
+  let entries = new Map();
+  /** The ids, in the order of the grid. */
+  let order = [];
   let signature = null;
+  /** Why × can't work now, or null. */
+  let blocked = null;
+  let removing = false;
   let disposed = false;
+
+  const say = (text, kind = 'info', action = null) => showToast(doc, { text, kind, action });
+  function sayResult(action, result, name, undo) {
+    const t = themeText(action, result, name);
+    if (t !== null) say(t.text, t.kind, t.undo ? { label: WORDS.undo, run: undo, undo: true } : null);
+  }
+
+  // ---------- the delete and its Undo ----------
+
+  /** The tile that is back takes the focus only when the user hasn't moved on: it is on nothing, on the body or in the grid. */
+  function focusBack(id) {
+    const at = doc.activeElement;
+    if (at === null || at === doc.body || grid.contains(at)) entries.get(id)?.tile.focus();
+  }
+
+  async function undoRemove(removed) {
+    try {
+      const result = await restoreTheme(store, removed);
+      if (result.status === 'restored') focusBack(removed.id);
+      sayResult('restore', result, removed.name, () => { undoRemove(removed); });
+    } catch (error) {
+      say(WORDS.failed, 'error');
+      throwLater(error);
+    }
+  }
+
+  async function remove(id, name) {
+    const reason = themesBlocked(store.state());
+    if (reason !== null) {
+      say(reason);
+      return;
+    }
+    if (removing) return;
+    removing = true;
+    try {
+      const result = await removeTheme(store, id);
+      if (result.status === 'gone') theme.refresh(); // another tab was first: draw the list as it is
+      sayResult('remove', result, name, () => { undoRemove(result.removed); });
+    } catch (error) {
+      say(WORDS.failed, 'error');
+      throwLater(error);
+    } finally {
+      removing = false;
+    }
+  }
+
+  // ---------- the tiles ----------
 
   function onClick(id) {
     let result;
@@ -63,7 +122,7 @@ export function buildAppearance(doc, options) {
       return; // the theme went away (another tab) between the draw and the click: the next apply rebuilds the tiles
     }
     result.then((res) => {
-      if (res.status === 'failed') showToast(doc, { text: THEME_NOT_SAVED, kind: 'error' });
+      if (res.status === 'failed') say(THEME_NOT_SAVED, 'error');
     });
   }
 
@@ -100,9 +159,53 @@ export function buildAppearance(doc, options) {
     return b;
   }
 
+  /** A grid entry: a preset's tile as it is, a custom theme's in its `span.tw` with the ×. */
+  function makeEntry(t) {
+    const tile = makeTile(t);
+    if (t.custom !== true) return { root: tile, tile, x: null };
+    const root = doc.createElement('span');
+    root.className = 'tw theme-tw';
+    const x = doc.createElement('button');
+    x.type = 'button';
+    x.className = 'tx';
+    x.setAttribute('tabindex', '-1');
+    x.setAttribute('aria-label', THEME_WORDS.remove(t.name));
+    x.textContent = '×';
+    x.addEventListener('click', () => { remove(t.id, t.name); });
+    tile.addEventListener('keydown', (e) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      e.preventDefault();
+      e.stopPropagation();
+      // one press deletes one theme: the focus moves to the next tile, so a held key would delete them all and only the last would have an Undo
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) remove(t.id, t.name);
+    });
+    root.append(tile, x);
+    return { root, tile, x };
+  }
+
+  /** The blocked mark of a ×. */
+  function markCross(x) {
+    if (x === null) return;
+    if (blocked === null) {
+      for (const name of ['aria-disabled', 'aria-describedby', 'title']) x.removeAttribute(name);
+    } else {
+      x.setAttribute('aria-disabled', 'true');
+      x.setAttribute('aria-describedby', REASON_ID);
+      x.setAttribute('title', blocked);
+    }
+  }
+
+  function drawBlocked() {
+    if (disposed) return;
+    blocked = themesBlocked(store.state());
+    reasonLine.textContent = blocked ?? '';
+    reasonLine.hidden = blocked === null;
+    for (const { x } of entries.values()) markCross(x);
+  }
+
   function paintPressed() {
     const active = theme.current().theme.id;
-    for (const [id, b] of tiles) b.setAttribute('aria-pressed', id === active ? 'true' : 'false');
+    for (const [id, { tile }] of entries) tile.setAttribute('aria-pressed', id === active ? 'true' : 'false');
   }
 
   function update() {
@@ -111,26 +214,33 @@ export function buildAppearance(doc, options) {
     const list = [...presets, ...customs];
     const next = signatureOf(list);
     if (next !== signature) {
-      const focusedId = [...tiles].find(([, b]) => b === doc.activeElement)?.[0] ?? null;
-      const rebuilt = new Map();
-      for (const t of list) rebuilt.set(t.id, makeTile(t));
-      tiles = rebuilt;
+      // the place of the tile that holds the focus, on itself or on its ×, read before anything moves
+      const focused = doc.activeElement;
+      const at = order.findIndex((id) => {
+        const { tile, x } = entries.get(id);
+        return tile === focused || (x !== null && x === focused);
+      });
+      const had = at < 0 ? null : order[at];
+      entries = new Map(list.map((t) => [t.id, makeEntry(t)]));
+      order = list.map((t) => t.id);
       signature = next;
-      grid.replaceChildren(...tiles.values());
-      if (focusedId !== null) (tiles.get(focusedId) ?? tiles.values().next().value)?.focus();
+      for (const { x } of entries.values()) markCross(x);
+      grid.replaceChildren(...order.map((id) => entries.get(id).root));
+      if (had !== null) (entries.get(had) ?? entries.get(order[Math.min(at, order.length - 1)])).tile.focus();
     }
     paintPressed();
   }
 
+  drawBlocked();
   update();
-  const unsubscribe = theme.onApply(update);
+  const offs = [theme.onApply(update), store.on('state', drawBlocked)];
 
   return Object.freeze({
     element,
     dispose() {
       if (disposed) return;
       disposed = true;
-      unsubscribe();
+      for (const off of offs) off();
     },
   });
 }

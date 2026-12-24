@@ -324,6 +324,13 @@ describe('styles/settings.css (v1.3.3, item 17)', () => {
     assert.match(css, /\.theme-tile:not\(\[aria-pressed="true"\]\):hover\s*\{[^}]*filter:\s*none/);
   });
 
+  test("a custom theme's wrapper (v1.6.0) takes the grid cell, the tile fills it, and its × stays inside the grid's gap", () => {
+    assert.match(css, /\n\.theme-tw\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\);[^}]*min-width:\s*0;/);
+    const gap = Number(/\.presets\s*\{[^}]*\bgap:\s*(\d+)px/.exec(css)[1]);
+    const past = -Number(/\n\.tx\s*\{[^}]*right:\s*(-\d+)px/.exec(readSheet('task.css'))[1]);
+    assert.ok(past > 0 && past < gap, `the × reaches ${past} px past its tile, the gap is ${gap} px`);
+  });
+
   test('the focusable bodies of the About and What\'s new dialogs have their ring inside', () => {
     assert.match(css, /\.mp-about \.dlg-body:focus-visible,\s*\.mp-whatsnew \.dlg-body:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
   });

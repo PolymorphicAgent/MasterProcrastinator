@@ -3,7 +3,8 @@
 //   - `tabStep` over every key and edge; `createTabs` (roles, roving tabindex, hidden panels, activation follows the focus, `onSelect`, the media
 //     query's orientation, and after `destroy()` a media change touches nothing);
 //   - `buildAppearance` over a fake theme engine (the tiles, `aria-pressed` in place while the list is unchanged, a rebuild and the focus rule when it
-//     changes, a click calls `pick`, and after `dispose()` an apply touches nothing);
+//     changes, a click calls `pick`, and after `dispose()` an apply touches nothing), and (v1.6.0, item 8) over a fake store of the themes list:
+//     the × of a custom tile, Delete and Backspace, the Undo, the blocked state and its reason line;
 //   - `buildAbout` (the head row, the notes `details`, the preview and real texts, the failed fetch) and `runFirstLoad` (every outcome that does not
 //     open a dialog: the plan's reasons, the silent raise, `unavailable`, `busy`, `error`);
 //   - the exported texts are the brief's; `swatchesOf` with missing colors.
@@ -29,9 +30,11 @@ import { PRESETS, SWATCHES, presetById } from '../../src/theme/presets.js';
 import { THEME_NOT_SAVED, swatchesOf } from '../../src/theme/engine.js';
 import { forgetFetched } from '../../src/ui/project-md.js';
 import { NARROW_QUERY, createTabs, tabStep } from '../../src/ui/tabs.js';
-import {
-  CUSTOM_BADGE_TEXT, EDITOR_NOTE_AFTER, EDITOR_NOTE_BEFORE, EDITOR_NOTE_LINK, buildAppearance,
-} from '../../src/ui/settings/appearance.js';
+import { CUSTOM_BADGE_TEXT, buildAppearance } from '../../src/ui/settings/appearance.js';
+import { REASON_ID, THEME_WORDS } from '../../src/ui/settings/theme-model.js';
+import { customThemesOf } from '../../src/theme/engine.js';
+import { KEYS } from '../../src/core/schema.js';
+import { WORDS, readOnlyText } from '../../src/ui/list-model.js';
 import {
   AMOUNT_LABEL, MAX_LABEL, PARTICLES_HINT, PARTICLES_TITLE, PARTICLES_UNAVAILABLE, RESET_LABEL, SWITCH_HINT, SWITCH_LABEL, bubbleLeft, buildParticles,
   formatCount, parseMax,
@@ -323,6 +326,41 @@ describe('createTabs', () => {
 
 // ---------- Appearance ----------
 
+/** A store of the themes list for the tiles: `state()`, `on`, and a `mutateKey` that applies to `list` and then tells the `change` listeners. */
+function themeStore(list = [], state = {}) {
+  const subs = { state: new Set(), change: new Set() };
+  const st = { readOnly: null, groups: {}, ...state };
+  const s = {
+    list,
+    writes: 0,
+    /** A result to give instead of writing (a failure or a refusal), and a promise a write waits for. */
+    give: null,
+    hold: null,
+    state: () => st,
+    on(name, fn) {
+      subs[name].add(fn);
+      return () => subs[name].delete(fn);
+    },
+    listeners: (name) => subs[name].size,
+    async mutateKey(key, apply) {
+      assert.equal(key, KEYS.themes);
+      await s.hold;
+      if (s.give !== null) return { ...s.give, ctx: {} };
+      const next = apply(structuredClone(s.list));
+      if (next === null || next === undefined) return { status: 'noop', ctx: {} };
+      s.list = next;
+      s.writes += 1;
+      for (const fn of [...subs.change]) fn({ what: key });
+      return { status: 'written', ctx: {} };
+    },
+    setState(patch) {
+      Object.assign(st, patch);
+      for (const fn of [...subs.state]) fn(st);
+    },
+  };
+  return s;
+}
+
 function fakeEngine({ customs = [], active = 'midnight' } = {}) {
   const fns = new Set();
   const e = {
@@ -335,6 +373,7 @@ function fakeEngine({ customs = [], active = 'midnight' } = {}) {
     onApply(fn) { fns.add(fn); return () => fns.delete(fn); },
     pick(id) { e.picks.push(id); return Promise.resolve(e.pickResult); },
     apply() { for (const fn of [...fns]) fn(e.current()); },
+    refresh() { e.apply(); },
     listeners: () => fns.size,
   };
   return e;
@@ -345,19 +384,30 @@ const customTheme = (id, name, bg = '#112233') => ({ id, name, mode: 'dark', var
 describe('buildAppearance', () => {
   const tilesOf = (a) => a.element.byClass('theme-tile');
 
-  test('the structure: Themes, the ten presets in order with their descriptions, the custom tiles with the badge, the Theme editor note with its link', () => {
+  // Changes on purpose in v1.6.0: the Theme editor's note and heading are gone (the editor comes under the tiles), a custom tile is in a span with its ×,
+  // and a reason line follows the grid.
+  test('the structure: Themes, the ten presets in order with their descriptions, the custom tiles with the badge and ×, the hidden reason line', () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'Mine')] });
-    const a = buildAppearance(doc, { theme: engine });
-    const [t1, grid, t2, note] = a.element.children;
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
+    const [t1, grid, reason] = a.element.children;
+    assert.equal(a.element.children.length, 3);
     assert.equal(t1.tagName, 'H3');
     assert.equal(t1.className, 'sec-title');
     assert.equal(t1.textContent, 'Themes');
     assert.equal(grid.className, 'presets');
-    assert.equal(t2.textContent, 'Theme editor');
-    assert.equal(note.className, 'hint-line');
-    assert.equal(note.textContent, 'Editing a theme, and importing or exporting one: coming in 1.6; until then, use the classic version.');
-    assert.equal(note.children[0].href, 'v1/');
+    assert.equal(reason.className, 'hint-line');
+    assert.equal(reason.id, REASON_ID);
+    assert.equal(reason.hidden, true);
+    assert.equal(reason.textContent, '');
+    assert.deepEqual(grid.children.map((c) => c.tagName), [...PRESETS.map(() => 'BUTTON'), 'SPAN']);
+    const [tile, cross] = grid.children[10].children;
+    assert.equal(grid.children[10].className, 'tw theme-tw');
+    assert.equal(tile.className, 'theme-tile');
+    assert.deepEqual([cross.tagName, cross.type, cross.className, cross.textContent], ['BUTTON', 'button', 'tx', '×']);
+    assert.equal(cross.getAttribute('aria-label'), 'Delete the theme “Mine”');
+    assert.equal(cross.getAttribute('tabindex'), '-1');
+    assert.equal(cross.getAttribute('aria-disabled'), null);
     const tiles = tilesOf(a);
     assert.equal(tiles.length, 11);
     assert.deepEqual(tiles.slice(0, 10).map((b) => b.getAttribute('data-theme-id')), PRESETS.map((p) => p.id));
@@ -384,19 +434,19 @@ describe('buildAppearance', () => {
     const doc = fakeDoc();
     const evil = customTheme('th1', '<img src=x onerror=1>');
     const engine = fakeEngine({ customs: [evil], active: 'th1' });
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     assert.deepEqual(tilesOf(a).map((b) => b.getAttribute('aria-pressed')), [...PRESETS.map(() => 'false'), 'true']);
     assert.equal(tilesOf(a)[10].children[1].textContent, '<img src=x onerror=1>');
     assert.equal(tilesOf(a)[10].innerHTML, '');
     const e2 = fakeEngine({ active: 'midnight' });
-    const b = buildAppearance(doc, { theme: e2 });
+    const b = buildAppearance(doc, { theme: e2, store: themeStore() });
     assert.deepEqual(tilesOf(b).map((t) => t.getAttribute('aria-pressed')), ['true', ...PRESETS.slice(1).map(() => 'false')]);
   });
 
   test('an apply with the same list changes aria-pressed in place: the same elements, no rebuild', () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'Mine')] });
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     const before = tilesOf(a);
     before[3].focus();
     engine.active = 'cyberpunk';
@@ -409,10 +459,11 @@ describe('buildAppearance', () => {
     a.dispose();
   });
 
-  test('a changed list rebuilds the tiles; the focus moves only if it was on a removed tile: to the same id, else the first', () => {
+  // Changes on purpose in v1.6.0: a removed tile's focus goes to the tile now at its place, else the last (it was the first).
+  test('a changed list rebuilds the tiles; the focus moves only if it was on a removed tile: to the same id, else the tile at that place, else the last', () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'One'), customTheme('th2', 'Two')] });
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     const first = tilesOf(a);
     // a tile that stays (by id) and was focused: the new element with that id gets the focus
     first[4].focus();
@@ -422,13 +473,19 @@ describe('buildAppearance', () => {
     assert.equal(second.length, 13);
     assert.notEqual(second[4], first[4]);
     assert.equal(doc.activeElement, second[4]);
-    // a removed tile that had the focus: the first tile
+    // a removed tile that had the focus, with no tile at its place now: the last tile
     second[11].focus();
     engine.list = [customTheme('th1', 'One')];
     engine.apply();
     const third = tilesOf(a);
     assert.equal(third.length, 11);
-    assert.equal(doc.activeElement, third[0]);
+    assert.equal(doc.activeElement, third[10]);
+    // with a tile at its place now: that one
+    third[10].focus();
+    engine.list = [customTheme('th2', 'Two'), customTheme('th3', 'Three')];
+    engine.apply();
+    assert.equal(doc.activeElement, tilesOf(a)[10]);
+    assert.equal(doc.activeElement.getAttribute('data-theme-id'), 'th2');
     // the focus on something outside the tiles stays there
     const outside = new FakeEl(doc, 'input');
     outside.focus();
@@ -441,7 +498,7 @@ describe('buildAppearance', () => {
   test('a renamed custom theme (same id) rebuilds, so the name is not stale', () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'Old')] });
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     engine.list = [customTheme('th1', 'New')];
     engine.apply();
     assert.equal(tilesOf(a)[10].children[1].textContent, 'New');
@@ -451,7 +508,7 @@ describe('buildAppearance', () => {
   test('a click on a tile runs pick with its id', async () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'Mine')] });
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     tilesOf(a)[5].fire('click');
     tilesOf(a)[10].fire('click');
     assert.deepEqual(engine.picks, [PRESETS[5].id, 'th1']);
@@ -463,7 +520,7 @@ describe('buildAppearance', () => {
     const doc = fakeDoc();
     const engine = fakeEngine();
     engine.pick = () => { throw new TypeError('gone'); };
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     assert.doesNotThrow(() => tilesOf(a)[0].fire('click'));
     a.dispose();
   });
@@ -471,7 +528,7 @@ describe('buildAppearance', () => {
   test('after dispose() an apply touches nothing, and the subscription is gone', () => {
     const doc = fakeDoc();
     const engine = fakeEngine();
-    const a = buildAppearance(doc, { theme: engine });
+    const a = buildAppearance(doc, { theme: engine, store: themeStore() });
     assert.equal(engine.listeners(), 1);
     const before = tilesOf(a);
     a.dispose();
@@ -489,7 +546,298 @@ describe('buildAppearance', () => {
     const doc = fakeDoc();
     assert.match(problem(() => buildAppearance(null, { theme: fakeEngine() })), /buildAppearance: doc/);
     assert.match(problem(() => buildAppearance(doc, null)), /buildAppearance: options/);
-    assert.match(problem(() => buildAppearance(doc, { theme: {} })), /buildAppearance: theme/);
+    assert.match(problem(() => buildAppearance(doc, { theme: {}, store: themeStore() })), /buildAppearance: theme/);
+    const noRefresh = { ...fakeEngine(), refresh: undefined };
+    assert.match(problem(() => buildAppearance(doc, { theme: noRefresh, store: themeStore() })), /buildAppearance: theme/);
+    assert.match(problem(() => buildAppearance(doc, { theme: fakeEngine() })), /buildAppearance: store/);
+    assert.match(problem(() => buildAppearance(doc, { theme: fakeEngine(), store: { state() {}, on() {} } })), /buildAppearance: store/);
+  });
+});
+
+// ---------- Appearance: the delete of a custom theme (v1.6.0, item 8) ----------
+
+const entry = (id, name) => ({ id, name, description: 'Custom theme', isPreset: false, vars: { '--bg': '#112233' }, particles: { h: 0, s: 0, l: 0.5, opacity: 0.2 } });
+
+/** The engine over a `themeStore`, wired as src/main.js wires the real one: after a write of the themes key it reads the list again and paints. */
+function storeEngine(store, active) {
+  let customs = customThemesOf(store.list);
+  const fns = new Set();
+  const e = {
+    active,
+    picks: [],
+    refreshes: 0,
+    themes: () => ({ presets: PRESETS, customs }),
+    current: () => ({ theme: presetById(e.active) ?? customs.find((t) => t.id === e.active) ?? presetById('midnight') }),
+    onApply(fn) { fns.add(fn); return () => fns.delete(fn); },
+    pick(id) { e.picks.push(id); return Promise.resolve({ status: 'saved' }); },
+    refresh() {
+      e.refreshes += 1;
+      customs = customThemesOf(store.list);
+      for (const fn of [...fns]) fn(e.current());
+    },
+    listeners: () => fns.size,
+  };
+  store.on('change', () => e.refresh());
+  return e;
+}
+
+/** A live fake page with a toast host, the Appearance section in it, over a themes list. */
+function appearancePage(list = [entry('th1', 'One'), entry('th2', 'Two')], { state = {}, active = 'midnight' } = {}) {
+  const w = createFakeUiDom({ live: true });
+  const host = w.doc.createElement('div');
+  host.id = 'toasts';
+  w.doc.body.append(host);
+  const store = themeStore(list, state);
+  const engine = storeEngine(store, active);
+  const a = buildAppearance(w.doc, { theme: engine, store });
+  w.doc.body.append(a.element);
+  const tile = (id) => a.element.find((n) => n.getAttribute('data-theme-id') === id)[0] ?? null;
+  const reason = () => a.element.byClass('hint-line')[0];
+  return {
+    ...w,
+    a,
+    store,
+    engine,
+    tile,
+    cross: (id) => tile(id).parent.byClass('tx')[0],
+    reason,
+    ids: () => a.element.byClass('theme-tile').map((b) => b.getAttribute('data-theme-id')).slice(PRESETS.length),
+    toast: () => {
+      const t = host.byClass('toast')[0];
+      if (t === undefined) return null;
+      const button = t.byClass('toast-action')[0];
+      return { text: t.byClass('toast-text')[0].textContent, error: t.className.includes('toast-error'), undo: button?.textContent ?? null };
+    },
+    /** Click the toast's Undo. */
+    undo: () => host.byClass('toast-action')[0].click(),
+  };
+}
+
+const flushed = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+describe('buildAppearance: the delete of a custom theme', () => {
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
+  afterEach(() => mock.timers.reset());
+
+  test('× deletes that theme with no question, says so with Undo, and the other entries stay as they are', async () => {
+    const odd = { note: 'not a theme' };
+    const p = appearancePage([null, entry('th1', 'One'), odd, entry('th2', 'Two')]);
+    p.cross('th1').click();
+    await flushed();
+    assert.deepEqual(p.store.list, [null, odd, entry('th2', 'Two')]);
+    assert.deepEqual(p.ids(), ['th2']);
+    assert.deepEqual(p.toast(), { text: 'Deleted the theme “One”.', error: false, undo: WORDS.undo });
+    assert.equal(p.dialogs().length, 0, 'no question');
+    p.undo();
+    await flushed();
+    assert.deepEqual(p.store.list, [null, entry('th1', 'One'), odd, entry('th2', 'Two')]);
+    assert.deepEqual(p.ids(), ['th1', 'th2']);
+    assert.equal(p.toast(), null, 'a done Undo says nothing');
+    p.a.dispose();
+  });
+
+  test('the focus on a × counts as on its tile: after the delete it is on the tile now at that place, and after the Undo on the tile that is back', async () => {
+    const p = appearancePage();
+    p.cross('th1').focus();
+    p.cross('th1').click();
+    await flushed();
+    assert.equal(p.doc.activeElement, p.tile('th2'));
+    p.undo();
+    await flushed();
+    assert.equal(p.doc.activeElement, p.tile('th1'));
+    p.a.dispose();
+  });
+
+  test('deleting the last custom theme moves the focus to the last tile', async () => {
+    const p = appearancePage([entry('th1', 'One')]);
+    p.tile('th1').focus();
+    p.tile('th1').fire('keydown', { key: 'Delete' });
+    await flushed();
+    assert.equal(p.doc.activeElement, p.tile(PRESETS.at(-1).id));
+    p.a.dispose();
+  });
+
+  test('Delete and Backspace on a custom tile delete it once: not for a held key or with Ctrl, Alt or Meta; another key and a preset do nothing', async () => {
+    const p = appearancePage([entry('th1', 'One'), entry('th2', 'Two'), entry('th3', 'Three')]);
+    for (const e of [{ key: 'Delete', repeat: true }, { key: 'Delete', ctrlKey: true }, { key: 'Backspace', altKey: true }, { key: 'Delete', metaKey: true }]) {
+      assert.equal(p.tile('th1').fire('keydown', { ...e }).defaultPrevented, true, JSON.stringify(e));
+    }
+    assert.equal(p.tile('th1').fire('keydown', { key: 'Enter' }).defaultPrevented, false);
+    assert.equal(p.tile('midnight').fire('keydown', { key: 'Delete' }).defaultPrevented, false);
+    await flushed();
+    assert.equal(p.store.writes, 0);
+    assert.equal(p.tile('th1').fire('keydown', { key: 'Delete' }).defaultPrevented, true);
+    await flushed();
+    assert.equal(p.tile('th2').fire('keydown', { key: 'Backspace' }).defaultPrevented, true);
+    await flushed();
+    assert.deepEqual(p.ids(), ['th3']);
+    assert.equal(p.store.writes, 2);
+    p.a.dispose();
+  });
+
+  test('one delete at a time: a second press while the first is being written does nothing', async () => {
+    const p = appearancePage();
+    let release;
+    p.store.hold = new Promise((r) => { release = r; });
+    p.cross('th1').click();
+    p.cross('th2').click();
+    release();
+    await flushed();
+    assert.deepEqual(p.ids(), ['th2']);
+    assert.equal(p.store.writes, 1);
+    p.cross('th2').click();
+    await flushed();
+    assert.deepEqual(p.ids(), []);
+    p.a.dispose();
+  });
+
+  test('deleting the active theme picks nothing: the engine falls back, and the Undo brings the theme back', async () => {
+    const p = appearancePage(undefined, { active: 'th1' });
+    assert.equal(p.tile('th1').getAttribute('aria-pressed'), 'true');
+    p.cross('th1').click();
+    await flushed();
+    assert.equal(p.tile('midnight').getAttribute('aria-pressed'), 'true');
+    p.undo();
+    await flushed();
+    assert.equal(p.tile('th1').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(p.engine.picks, []);
+    p.a.dispose();
+  });
+
+  test('a theme another tab deleted first: it says so with no Undo, and the tiles are drawn again', async () => {
+    const p = appearancePage();
+    p.store.list = [entry('th2', 'Two')]; // no event reached this page
+    p.cross('th1').click();
+    await flushed();
+    assert.deepEqual(p.toast(), { text: '“One” was already deleted.', error: false, undo: null });
+    assert.ok(p.engine.refreshes >= 1);
+    assert.deepEqual(p.ids(), ['th2']);
+    assert.equal(p.store.writes, 0);
+    p.a.dispose();
+  });
+
+  test('a failed delete says why, with no Undo', async () => {
+    const p = appearancePage();
+    p.store.give = { status: 'failed', cause: 'full' };
+    p.cross('th1').click();
+    await flushed();
+    assert.deepEqual(p.toast(), { text: "The theme wasn't deleted: storage is full.", error: true, undo: null });
+    assert.deepEqual(p.ids(), ['th1', 'th2']);
+    p.a.dispose();
+  });
+
+  test('an Undo that fails or is refused says why and offers Undo again over the same entries', async () => {
+    const p = appearancePage();
+    p.cross('th1').click();
+    await flushed();
+    p.store.give = { status: 'failed', cause: 'full' };
+    p.undo();
+    await flushed();
+    assert.deepEqual(p.toast(), { text: "The theme wasn't brought back: storage is full.", error: true, undo: WORDS.undo });
+    p.store.give = { status: 'refused', reason: 'read-only', why: 'first-load' };
+    p.undo();
+    await flushed();
+    assert.deepEqual(p.toast(), { text: readOnlyText('first-load'), error: true, undo: WORDS.undo });
+    p.store.give = null;
+    p.undo();
+    await flushed();
+    assert.deepEqual(p.store.list, [entry('th1', 'One'), entry('th2', 'Two')]);
+    assert.equal(p.toast(), null);
+    p.a.dispose();
+  });
+
+  test('an Undo when the theme is back already says so, with no Undo, and writes nothing', async () => {
+    const p = appearancePage();
+    p.cross('th1').click();
+    await flushed();
+    p.store.list = [...p.store.list, entry('th1', 'One again')];
+    p.undo();
+    await flushed();
+    assert.deepEqual(p.toast(), { text: 'Nothing to undo: the theme is already back.', error: false, undo: null });
+    assert.equal(p.store.writes, 1);
+    p.a.dispose();
+  });
+
+  test('the tile that is back takes the focus only when the focus is on nothing, on the body or in the grid', async () => {
+    for (const where of ['outside', 'body', 'null', 'preset']) {
+      const p = appearancePage();
+      p.cross('th1').click();
+      await flushed();
+      const outside = p.doc.createElement('input');
+      p.doc.body.append(outside);
+      p.doc.activeElement = { outside, body: p.doc.body, null: null, preset: p.tile('midnight') }[where];
+      p.undo();
+      await flushed();
+      // the toast's end leaves the focus where it was (it wasn't in the toast)
+      assert.equal(p.doc.activeElement, where === 'outside' ? outside : p.tile('th1'), where);
+      p.a.dispose();
+    }
+  });
+
+  test('Undo works after dispose (Settings closed) and moves no focus', async () => {
+    const p = appearancePage();
+    p.cross('th1').click();
+    await flushed();
+    p.a.dispose();
+    assert.equal(p.engine.listeners(), 0);
+    assert.equal(p.store.listeners('state'), 0);
+    p.doc.activeElement = p.doc.body;
+    p.undo();
+    await flushed();
+    assert.deepEqual(p.store.list, [entry('th1', 'One'), entry('th2', 'Two')]);
+    assert.equal(p.doc.activeElement, p.doc.body);
+  });
+
+  for (const [what, state, sentence] of [
+    ['a read-only page', { readOnly: 'schema-newer' }, readOnlyText('schema-newer')],
+    ['themes that can\'t be read', { groups: { [KEYS.themes]: 'malformed' } }, THEME_WORDS.unreadable],
+  ]) {
+    test(`${what}: the reason line shows, × is aria-disabled with it, ×, Delete and Backspace only say why, and a tile still picks`, async () => {
+      const p = appearancePage(undefined, { state });
+      assert.equal(p.reason().hidden, false);
+      assert.equal(p.reason().textContent, sentence);
+      const cross = p.cross('th1');
+      assert.equal(cross.getAttribute('aria-disabled'), 'true');
+      assert.equal(cross.getAttribute('title'), sentence);
+      assert.equal(cross.getAttribute('aria-describedby'), REASON_ID);
+      for (const press of [() => cross.click(), () => p.tile('th1').fire('keydown', { key: 'Delete' }), () => p.tile('th1').fire('keydown', { key: 'Backspace' })]) {
+        p.doc.getElementById('toasts').replaceChildren();
+        press();
+        await flushed();
+        assert.deepEqual(p.toast(), { text: sentence, error: false, undo: null });
+      }
+      assert.equal(p.store.writes, 0);
+      assert.deepEqual(p.ids(), ['th1', 'th2']);
+      p.tile('th1').click();
+      assert.deepEqual(p.engine.picks, ['th1']);
+      p.a.dispose();
+    });
+  }
+
+  test('the blocked state follows the store\'s state without a rebuild, and the delete works again', async () => {
+    const p = appearancePage();
+    const tile = p.tile('th1');
+    const cross = p.cross('th1');
+    p.store.setState({ groups: { [KEYS.themes]: 'malformed' } });
+    assert.equal(p.reason().hidden, false);
+    assert.equal(cross.getAttribute('aria-disabled'), 'true');
+    p.store.setState({ groups: { [KEYS.themes]: 'ok' } });
+    assert.equal(p.reason().hidden, true);
+    assert.equal(p.reason().textContent, '');
+    for (const name of ['aria-disabled', 'aria-describedby', 'title']) assert.equal(cross.getAttribute(name), null, name);
+    assert.equal(p.tile('th1'), tile, 'no rebuild');
+    assert.equal(p.cross('th1'), cross);
+    // a tile built while blocked is blocked too
+    p.store.setState({ readOnly: 'first-load' });
+    p.store.list = [entry('th1', 'One'), entry('th2', 'Two'), entry('th3', 'Three')];
+    p.engine.refresh();
+    assert.equal(p.cross('th3').getAttribute('aria-disabled'), 'true');
+    p.store.setState({ readOnly: null });
+    cross.click(); // the old × is out of the page
+    p.cross('th1').click();
+    await flushed();
+    assert.deepEqual(p.ids(), ['th2', 'th3']);
+    p.a.dispose();
   });
 });
 
@@ -1317,14 +1665,14 @@ describe('swatchesOf', () => {
 // ---------- the texts ----------
 
 describe('the exported texts are the brief\'s', () => {
-  test('theme, About, Classic, the D16 note and the panels', () => {
+  // Changes on purpose in v1.6.0: the D16 note and its three exports are gone (item 8).
+  test('theme, About, Classic and the panels', () => {
     assert.equal(THEME_NOT_SAVED, "Couldn't save this theme, so it applies to this page only.");
     assert.equal(ABOUT_FAILED_TEXT, "About couldn't be loaded. Reload the page to try again.");
     assert.equal(ABOUT_PREVIEW_NOTE, 'This is the preview: it works on a copy of your tasks.');
     assert.equal(CLASSIC_TEXT_REAL, 'The classic version stays at /v1/. Both versions use the same tasks on this device.');
     assert.equal(CLASSIC_TEXT_PREVIEW, 'The classic version stays at /v1/ and shows your real tasks. This preview works on a copy of them, and its changes never reach them.');
     assert.equal(CLASSIC_LINK_TEXT, 'Open classic version');
-    assert.equal(`${EDITOR_NOTE_BEFORE}${EDITOR_NOTE_LINK}${EDITOR_NOTE_AFTER}`, 'Editing a theme, and importing or exporting one: coming in 1.6; until then, use the classic version.');
     // Changes on purpose in v1.4.1: the date a task was created is now a setting (General's switch), so the text no longer promises it.
     // Changes on purpose in v1.4.3: the toolbar Search is a setting too (General's second switch), so the text promises only a default color and icon.
     // Changes on purpose in v1.4.4: both defaults are there, so General's last line is F3's shortcuts.
@@ -1402,6 +1750,20 @@ describe('openSettings with the Data tab', () => {
     assert.equal(hiddenPanels(w).data, false);
     again.close();
     await again.result;
+  });
+
+  test('Appearance gets the store of `defaults`: its reason line follows that store\'s state (v1.6.0)', async () => {
+    const w = createFakeUiDom();
+    const defaults = { store: themeStore([], { readOnly: 'first-load' }), files: fakeDefaults().files };
+    defaults.store.group = () => ({ raw: null, state: 'absent' });
+    defaults.store.run = async () => ({ status: 'noop' });
+    const d = open(w, { tab: 'appearance', defaults });
+    const line = () => w.doc.getElementById(REASON_ID);
+    assert.equal(line().textContent, readOnlyText('first-load'));
+    defaults.store.setState({ readOnly: null });
+    assert.equal(line().hidden, true);
+    d.close();
+    await d.result;
   });
 
   test('`focus` alone implies the Data tab; no deep link focuses the selected tab', async () => {
@@ -1601,12 +1963,13 @@ describe('buildAbout', () => {
 
   // Changes on purpose in v1.4.0: 1.4 has a notes file now, so the minor with none is 1.5 (it was 1.4)
   // Changes on purpose in v1.5.0: 1.5 has notes now, so the minor without a file is 1.6 (it was 1.5).
+  // Changes on purpose in v1.6.0: 1.6 gets notes in this version, so the minor without a file is 1.7 (it was 1.6).
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.6.0', mode: 'real', local: fakeChoice() });
+    const root = await buildAbout(fakeDoc(), { version: '1.7.0', mode: 'real', local: fakeChoice() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['ABOUT.md']);
-    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.6.0');
+    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.7.0');
   });
 
   test('a failed ABOUT fetch, a failed notes fetch and a text with a problem give the failed text and never reject', async () => {
@@ -2333,7 +2696,8 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
 
   test('the teardown: the pictures\' scope is closed, both subscriptions end, and a later change draws nothing', async () => {
     const g = await world({ tiles: { icons: ['f_a'] }, files: ['f_a'] });
-    assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 0, 2]);
+    // Changes on purpose in v1.6.0: three live subscriptions, Appearance's `state` among them (it was General's two).
+    assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 0, 3]);
     g.d.close();
     await drive();
     assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 1, 0]);

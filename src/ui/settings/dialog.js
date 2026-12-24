@@ -4,9 +4,9 @@
 //   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, tab, focus });   the handle of `openDialog`
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
-// the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles and then the Background
-// particles section (v1.3.4; `particles` is the page's particle control, required). When the dialog closes, by any way, the tabs' media
-// listener and both Appearance sections' subscriptions end.
+// the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles (with the delete of a custom
+// theme, over `defaults.store`, v1.6.0) and then the Background particles section (v1.3.4; `particles` is the page's particle control, required).
+// When the dialog closes, by any way, the tabs' media listener and both Appearance sections' subscriptions end.
 //
 // v1.4.1 (item 11): `created` (required: the page's "Show date created" control of src/ui/sort.js, `state`, `change`, `onChange`) is checked after `data`, `tab` and `focus`.
 // General holds its switch (About's `label.switch` pattern): it always shows `created.state().on` (at open and from `created.onChange`, never its own `checked`), so another
@@ -386,7 +386,7 @@ export function openSettings(doc, options) {
   const searchSwitch = buildSearchSwitch(doc, search);
   const defaultsSection = buildDefaults(doc, defaults);
   panels.general.append(createdSwitch.element, searchSwitch.element, ...defaultsSection.elements, hint(doc, GENERAL_TEXT));
-  const appearance = buildAppearance(doc, { theme });
+  const appearance = buildAppearance(doc, { theme, store: defaults.store });
   const particleSection = buildParticles(doc, { particles });
   panels.appearance.append(appearance.element, particleSection.element);
   panels.notifications.append(hint(doc, NOTIFICATIONS_TEXT));

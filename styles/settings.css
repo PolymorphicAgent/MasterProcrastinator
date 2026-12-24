@@ -174,6 +174,14 @@ h3.sec-title {
   min-width: 0;
 }
 
+/* A custom theme's tile and its × (v1.6.0): the wrapper takes the grid cell in place of task.css' inline-flex and lets the tile fill it. The × and its
+   states are task.css' `.tx`: 8 px past the tile's corner, so inside the grid's 10px gap. */
+.theme-tw {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
 /* A custom theme's name is any string: one long word wraps inside the tile and never widens it. */
 .theme-tile b {
   min-width: 0;
