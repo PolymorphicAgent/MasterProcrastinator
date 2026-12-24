@@ -384,6 +384,8 @@ test('UP5. an outdated tab beside a current one: its edit, import and deleted ba
 
   // all three landed, for the other tab too, and nothing lost its protection
   await expect.poll(() => titlesOf(B)).toEqual(expect.arrayContaining(['Edited in the outdated tab', 'Imported with a file']));
+  const imported = (await jsonKey(B, 'hw.tasks')).find((t) => t.id === 't_imported');
+  expect(await fileIds(B), 'the imported file\'s record is there').toContain(imported.attachments[0].id);
   expect(await queuedIds(A)).toContain('f_onlybackup');
   expect(await protectedIds(A)).toEqual(expect.arrayContaining(before));
 
