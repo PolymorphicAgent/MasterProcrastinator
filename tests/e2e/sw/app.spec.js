@@ -3,13 +3,14 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   W1   registered at `start()`, before an answer; no `register()`; `/?v2` not served from the cache
+//   W5   no `onLine` look in classic.js; no toast; the app going to /v1/ when the connection is back
 
 import { expect, test } from '../../helpers/swserver.js';
 import { createGuard, guard } from '../../helpers/guard.js';
 import { deploy } from '../../helpers/deploy.js';
 import { snapshot } from '../../helpers/snapshot.js';
-import { REAL_URL, withQuery } from '../../helpers/urls.js';
-import { cardOfApp, noWebGL, seedList, storeIdle, waitBooted } from '../app/support.js';
+import { CLASSIC_URL, REAL_URL, withQuery } from '../../helpers/urls.js';
+import { cardOfApp, noWebGL, seedList, storeIdle, toastText, waitBooted } from '../app/support.js';
 import { buildOf, item, openReady, verdictOf, waitActive, workerOf } from './support.js';
 
 // firefox and webkit scan this folder under their own `use` (serviceWorkers: 'block' from the config): this file allows them.
@@ -97,4 +98,32 @@ test('W1. registered after the first good check, controlled after a reload, and 
   }
   expect(await storageOf(page), 'nor did the loads from it').toEqual(afterAll);
   await context.setOffline(false);
+});
+
+test('W5. "Always open classic": online at /v1/ with nothing registered; offline the new app opens, says why, and stays when the connection is back', { tag: '@timing' }, async ({ page, context, swServer }, testInfo) => {
+  test.setTimeout(120_000);
+  await deploy(swServer, testInfo.outputPath('b0'));
+  await seedList(page, [item('t_a', 'Alpha')], { local: { 'mp.classic': '1' } });
+  const at = () => new URL(page.url()).pathname;
+  await page.goto(REAL_URL);
+  await page.waitForURL((url) => url.pathname === CLASSIC_URL);
+  await expect(page.locator('.todo-item .title', { hasText: 'Alpha' })).toHaveCount(1);
+  expect(await workerOf(page)).toMatchObject({ registered: false, caches: [] });
+
+  await openReady(page, withQuery(REAL_URL, 'v2')); // the new version, once: it registers the worker
+  await waitActive(page);
+  await context.setOffline(true);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await expect(cardOfApp(page, 'Alpha')).toHaveCount(1);
+  await expect.poll(() => toastText(page)).toBe('Classic needs a connection — showing the new version');
+  expect(at()).toBe(REAL_URL);
+  await page.evaluate(() => { window.__sameDocument = true; });
+
+  await context.setOffline(false);
+  await expect(page.locator('.toast'), 'the toast goes').toHaveCount(0);
+  expect(await page.evaluate(() => window.__sameDocument === true), 'nothing navigates by itself').toBe(true);
+  await page.goto(REAL_URL);
+  await page.waitForURL((url) => url.pathname === CLASSIC_URL); // online the choice counts again, from the kept page too
+  await expect(page.locator('.todo-item .title', { hasText: 'Alpha' })).toHaveCount(1);
 });

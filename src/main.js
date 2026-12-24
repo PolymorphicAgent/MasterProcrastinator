@@ -20,6 +20,7 @@
 //
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
+// v1.7.1 (item 6): one it kept here because the device is offline carries `data-mp-classic-offline`, and a toast says why.
 
 import { LOCK_PREVIEW, createAdapters, createLocalAdapter, createPreviewCopyAdapter } from './core/adapters.js';
 import { openFileStore } from './core/db.js';
@@ -37,7 +38,7 @@ import { createUpdates } from './net/updates.js';
 import { createWorker } from './net/worker.js';
 import { createUpdatePrompt } from './ui/update-prompt.js';
 import { createShell } from './ui/shell.js';
-import { showToast } from './ui/toasts.js';
+import { ACTION_TOAST_MS, showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { createThemeEngine, THEME_FORCED, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
@@ -70,6 +71,8 @@ const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
 const RESET_UNSAVED_TEXT = "Reset didn't run, and the preview's latest changes couldn't be saved. They will be lost when this tab closes.";
 const RESET_SAVED_LATER_TEXT = "Reset didn't run. The preview's latest changes are saved now. Reload to go on.";
+
+const CLASSIC_OFFLINE_TEXT = 'Classic needs a connection — showing the new version';
 
 const html = document.documentElement;
 const mode = modeOf(document.querySelector('meta[name="mp-mode"]')?.content);
@@ -657,6 +660,7 @@ async function start() {
     menuOpen: () => document.querySelector('.menu[role="menu"]') !== null,
     live: () => !S.dead,
   });
+  if (html.hasAttribute('data-mp-classic-offline')) showToast(document, { text: CLASSIC_OFFLINE_TEXT, timeoutMs: ACTION_TOAST_MS });
   // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
   const firstLoad = runFirstLoad(document, { mode, store, local, version, previewCopy: S.copy });
 

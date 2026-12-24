@@ -7,7 +7,8 @@
 //   - `!== '1'` written as `=== null` (any stored value leaves)                            -> the exact-value cases;
 //   - `search.includes('v2')` for `URLSearchParams(...).has('v2')`                         -> `?xv2=1` and `?v20` stay on the page;
 //   - the marker set after `location.replace`                                              -> the order test;
-//   - `location.href = 'v1/'` for `location.replace('v1/')`                                -> the replace test.
+//   - `location.href = 'v1/'` for `location.replace('v1/')`                                -> the replace test;
+//   - (v1.7.1) no `onLine` look; a falsy `onLine` taken for offline; the marker without the `return`; the look before the stored choice's -> the offline cases.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ const CODE = fs.readFileSync(FILE, 'utf8');
  * Run the script once. `store` is the stored value of mp.classic (undefined: absent), `getItem` can be replaced (to throw), `source` is the code.
  * Returns { calls, access, attrs, logs, added } where `calls` is the order of the observable steps.
  */
-function run({ search = '', hash = '', store, getItem, source = CODE, storageThrows = false } = {}) {
+function run({ search = '', hash = '', store, getItem, source = CODE, storageThrows = false, onLine = true } = {}) {
   const calls = [];
   const access = [];
   const attrs = {};
@@ -74,7 +75,7 @@ function run({ search = '', hash = '', store, getItem, source = CODE, storageThr
     },
   });
   const consoleStub = new Proxy({}, { get: () => (...a) => logs.push(a) });
-  const context = vm.createContext({ location, document, URLSearchParams, console: consoleStub });
+  const context = vm.createContext({ location, document, URLSearchParams, console: consoleStub, navigator: { onLine } });
   if (storageThrows) {
     Object.defineProperty(context, 'localStorage', { get() { throw new Error('SecurityError'); }, enumerable: true, configurable: true });
   } else {
@@ -131,6 +132,27 @@ describe('src/boot/classic.js: when it leaves', () => {
     for (const [search, hash] of [['?xv2=1', ''], ['?v20', ''], ['?V2', ''], ['?a=v2', ''], ['', '#v2']]) {
       assert.deepEqual(replaced(run({ store: '1', search, hash })), [['replace', 'v1/']], `${search}${hash}`);
     }
+  });
+});
+
+// v1.7.1 (item 6): classic is not kept by the service worker.
+describe('src/boot/classic.js: offline', () => {
+  test('where it would leave, it stays and marks the page for the toast: no navigation, no leaving marker', () => {
+    for (const search of ['', '?x=1']) {
+      const r = run({ store: '1', search, onLine: false });
+      assert.deepEqual(r.calls, [['mark', 'data-mp-classic-offline']]);
+      assert.deepEqual(r.attrs, { 'data-mp-classic-offline': '' });
+      assert.deepEqual(r.logs, []);
+    }
+  });
+
+  test('a ?v2 load, or a browser that did not choose classic, marks nothing', () => {
+    assert.deepEqual(run({ store: '1', search: '?v2', onLine: false }).calls, []);
+    for (const store of [undefined, '0', '1 ']) assert.deepEqual(run({ store, onLine: false }).calls, []);
+  });
+
+  test('only exactly false is offline: a browser that does not say leaves as before', () => {
+    for (const onLine of [true, undefined, null, 0]) assert.deepEqual(run({ store: '1', onLine }).calls, [['mark', 'data-mp-leaving'], ['replace', 'v1/']], String(onLine));
   });
 });
 
