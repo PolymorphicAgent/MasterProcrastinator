@@ -46,6 +46,7 @@
 // phone's dots); `calendarCssProblems` below asserts it, on planted sheets too.
 // Changes on purpose in v1.6.0 (item 7): settings.css holds the theme editor's shadow picker (the 140 px circle, the only `touch-action: none` of the sheet,
 // its tokens, the visually hidden status and the forced-colors rules); `pickerCssProblems` below asserts it, on planted sheets too.
+// (item 9): and the editor's boxes, sample card and name; `editorCssProblems` asserts one column at 320 px, no fixed width, and the classes of theme-editor.js.
 // Changes on purpose in v1.5.0 (item 7): header.css keeps the title's width (`min-width: 116px`, `margin: 0`), puts the switch at the left (`.b-toolbar .seg`) and gives
 // the tools a row from 640 px down (the 480 px title row is gone); layout.css shows and hides by `#app[data-view]` alone and widens only #calendar (`--wide`);
 // `switchCssProblems` below asserts them, on planted sheets too.
@@ -2685,5 +2686,86 @@ describe('the shadow picker judge, on planted sheets (it can fail)', () => {
     const planted = good.replace(/\n  \.shp-circle \{\n    fill: Canvas;[\s\S]*?outline-color: Highlight;\n  \}/, '');
     assert.notEqual(planted, good);
     assert.deepEqual(pickerCssProblems(planted), ['the forced-colors rules of the picker are missing or repeated']);
+  });
+});
+
+// ---------- v1.6.0: the theme editor ----------
+
+/** The editor's selectors of settings.css, the picker's aside (`pickerCssProblems` judges those). */
+const EDITOR_CLASS = /\.(theme-editor|theme-name|egroups|egrp|fx|fxcol|ecol|pv|pvc)\b/;
+
+/** What item 9 fixes in settings.css for the theme editor: [] when all hold. `css` has its comments removed. */
+function editorCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css);
+  const need = (selector, decls) => {
+    const body = rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!`; ${body}`.includes(`; ${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  const columns = 'grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr))';
+  need('.theme-editor, .theme-name', ['display: grid', 'min-width: 0']);
+  need('.egroups', ['display: grid', columns]);
+  need('.egrp', ['min-width: 0', 'background: color-mix(in oklab, var(--surface-2) 50%, transparent)']);
+  need('.egrp.fx', ['grid-column: 1 / -1', columns]);
+  need('.fxcol', ['min-width: 0']);
+  need('.fxcol > .sl', ['justify-self: stretch']);
+  need('.ecol', ['min-width: 0', 'color: var(--text)']);
+  need('.ecol input[type="color"]', ['flex: none']);
+  need('.pv', ['min-width: 0', 'background: var(--bg)', 'color: var(--text)']);
+  need('.pvc', ['background: var(--surface)', 'box-shadow: var(--card-shadow)']);
+  need('.pvc small', ['color: var(--muted)']);
+  need('.pvc a', ['color: var(--link)']);
+  for (const r of rules) {
+    // a fixed width wider than the narrow panel would make it scroll sideways
+    if (EDITOR_CLASS.test(r.selector) && /(^|;)\s*(width|min-width)\s*:\s*[1-9]/.test(r.body)) out.push(`a fixed width in ${squash(r.selector)}`);
+  }
+  return out;
+}
+
+describe("the theme editor's looks (v1.6.0, item 9)", () => {
+  const css = readSheet('settings.css');
+
+  test('settings.css holds the boxes (one column where 200 px do not fit twice), the sample card and no fixed width', () => {
+    assert.deepEqual(editorCssProblems(css), []);
+  });
+
+  test('every class the sheet styles for the editor is one theme-editor.js sets', () => {
+    const module = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/settings/theme-editor.js'), 'utf8');
+    const styled = [...new Set([...css.matchAll(new RegExp(EDITOR_CLASS, 'g'))].map((m) => m[1]))].sort();
+    const set = [...module.matchAll(/(?:node\('[a-z0-9]+', |groupOf\([^,]+, )'([a-z -]+)'/g)].flatMap((m) => m[1].split(' '));
+    assert.equal(styled.length, 9);
+    for (const name of styled) assert.ok(set.includes(name), name);
+  });
+
+  test('the color inputs keep their fill in forced colors (task.css)', () => {
+    const forced = mediaBlocks(readSheet('task.css'), '(forced-colors: active)').join(' ');
+    assert.ok(rulesOf(forced).some((r) => squash(r.selector).endsWith('input[type="color"]') && squash(r.body).includes('forced-color-adjust: none')));
+  });
+});
+
+describe('the theme editor judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('settings.css');
+  const swap = (from, to) => {
+    const out = good.replace(from, to);
+    assert.notEqual(out, good, from);
+    return out;
+  };
+
+  test('each planted fault is named', () => {
+    const cases = [
+      [swap('minmax(min(200px, 100%), 1fr));\n  gap: 12px;', 'minmax(200px, 1fr));\n  gap: 12px;'), '.egroups lacks grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr))'],
+      [swap('.egrp.fx {\n  grid-column: 1 / -1;', '.egrp.fx {'), '.egrp.fx lacks grid-column: 1 / -1'],
+      [swap('.ecol input[type="color"] {\n  flex: none;', '.ecol input[type="color"] {\n  flex: 1;'), '.ecol input[type="color"] lacks flex: none'],
+      [swap('  box-shadow: var(--card-shadow);\n  font-size: 13px;', '  font-size: 13px;'), '.pvc lacks box-shadow: var(--card-shadow)'],
+      [swap('  background: var(--bg);\n  color: var(--text);', '  background: var(--surface);\n  color: var(--text);'), '.pv lacks background: var(--bg)'],
+      [swap('.pvc a {', '.pvc em {'), '.pvc a has no rule'],
+      [`${good}\n.egrp { min-width: 240px; }`, 'a fixed width in .egrp'],
+      [`${good}\n.pv .x { width: 600px; }`, 'a fixed width in .pv .x'],
+    ];
+    for (const [css, problem] of cases) assert.ok(editorCssProblems(css).includes(problem), `${problem}: ${JSON.stringify(editorCssProblems(css))}`);
   });
 });

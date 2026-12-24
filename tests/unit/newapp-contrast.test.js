@@ -68,6 +68,8 @@
 // v1.6.0 (item 9): `pickerPairsOf` judges the theme editor's shadow picker over each of the ten presets and both modes, its tokens read from settings.css: the
 // line, the arrowhead and center, the circle's edge and the dot against the circle's fill (--surface), 3:1 (non-text parts that carry the direction). F3's
 // --primary line is under 3:1 in Midnight and Coffee House and its --border edge in every preset but one, which the planted cases show.
+// And `editorPairsOf` judges the editor's group boxes (--surface-2 at the sheet's share over the dialog's --surface): its labels, headings and focus ring, and
+// the × of a custom theme's tile on its own fill (task.css).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1483,5 +1485,61 @@ describe("the theme editor's shadow picker (v1.6.0, item 9)", () => {
   test('a sheet whose line is not a token, or whose rule is gone, throws', () => {
     assert.throws(() => pickerTokensOf(css.replace('stroke: var(--text);', 'stroke: CanvasText;')), /\.shp-line has no stroke of a token/);
     assert.throws(() => pickerTokensOf(css.replaceAll('.shp-line {', '.shp-ray {')), /no rule for \.shp-line/);
+  });
+});
+
+// ---------- v1.6.0: the theme editor's group boxes and the × on a theme's tile ----------
+
+/** The share of --surface-2 in a group box of settings.css; a changed rule throws, so it is not judged on a stale number. */
+export function boxShareOf(css) {
+  const m = /(?:^|\})\s*\.egrp\s*\{[^{}]*background:\s*color-mix\(in oklab, var\(--surface-2\) (\d+)%, transparent\)\s*;/.exec(css);
+  if (m === null) throw new Error('.egrp has no --surface-2 tint');
+  return Number(m[1]) / 100;
+}
+
+/** The editor's pairs for one theme: [label, ratio needed, foreground, background]. The dialog under a box is --surface. */
+export function editorPairsOf(theme, share, tile) {
+  const c = (name) => colorOf(theme, name);
+  const box = over(c('--surface-2'), share, c('--surface'));
+  return [
+    ['--text on a group box', 4.5, c('--text'), box],
+    ['--muted on a group box', 4.5, c('--muted'), box],
+    ['the focus ring on a group box', 3, c('--focus'), box],
+    [`the theme tile's × (${tile.cross}) on ${tile.crossFill}`, 4.5, c(tile.cross), c(tile.crossFill)],
+  ];
+}
+
+/** The editor pairs of the themes that miss their ratio, as strings. */
+export function editorFailuresOf(themes, share, tile) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of editorPairsOf(theme, share, tile)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe("the theme editor's group boxes and the × on a theme tile (v1.6.0, item 9)", () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const css = readSheet('settings.css');
+  const tile = tileTokensOf(readSheet('task.css'));
+  const share = boxShareOf(css);
+
+  test('a box is half --surface-2, and the ten presets and both modes pass every editor pair', () => {
+    assert.equal(share, 0.5);
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(editorFailuresOf(presets, share, tile), []);
+    assert.deepEqual(editorFailuresOf(themesOf(tokens), share, tile), []);
+  });
+
+  test('planted: a --border × and a box under pale text fail by name; a box with no tint throws', () => {
+    assert.ok(editorFailuresOf(presets, share, { ...tile, cross: '--border' }).some((l) => /the theme tile's × \(--border\)/.test(l)));
+    const pale = { Midnight: { ...presets.Midnight, '--surface-2': '#8a94a8' } };
+    const failures = editorFailuresOf(pale, share, tile);
+    assert.ok(failures.some((l) => l.startsWith('Midnight: --muted on a group box')), failures.join('\n'));
+    assert.throws(() => boxShareOf(css.replace('var(--surface-2) 50%, transparent', 'var(--surface-2) 50%, var(--bg)')), /\.egrp has no --surface-2 tint/);
   });
 });
