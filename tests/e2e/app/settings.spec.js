@@ -197,12 +197,12 @@ test('S3. B11: Enter and Space on every control of every panel leave the dialog 
    */
   async function exercise(label) {
     const controls = dialog.locator('.spanel:not([hidden]) :is(button, input, select, textarea, summary)');
-    const count = await controls.count();
+    const skipped = await controls.evaluateAll((els, texts) => els.map((el) => el.closest('[inert]') !== null
+      || (el.closest('.theme-editor') !== null && texts.includes(el.textContent))), [THEME_WORDS.save, THEME_WORDS.importTheme, THEME_WORDS.exportTheme]);
+    const count = skipped.length;
     for (let i = 0; i < count; i++) {
+      if (skipped[i]) continue;
       const c = controls.nth(i);
-      const skipped = await c.evaluate((el, texts) => el.closest('[inert]') !== null || (el.closest('.theme-editor') !== null && texts.includes(el.textContent)),
-        [THEME_WORDS.save, THEME_WORDS.importTheme, THEME_WORDS.exportTheme]);
-      if (skipped) continue;
       for (const key of ['Enter', 'Space']) {
         await c.focus();
         await page.keyboard.press(key);
