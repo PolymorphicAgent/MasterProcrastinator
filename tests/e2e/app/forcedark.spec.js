@@ -16,6 +16,8 @@
 //   FD6  `--knob-on` left out; `--day-ring` left out; `fdText` left out; `--on-primary` left out
 //   FD7  the forced-colors check and one of the probe's two answers left out
 //   FD8  `refresh` picking the fallback while forcing
+// The pixel assertions were shown to fail alone too, by a paint-only rule that leaves every computed value they stand beside: `filter: brightness()` on
+// the strip, the color tiles and the swatches, `-webkit-text-fill-color` on the month, the "+ New" text and the completed text.
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -109,6 +111,17 @@ async function inside(page, locator, x, y) {
   await locator.scrollIntoViewIfNeeded();
   const b = await locator.boundingBox();
   return page.screenshot({ animations: 'disabled', clip: { x: b.x + x, y: b.y + y, width: b.width - 2 * x, height: b.height - 2 * y } });
+}
+/** A picture of an element's own first text node and nothing else: a child's border in `currentColor` is painted dimmed, which is dark too. */
+async function ownText(page, locator) {
+  await locator.scrollIntoViewIfNeeded();
+  const clip = await locator.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el.firstChild);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  return page.screenshot({ animations: 'disabled', clip });
 }
 const centerOf = async (locator) => {
   const b = await locator.boundingBox();
@@ -476,7 +489,7 @@ test("FD6. the dark themes' hard places under forced dark: button text, the knob
     const newButton = page.locator('#new-button');
     if (theme.newDark) {
       await expect(newButton).toHaveCSS('color', 'rgb(0, 250, 0)');
-      const darkest = await darkestIn(context, await inside(page, newButton, 10, 6));
+      const darkest = await darkestIn(context, await ownText(page, newButton));
       expect(near(darkest, PAINTED_BLACK, 20), `${theme.id}: the darkest pixel of + New is ${darkest}`).toBe(true);
     }
 

@@ -1175,7 +1175,8 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   Midnight, and either Soft Light's (without forcing) or, after 🌗 under forced dark, Midnight's again. `pixelAt(context, png, [[x, y], ...])`
   (v1.6.1) resolves a pixel per point from one decode, and throws for a point outside the picture. **`darkestIn(context, png)`** and
   **`brightestIn`** are the darkest and the brightest pixel of a picture: give them a crop of the inside of an element, because a rounded
-  corner of an element's screenshot shows what is behind it.
+  corner of an element's screenshot shows what is behind it, and for a text's color crop to the text node alone (a child's border in
+  `currentColor` is painted dimmed under forced dark, which is dark too).
 - **Force Dark (v1.6.1, `forcedark.spec.js`).** The browser repaints at paint time only: a computed value never shows it, so "painted" is a pixel,
   always beside the computed value. It repaints only while the system prefers light (`test.use({ colorScheme: 'dark' })` turns it off). Turning
   forcing on or off fires no event: `const cdp = await context.newCDPSession(page)` and `cdp.send('Emulation.setAutoDarkModeOverride',
