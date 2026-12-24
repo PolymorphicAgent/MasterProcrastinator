@@ -480,9 +480,10 @@ export function particleControls(dialog) {
 }
 
 /**
- * The page's theme as plain data: `{ id, source, mode, scheme, meta, props }` from `boot.theme.current()` and `<html>`: `mode` is `data-theme`,
- * `scheme` the computed `color-scheme`, `meta` the `color-scheme` meta's content and `props` every managed property that `<html>` carries inline
- * (`ENGINE_PROPS`: name to value, an absent one is `null`).
+ * The page's theme as plain data: `{ id, source, mode, scheme, meta, props, shown, forced }` from `boot.theme.current()` and `<html>`: `mode` is
+ * `data-theme`, `scheme` the computed `color-scheme`, `meta` the `color-scheme` meta's content and `props` every managed property that `<html>`
+ * carries inline (`ENGINE_PROPS`: name to value, an absent one is `null`). `shown` (v1.6.1) is the id of the theme on the page (`theme.shown()`:
+ * the fallback while forced dark hides a light one) and `forced` the engine's `forced()`.
  */
 export function themeState(page) {
   return page.evaluate(async () => {
@@ -503,6 +504,8 @@ export function themeState(page) {
       scheme: getComputedStyle(root).colorScheme,
       meta: document.querySelector('meta[name="color-scheme"]')?.content ?? null,
       props,
+      shown: b.theme.shown().id,
+      forced: b.theme.forced(),
     };
   });
 }
@@ -583,27 +586,62 @@ export const NEWAPP_CSP = [
 ].join('; ');
 
 /**
- * The painted pixel at (x, y) of a PNG screenshot, as [r, g, b]: the PNG is decoded in a new page of the same context made with `setContent` (that page
- * has no CSP, so `fetch` of a `data:` URL works there; classic's smoke.spec.js method). The page is closed again. What a screenshot shows is what the
- * browser painted, so a forced dark mode is in it.
+ * Decode a PNG once, in a new page of the same context made with `setContent` (that page has no CSP, so `fetch` of a `data:` URL works there;
+ * classic's smoke.spec.js method), and read what `job` asks for: `{ points }` (the pixel at each `[x, y]`) or `{ extreme }` (-1: the darkest pixel,
+ * 1: the brightest, by `299r + 587g + 114b`). The page is closed again.
  */
-export async function pixelAt(context, png, x, y) {
+async function readPng(context, png, job) {
   const decoder = await context.newPage();
   try {
     await decoder.setContent('<!doctype html><meta charset="utf-8"><title>decode</title>');
-    return await decoder.evaluate(async ({ base64, px, py }) => {
+    return await decoder.evaluate(async ({ base64, points, extreme }) => {
       const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
       const canvas = document.createElement('canvas');
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(bitmap, 0, 0);
-      return Array.from(ctx.getImageData(px, py, 1, 1).data).slice(0, 3);
-    }, { base64: png.toString('base64'), px: x, py: y });
+      const { data } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+      const at = (i) => [data[i], data[i + 1], data[i + 2]];
+      if (points !== undefined) {
+        return points.map(([x, y]) => {
+          const px = Math.floor(x);
+          const py = Math.floor(y);
+          if (px < 0 || py < 0 || px >= bitmap.width || py >= bitmap.height) throw new Error(`no pixel at ${px}, ${py} of a ${bitmap.width} x ${bitmap.height} picture`);
+          return at((py * bitmap.width + px) * 4);
+        });
+      }
+      let best = 0;
+      let bestWeight = null;
+      for (let i = 0; i < data.length; i += 4) {
+        const weight = (299 * data[i] + 587 * data[i + 1] + 114 * data[i + 2]) * extreme;
+        if (bestWeight === null || weight > bestWeight) {
+          best = i;
+          bestWeight = weight;
+        }
+      }
+      return at(best);
+    }, { base64: png.toString('base64'), ...job });
   } finally {
     await decoder.close();
   }
 }
+
+/**
+ * The painted pixel at (x, y) of a PNG screenshot, as [r, g, b]; with a list of `[x, y]` points in place of `x`, the pixel of each, from one decode.
+ * What a screenshot shows is what the browser painted, so a forced dark mode is in it.
+ */
+export async function pixelAt(context, png, x, y) {
+  const many = Array.isArray(x);
+  const pixels = await readPng(context, png, { points: many ? x : [[x, y]] });
+  return many ? pixels : pixels[0];
+}
+
+/** The darkest painted pixel of a PNG (crop it first: an element's screenshot), as [r, g, b]. */
+export const darkestIn = (context, png) => readPng(context, png, { extreme: -1 });
+
+/** The brightest painted pixel of a PNG, as [r, g, b]. */
+export const brightestIn = (context, png) => readPng(context, png, { extreme: 1 });
 
 /** The selectors whose boxes `recordMoves` records, in order (the brief's "recorded boxes"): the header, its buttons, the strip, the toolbar and its buttons. */
 export const RECORDED_BOXES = Object.freeze(['.app-header', '.app-header button', '.b-strip', '.b-toolbar', '.b-toolbar button']);
