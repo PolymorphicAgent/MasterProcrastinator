@@ -21,7 +21,7 @@ import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import {
-  cardOfApp, cardTitles, completedSummary, insertButtonOf, insertOf, moreOf, noWebGL, pastSummary, seedList, storedList, storeIdle, taskDialog, untestable, waitBooted,
+  cardOfApp, cardTitles, completedSummary, insertButtonOf, insertOf, moreOf, noWebGL, pastSummary, scrollToTop, seedList, storedList, storeIdle, taskDialog, untestable, waitBooted,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -130,6 +130,7 @@ test('MI1. one line under each live unique card, shown on hover and on Tab focus
 
   // a sort, a search or a type removes the lines (the order has no meaning there)
   await page.mouse.move(0, 0);
+  await scrollToTop(page); // v1.5.3: the block above the list
   await page.getByRole('button', { name: 'More options', exact: true }).click();
   await page.getByRole('menuitem', { name: /^Search tasks…/ }).click();
   await expect(page.locator('#search-bar')).toBeVisible();

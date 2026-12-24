@@ -274,6 +274,26 @@ export async function showWeek(page) {
 }
 
 /** The week's day of a date (`'2026-12-19'`): `li.wday[data-date]` of the strip. */
+/**
+ * The rail's content (v1.5.3): `.rail-body`, in the rail from 1200 px and in the block above the list below that width. The block is opened first (a press on its
+ * summary, only when it is closed). Call it in the List view of a booted page.
+ */
+export async function rail(page) {
+  const fold = page.locator('#app details.rail-fold');
+  if (await fold.isVisible() && !(await fold.evaluate((el) => el.open))) await fold.locator(':scope > summary').click();
+  return page.locator('.rail-body');
+}
+
+/**
+ * The page at its top, two frames painted (v1.5.3). The closed block above the list pushes the cards down, so on a phone an earlier step can leave the page
+ * scrolled; Playwright scrolling back to a toolbar button would then close the menu that button opens (a menu closes on a scroll, and the event comes after the
+ * click). Call it before such a press.
+ */
+export const scrollToTop = (page) => page.evaluate(() => new Promise((done) => {
+  window.scrollTo(0, 0);
+  requestAnimationFrame(() => requestAnimationFrame(done));
+}));
+
 export const dayOf = (page, date) => page.locator(`#calendar li.wday[data-date="${date}"]`);
 
 /** The month grid's cell of a date (`'2026-12-19'`): `td[data-date]`, the neighbouring months' days included. */
