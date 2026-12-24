@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { describe, mock, test } from 'node:test';
 import { KEYS, readVerdict } from '../../src/core/schema.js';
 import { PARTICLES_NOT_SAVED, createParticleControl } from '../../src/fx/control.js';
+import { createThemeEngine } from '../../src/theme/engine.js';
 import { presetById } from '../../src/theme/presets.js';
 
 const MIDNIGHT = presetById('midnight');
@@ -55,7 +56,7 @@ function fakeTheme(start = MIDNIGHT) {
     current: () => cur,
     onApply: (fn) => { listeners.push(fn); return () => {}; },
   };
-  return { theme, apply: (t) => { cur = { theme: t, source: 'page' }; for (const fn of listeners) fn(cur); } };
+  return { theme, apply: (t) => { cur = { theme: t, source: 'page' }; for (const fn of listeners) fn(cur, t); } };
 }
 
 /** The store's `mutateKey` over the fake local. `store.gate` (a promise) holds the next calls before their apply; `store.force` replaces the result. */
@@ -231,6 +232,26 @@ describe('createParticleControl: the theme', () => {
     assert.deepEqual(w.f.colored.at(-1), MIDNIGHT.particles);
     assert.equal(w.f.colored.length, 3);
     assert.equal(w.store.calls.length, 0);
+  });
+});
+
+describe('createParticleControl: a theme preview (v1.6.0)', () => {
+  test("the field takes the colors of the theme on the page: the preview's while there is one, and the theme's own again after it", () => {
+    const style = { setProperty: () => {}, removeProperty: () => {} };
+    const meta = { content: '' };
+    const engine = createThemeEngine({ documentElement: { dataset: {}, style }, querySelector: () => meta });
+    const world = fakeLocal();
+    engine.attach(world.local);
+    const f = fakeField();
+    createParticleControl({ local: world.local, field: f.field, theme: engine });
+    const particles = { h: 12, s: 0.4, l: 0.6, opacity: 0.8 };
+    engine.preview({ vars: {}, particles, shadow: null });
+    assert.deepEqual({ ...f.colored.at(-1) }, particles);
+    world.data.set(KEYS.activeTheme, 'cyberpunk');
+    engine.refresh(); // another theme becomes current under the preview
+    assert.deepEqual({ ...f.colored.at(-1) }, particles);
+    engine.preview(null);
+    assert.deepEqual({ ...f.colored.at(-1) }, { ...CYBER.particles });
   });
 });
 
