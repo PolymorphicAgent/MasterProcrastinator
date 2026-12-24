@@ -115,7 +115,7 @@ describe('index.html, the new app', () => {
     const html = read().split(classicFooterSpan()).join('');
     const refs = htmlReferences(html);
     for (const r of [
-      'img/favicon.ico', 'img/logo-140.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/boot/classic.js', 'src/main.js', 'v1/',
+      'img/favicon.ico', 'manifest.webmanifest', 'img/apple-touch-icon.png', 'img/logo-140.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/boot/classic.js', 'src/main.js', 'v1/',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
       'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
@@ -128,6 +128,15 @@ describe('index.html, the new app', () => {
       if (t === null || t === '.' || t === './' || t === '' || t.endsWith('/')) continue;
       assert.ok(fs.statSync(path.join(REPO_ROOT, ...t.split('/'))).isFile(), r);
     }
+  });
+
+  test('v1.7.0: the manifest and the touch icon are linked once each, in <head>', () => {
+    const head = read().split('</head>')[0];
+    for (const link of ['<link rel="manifest" href="manifest.webmanifest" />', '<link rel="apple-touch-icon" href="img/apple-touch-icon.png" />']) {
+      assert.equal(count(head, link), 1, link);
+    }
+    assert.equal(count(read(), 'rel="manifest"'), 1);
+    assert.equal(count(read(), 'rel="apple-touch-icon"'), 1);
   });
 
   test('the three preloads are fonts, woff2, crossorigin, and come before the stylesheets', () => {
