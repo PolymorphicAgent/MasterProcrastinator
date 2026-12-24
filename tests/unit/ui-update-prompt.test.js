@@ -5,7 +5,7 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the page touched before
 // `markOutdated`, the prompt drawn again at each verdict, ✕ for good, ✕ forgotten at once, a second `reloadPage`, background work waited for, no look for
-// a new dialog, the look before the export's own dialog can open, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕ or while waiting, the
+// a new dialog, the look before the export's own dialog can open, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕, while waiting or under a toast, the
 // failure toast early, twice, over a toast or a dialog, in a hidden or outdated tab, and the region turned off when the page was not clear.
 
 import assert from 'node:assert/strict';
@@ -217,6 +217,71 @@ describe('✕', () => {
     s.button.focus();
     s.later().click();
     assert.equal(s.doc.activeElement, s.button);
+  });
+});
+
+describe('a toast over the focused prompt', () => {
+  /** A MutationObserver the test fires by hand: `added()` puts a toast in and calls the observers of #toasts, as a browser does. */
+  function watched() {
+    const observers = [];
+    class Observer {
+      constructor(fn) { this.fn = fn; this.target = null; observers.push(this); }
+      observe(target, options) { assert.deepEqual(options, { childList: true }); this.target = target; }
+      disconnect() { this.target = null; }
+    }
+    const p = page();
+    p.doc.defaultView.MutationObserver = Observer;
+    const prompt = createUpdatePrompt(p.doc, { updates: fakeUpdates(), store: fakeStore(), reloadPage: () => {} });
+    prompt.outdated();
+    const [reload] = p.box.byTag('button');
+    const change = () => { for (const o of observers) if (o.target === p.toasts) o.fn(); };
+    const added = () => {
+      const t = p.doc.createElement('div');
+      p.toasts.append(t);
+      change();
+      return t;
+    };
+    return { ...p, prompt, reload, added, change, observers };
+  }
+
+  test('moves the focus out, to where it came from', () => {
+    const s = watched();
+    s.button.focus();
+    s.reload.fire('focusin', { relatedTarget: s.button });
+    s.reload.focus();
+    s.added();
+    assert.equal(s.doc.activeElement, s.button);
+  });
+
+  test('else to the list; the prompt itself, focused while it waits, counts too', () => {
+    const s = watched();
+    s.reload.focus();
+    s.added();
+    assert.equal(s.doc.activeElement, s.list);
+    s.box.setAttribute('tabindex', '-1');
+    s.box.focus();
+    s.added();
+    assert.equal(s.doc.activeElement, s.list);
+  });
+
+  test('a focus elsewhere stays, and so does one on the prompt when a toast only goes', () => {
+    const s = watched();
+    s.button.focus();
+    const toast = s.added();
+    assert.equal(s.doc.activeElement, s.button);
+    s.reload.focus();
+    toast.remove();
+    s.change();
+    assert.equal(s.doc.activeElement, s.reload);
+  });
+
+  test('dispose() disconnects the observer', () => {
+    const s = watched();
+    assert.equal(s.observers.length, 1);
+    s.prompt.dispose();
+    s.reload.focus();
+    s.added();
+    assert.equal(s.doc.activeElement, s.reload);
   });
 });
 

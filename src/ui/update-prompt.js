@@ -4,7 +4,7 @@
 //   const prompt = createUpdatePrompt(document, { updates, store, reloadPage });
 //   prompt.outdated()   the one entry for "this tab is outdated": the store is marked FIRST (store.markOutdated()), then the prompt is shown
 //   prompt.reload()     resolves 'reloading', 'offline' or 'dialog'; a call during a running one gets the same promise
-//   prompt.dispose()    ends its subscription and its timer
+//   prompt.dispose()    ends its subscription, its toast observer and its timer
 //
 // It is its own element, never a toast: there is one toast at a time, so as a toast it would end a pending Undo, be lost at the next action and move into an
 // open dialog, where Reload would drop typed text. It never has the class `toast` (dialogs.js moves the first one it finds). CSS alone hides it while a toast
@@ -20,8 +20,9 @@
 // dialog that was not open at the press means the user may be typing in it, so the page stays; so does a browser that is offline (no worker serves the
 // page yet: a reload would swap a working app for the browser's error page).
 //
-// The focus is never lost: ✕ pressed with the focus inside gives it back to where it was (else the list, in the calendar its title); when the buttons go,
-// a focus on them moves to the element itself.
+// The focus is never lost: ✕ pressed with the focus inside gives it back to where it was (else the list, in the calendar its title), and so does a toast
+// that arrives over the focused prompt (CSS is about to hide it, which would drop the focus to the body); when the buttons go, a focus on them moves to
+// the element itself.
 
 import { backupWhen } from './data-model.js';
 import { ACTION_TOAST_MS, showToast } from './toasts.js';
@@ -229,6 +230,14 @@ export function createUpdatePrompt(doc, options) {
     return running;
   }
 
+  // A toast hides the prompt (overlays.css). The observer runs before the browser takes the focus from a hidden element, so it is moved out first.
+  const toasts = doc.getElementById('toasts');
+  const Observer = doc.defaultView?.MutationObserver;
+  const watcher = toasts === null || typeof Observer !== 'function' ? null : new Observer(() => {
+    if (toasts.children.length > 0 && box.contains(doc.activeElement)) giveBack();
+  });
+  watcher?.observe(toasts, { childList: true });
+
   // Checks that keep failing are said once per page, at a moment the message is seen and costs no other one. `offline` never counts.
   const off = updates.onChange((state) => {
     if (said || state.last?.verdict !== 'failed' || state.failures < FAILURES_SAID) return;
@@ -239,6 +248,7 @@ export function createUpdatePrompt(doc, options) {
 
   function dispose() {
     off();
+    watcher?.disconnect();
     stopQuiet();
   }
 

@@ -15,7 +15,7 @@
 //   UP4   any verdict but `same` marks the tab; the tick makes no check
 //   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file)
 //   UP5b  the same, and classic then deletes the file
-//   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; the prompt moves into an open dialog; ✕ doesn't give the focus back
+//   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; no focus move under a toast; the prompt moves into an open dialog; ✕ doesn't give the focus back
 //   UP7   `store.idle` not awaited
 //   UP7b  no look for a dialog after the wait; no offline refusal
 //   UP8   the About head built only when the texts load; an `offline` verdict counted as a failure; the toast shown over another one
@@ -499,6 +499,7 @@ test('UP6. the prompt keeps out of the way of a toast, a dialog, the bulk bar, n
   await serveVersion(context, 'other');
   const list = Array.from({ length: 12 }, (_, i) => item(`t_${i + 1}`, `Task ${i + 1}`));
   await seedList(page, list);
+  await page.clock.install(); // for the toasts' lives below
   await openReady(page);
   await expect(promptText(page)).toHaveText(UPDATE_WORDS.available);
   await expect(prompt(page)).toBeVisible();
@@ -529,6 +530,30 @@ test('UP6. the prompt keeps out of the way of a toast, a dialog, the bulk bar, n
   await expect(title).toHaveValue('typed text');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await expect(prompt(page)).toBeVisible();
+
+  // a toast that hides it while it holds the focus: the focus moves into the page first (Ctrl+S exports, the task dialog's Add says it added). The list
+  // is named, not only "not the body": a browser takes the focus from a hidden button some time after, not at once
+  const listBox = page.locator('#list');
+  await reloadButton(page).focus();
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('.toast')).toHaveCount(1);
+  await expect(prompt(page)).toBeHidden();
+  await expect(listBox, 'after the export\'s toast').toBeFocused();
+  await page.clock.runFor(11_000);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await reloadButton(page).focus();
+  await page.keyboard.press('n');
+  await taskDialog(page).getByRole('textbox', { name: 'Title', exact: true }).fill('Added from the prompt');
+  await page.keyboard.press('Enter');
+  await expect(taskDialog(page)).toHaveCount(0);
+  await expect(page.locator('.toast')).toHaveCount(1);
+  await expect(prompt(page)).toBeHidden();
+  await expect(listBox, 'after the toast of an added task').toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect(cardOfApp(page, 'Added from the prompt')).toHaveCount(0);
+  await page.clock.runFor(11_000);
+  await expect(page.locator('.toast')).toHaveCount(0);
   await expect(prompt(page)).toBeVisible();
 
   // select mode: above the bulk bar
