@@ -159,6 +159,35 @@ describe('the project\'s own files', () => {
     assert.match(read('version-readmes', '1.7.md'), /An app installed from Safari starts empty: export your tasks first, then import them in it\./);
   });
 
+  // The privacy promise (v1.7.0, the brief's item 9; SEC-9): the same words in ABOUT (the About tab and the first visit) and in README. Whitespace is folded, so a
+  // rewrap is no change. v1.8.2 and v1.9.1 change it on purpose.
+  const PROMISE = 'Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. '
+    + 'A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
+  const folded = (text) => text.replace(/\s+/g, ' ');
+
+  test('ABOUT and README carry the privacy promise, word for word, under a "Privacy" heading', () => {
+    for (const name of ['ABOUT.md', 'README.md']) {
+      const text = read(name);
+      const at = text.indexOf('\n## Privacy\n');
+      assert.ok(at >= 0, `${name} has a Privacy section`);
+      assert.ok(folded(text.slice(at)).startsWith(` ## Privacy ${PROMISE} `), `${name}: the promise opens it`);
+    }
+  });
+
+  test('ABOUT has Privacy right after "Before you start", where a first visit sees it', () => {
+    const headings = read('ABOUT.md').match(/^## .+$/gm);
+    assert.equal(headings[headings.indexOf('## Before you start') + 1], '## Privacy');
+    assert.ok(headings.includes('## Updates'));
+  });
+
+  test('README has lost its outdated privacy sentences, and keeps the one on Cloudflare\'s blocked script', () => {
+    const readme = folded(read('README.md'));
+    assert.doesNotMatch(readme, /sends nothing anywhere/);
+    assert.doesNotMatch(readme, /The live site serves 1\.1/);
+    assert.match(readme, /so nothing of yours leaves your device\./);
+    assert.match(readme, /Content Security Policy blocks it, so it never loads and nothing is sent\./);
+  });
+
   test('ABOUT describes the theme editor and no longer sends a theme\'s author to the classic version (v1.6.0)', () => {
     const about = read('ABOUT.md');
     assert.match(about, /\*\*Theme editor\*\*/);
