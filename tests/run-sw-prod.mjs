@@ -28,9 +28,9 @@ async function run(root) {
   let browser;
   try {
     browser = await chromium.launch();
-    const context = await browser.newContext({ serviceWorkers: 'allow' });
+    const context = await browser.newContext({ baseURL: server.url, serviceWorkers: 'allow' });
     const page = await context.newPage();
-    await swProdSteps({ context, page, url: server.url, version, build, stop });
+    await swProdSteps({ context, page, version, build, stop });
     console.log(`sw-prod: ok ${version} ${build}: registered, controlled after a reload, and the app opens offline`);
     return 0;
   } catch (err) {

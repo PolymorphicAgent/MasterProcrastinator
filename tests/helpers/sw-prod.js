@@ -1,9 +1,10 @@
 // The service worker's production case (v1.7.1, brief item 7): the same steps for `npm run test:sw-prod` (tests/run-sw-prod.mjs)
 // and for the e2e production case. Node only and no test runner in it, so a failure is a thrown Error that names its step.
 //
-//   await swProdSteps({ context, page, url, version, build, stop })
-//     context, page  a Playwright context that allows service workers, and a page of it that has loaded nothing yet
-//     url            a running production server's origin; its tree is stamped with `version` and `build`
+//   await swProdSteps({ context, page, version, build, stop })
+//     context, page  a Playwright context that allows service workers and whose baseURL is a running production server's
+//                    origin, and a page of it that has loaded nothing yet
+//     version, build what that server's tree is stamped with
 //     stop           stops that server: the last load must have nowhere to go but the worker
 //
 // The steps: the first load registers a worker after its first check, which installs and leaves that page uncontrolled; a reload
@@ -56,7 +57,7 @@ async function load(step, go) {
   }
 }
 
-export async function swProdSteps({ context, page, url, version, build, stop }) {
+export async function swProdSteps({ context, page, version, build, stop }) {
   const errors = [];
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
@@ -65,7 +66,7 @@ export async function swProdSteps({ context, page, url, version, build, stop }) 
   const ready = (state) => state.status === 'ready' && state.build === build;
 
   const first = 'the first load';
-  await load(first, () => page.goto(new URL(REAL_URL, url).href));
+  await load(first, () => page.goto(REAL_URL));
   const installed = await waitFor(page, `${first} registers a worker that installs`, (s) => ready(s) && s.active === 'activated');
   if (installed.controlled) throw new Error(`${first}: the page is controlled already`);
   const cache = `mp-${version}-${build}`;
