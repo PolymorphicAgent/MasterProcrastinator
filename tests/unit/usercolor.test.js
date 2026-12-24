@@ -5,10 +5,10 @@
 // fails), a message that holds the value (the "no value in the message" case fails).
 
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 import { textOn } from '../../src/theme/engine.js';
-import { SWATCHES, TEXT } from '../../src/theme/presets.js';
-import { applyUserColor, isUserColor } from '../../src/theme/usercolor.js';
+import { FORCED_BLACK, SWATCHES, TEXT } from '../../src/theme/presets.js';
+import { applyUserColor, isUserColor, setUserColorsForced } from '../../src/theme/usercolor.js';
 
 /** An element whose style records every setProperty and removeProperty. */
 function fakeEl() {
@@ -86,6 +86,101 @@ describe('applyUserColor', () => {
     const secret = 'SECRETVALUE';
     for (const value of [secret, `#${secret}`, { toString: () => secret }]) {
       assert.throws(() => applyUserColor(fakeEl(), value), (e) => e instanceof TypeError && !e.message.includes(secret));
+    }
+  });
+});
+
+describe('under forced dark (v1.6.1)', () => {
+  // The forcing flag is the module's: every test ends with it off.
+  afterEach(() => setUserColorsForced(false));
+
+  const colorsOf = (el) => [el.props.get('--c'), el.props.get('--on-c')];
+  const sets = (el) => el.log.filter((e) => e[0] === 'set').length;
+
+  test('--c is the color as the browser can paint it and --on-c the text for that', () => {
+    setUserColorsForced(true);
+    const [white, mint, purple] = [fakeEl(), fakeEl(), fakeEl()];
+    applyUserColor(white, '#ffffff');
+    applyUserColor(mint, '#6ee7b7');
+    applyUserColor(purple, '#7c3aed');
+    assert.deepEqual(colorsOf(white), ['#cdcdcd', FORCED_BLACK.set]);
+    assert.deepEqual(colorsOf(mint), ['#6ee7b7', FORCED_BLACK.set]);
+    assert.deepEqual(colorsOf(purple), ['#7c3aed', TEXT.white]);
+  });
+
+  test('on, off and on again repaints from the raw color', () => {
+    const el = fakeEl();
+    applyUserColor(el, '#fff');
+    setUserColorsForced(true);
+    assert.deepEqual(colorsOf(el), ['#cdcdcd', FORCED_BLACK.set]);
+    setUserColorsForced(false);
+    assert.deepEqual(colorsOf(el), ['#fff', TEXT.black]);
+    setUserColorsForced(true);
+    assert.deepEqual(colorsOf(el), ['#cdcdcd', FORCED_BLACK.set]);
+  });
+
+  test('a color given while forcing is raw again afterwards', () => {
+    setUserColorsForced(true);
+    const el = fakeEl();
+    applyUserColor(el, '#fef9c3');
+    setUserColorsForced(false);
+    assert.deepEqual(colorsOf(el), ['#fef9c3', TEXT.black]);
+  });
+
+  test('an element outside the document is repainted too', () => {
+    const el = { ...fakeEl(), isConnected: false };
+    applyUserColor(el, '#ffffff');
+    setUserColorsForced(true);
+    assert.equal(el.props.get('--c'), '#cdcdcd');
+  });
+
+  test('the last color given is the one repainted', () => {
+    const el = fakeEl();
+    applyUserColor(el, '#7c3aed');
+    applyUserColor(el, '#ffffff');
+    setUserColorsForced(true);
+    assert.equal(el.props.get('--c'), '#cdcdcd');
+  });
+
+  test('null takes the element out: a change then sets nothing', () => {
+    const el = fakeEl();
+    applyUserColor(el, '#ffffff');
+    applyUserColor(el, null);
+    el.log.length = 0;
+    setUserColorsForced(true);
+    assert.deepEqual(el.log, []);
+    setUserColorsForced(false);
+    assert.deepEqual(el.log, []);
+    applyUserColor(el, '#ffffff'); // and it can come back
+    el.log.length = 0;
+    setUserColorsForced(true);
+    assert.equal(sets(el), 2);
+  });
+
+  test('two calls for one element are one repaint', () => {
+    const el = fakeEl();
+    applyUserColor(el, '#ffffff');
+    applyUserColor(el, '#ffffff');
+    el.log.length = 0;
+    setUserColorsForced(true);
+    assert.equal(sets(el), 2, '--c and --on-c, once');
+  });
+
+  test('the same value again repaints nothing', () => {
+    const el = fakeEl();
+    applyUserColor(el, '#ffffff');
+    el.log.length = 0;
+    setUserColorsForced(false);
+    assert.deepEqual(el.log, []);
+    setUserColorsForced(true);
+    el.log.length = 0;
+    setUserColorsForced(true);
+    assert.deepEqual(el.log, []);
+  });
+
+  test('anything but a boolean is a TypeError naming the function', () => {
+    for (const bad of [undefined, null, 1, 'true']) {
+      assert.throws(() => setUserColorsForced(bad), (e) => e instanceof TypeError && /^setUserColorsForced: /.test(e.message), String(bad));
     }
   });
 });
