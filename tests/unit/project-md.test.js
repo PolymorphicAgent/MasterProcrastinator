@@ -152,6 +152,13 @@ describe('the project\'s own files', () => {
     assert.match(read('version-readmes', '1.6.md'), /Nothing stored changes/);
   });
 
+  test('the 1.7 notes render their three sections under the dialog\'s offset (v1.7.0)', () => {
+    const notes17 = projectMarkdownToHTML(read('version-readmes', '1.7.md'), { headingOffset: 2 });
+    assert.match(notes17, /^<h3>Version 1\.7<\/h3>/);
+    for (const heading of ['A new version', 'The last check', 'Installing']) assert.ok(notes17.includes(`<h4>${heading}</h4>`), heading);
+    assert.match(read('version-readmes', '1.7.md'), /An app installed from Safari starts empty: export your tasks first, then import them in it\./);
+  });
+
   test('ABOUT describes the theme editor and no longer sends a theme\'s author to the classic version (v1.6.0)', () => {
     const about = read('ABOUT.md');
     assert.match(about, /\*\*Theme editor\*\*/);
