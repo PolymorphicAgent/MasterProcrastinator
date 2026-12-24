@@ -12,13 +12,16 @@ import { deploy } from '../../helpers/deploy.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { UPDATE_WORDS } from '../../../src/ui/update-prompt.js';
 import { noWebGL, seedList, taskDialog, waitBooted } from '../app/support.js';
-import { buildOf, item, navigationsOf, openControlled, openReady, seeDeploy, waitWaiting, workerOf } from './support.js';
+import {
+  buildOf, countUpdates, item, navigationsOf, openControlled, openReady, seeDeploy, updatesAsked, waitWaiting, workerOf,
+} from './support.js';
 
 test.use({ serviceWorkers: 'allow' });
 guard();
 
 test.beforeEach(async ({ context }) => {
   await noWebGL(context);
+  await countUpdates(context);
 });
 
 /** The edit that makes another build. */
@@ -48,6 +51,7 @@ test('V1. Reload in one tab brings the new build to every tab, each when it is s
   const next = await deploy(swServer, testInfo.outputPath('b1'), { change: edited });
   expect(next.build).not.toBe(old.build);
   await seeDeploy(A);
+  await expect.poll(() => updatesAsked(A), 'the app itself asked for it').toBe(1);
   await waitWaiting(A);
   await expect(prompt(A).locator('.update-text')).toHaveText(UPDATE_WORDS.available);
   await expect(prompt(B).locator('.update-text'), 'B heard of it from the waiting worker').toHaveText(UPDATE_WORDS.available);

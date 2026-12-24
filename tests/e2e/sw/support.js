@@ -64,7 +64,8 @@ export function navigationsOf(page) {
  * The tab looks at the server as it does when the user comes back to it: past the minute between two looks, then a `focus`. The page needs `clock.install()`
  * before its first load. That clock drives worker.js' deadlines too, so call it only while no check, no question to a worker and no takeover is pending; and
  * wait afterwards for what the case expects (`waitWaiting`, or the prompt's sentence). No tab is reloaded or opened between the deploy and that moment: a
- * reload makes the browser look at `/sw.js` by itself, so the test would not show that the app asked.
+ * reload makes the browser look at `/sw.js` by itself, so the test would not show that the app asked. The browser's look after a load made just before the
+ * deploy can come late enough to find the new one too, so a case about that asserts `updatesAsked` as well.
  */
 export async function seeDeploy(page) {
   await storeIdle(page);
@@ -73,6 +74,18 @@ export async function seeDeploy(page) {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => lastAt(page), 'the focus check answered').toBeGreaterThan(before);
 }
+
+/** Count the page's own calls of `registration.update()`, on every page of the context from now on: `updatesAsked(page)` gives them. */
+export const countUpdates = (context) => context.addInitScript(() => {
+  if (typeof ServiceWorkerRegistration !== 'function') return;
+  window.__updates = 0;
+  const { update } = ServiceWorkerRegistration.prototype;
+  ServiceWorkerRegistration.prototype.update = function (...args) {
+    window.__updates += 1;
+    return update.apply(this, args);
+  };
+});
+export const updatesAsked = (page) => page.evaluate(() => window.__updates);
 
 /** Wait until a new worker waits beside the active one. */
 export async function waitWaiting(page) {

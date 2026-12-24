@@ -623,6 +623,17 @@ describe('the safe path', () => {
     assert.deepEqual(s.steps, [UPDATE_WORDS.waitingImport, UPDATE_WORDS.waitingRestore, UPDATE_WORDS.waitingExport, UPDATE_WORDS.waiting]);
   });
 
+  test('once the import is over the text no longer names it, though a dialog still holds', async () => {
+    const s = setup();
+    const end = s.store.busy('import');
+    s.prompt.reload();
+    s.openDialog();
+    await settle();
+    end();
+    await settle();
+    assert.equal(s.text(), UPDATE_WORDS.waiting);
+  });
+
   test('the user\'s work is waited for without limit; background work for 30 s at most, over the whole path', async () => {
     assert.equal(HOLD_MS, 30_000);
     for (const kind of ['save', 'import', 'restore', 'export']) {
@@ -807,7 +818,7 @@ describe('the safe path', () => {
     test('unused, it does not hold: the page reloads under it', async () => {
       const s = await settings();
       s.answer('plain');
-      assert.equal(await s.result, 'reloading');
+      assert.equal(await reloaded(s), 1);
       assert.deepEqual(s.notes(), []);
     });
 
@@ -819,7 +830,7 @@ describe('the safe path', () => {
         assert.equal(await reloaded(s), 0);
         assert.deepEqual(s.notes().map(([id]) => id), [s.dialog.id]);
         s.dialog.remove();
-        assert.equal(await s.result, 'reloading');
+        assert.equal(await reloaded(s), 1);
       });
     }
 
@@ -836,7 +847,7 @@ describe('the safe path', () => {
       s.use(s.button, 'pointerdown');
       s.use(s.doc, 'keydown', { key: 'a' }); // the document has no closest()
       s.answer('plain');
-      assert.equal(await s.result, 'reloading');
+      assert.equal(await reloaded(s), 1);
     });
 
     test('used, and Reload pressed in it again: it is exempt again, its line goes, and the page reloads', async () => {
@@ -846,7 +857,7 @@ describe('the safe path', () => {
       assert.equal(await reloaded(s), 0);
       assert.equal(s.notes().length, 1);
       assert.equal(s.prompt.reload(), s.result);
-      assert.equal(await s.result, 'reloading');
+      assert.equal(await reloaded(s), 1);
       assert.deepEqual(s.notes(), []);
       assert.deepEqual(s.reloads, [1]);
     });
@@ -869,7 +880,7 @@ describe('the safe path', () => {
       assert.equal(await reloaded(s), 0);
       assert.deepEqual(s.notes().map(([id]) => id), [confirm.id]);
       confirm.remove();
-      assert.equal(await s.result, 'reloading');
+      assert.equal(await reloaded(s), 1);
     });
 
     test('is not remembered at the next press', async () => {
@@ -1060,6 +1071,8 @@ describe('reloadFromNotice()', () => {
     assert.equal(await s.prompt.reloadFromNotice(), 'failed');
     assert.equal(s.text(), UPDATE_WORDS.notDownloaded);
     assert.equal(s.buttons().length, 2);
+    s.later().click();
+    assert.equal(s.prompt.status(), '', 'About goes back to its own line');
   });
 
   test('during a running Reload it is that one', async () => {
