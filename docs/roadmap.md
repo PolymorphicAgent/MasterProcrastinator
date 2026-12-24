@@ -2708,8 +2708,7 @@ v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
 v1.7.0 → v1.7.3 merge in order. All four are ★: v1.7.0 because it pauses the ★ maintenance code, v1.7.1 and v1.7.2
 because a service-worker bug can strand tabs on a broken build, and v1.7.3 because it deletes files.
 
-- [ ] **v1.7.0 — Update check, manifest and images** ★ (O17–O20, R6, S6; data-safety dimension)
-  - **Status (2026-12-24 14:26 UTC):** planning (maps, Opus brief, three lenses).
+- [x] **v1.7.0 — Update check, manifest and images** ★ (O17–O20, R6, S6; data-safety dimension)
   - `version.json` (replacing `latest.json`, which is deleted) is checked every 20 minutes and on focus.
   - It prompts "A new version is available — Reload" whenever the deployed `build` differs from the running one, never by
     comparing versions. A rollback therefore reaches open tabs too (§2.9).
@@ -3448,7 +3447,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
-| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
+| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 |
 | O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
@@ -3461,12 +3460,12 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 
 | ID | Item | Version |
 |---|---|---|
-| R1 | In-app notifications (custom push notification system) | v1.3.2 (toasts), v1.7.0 |
+| R1 | In-app notifications (custom push notification system) | v1.3.2 (toasts), v1.7.0 (the update prompt: done) |
 | R2 | Custom dialogs instead of `alert`/`confirm`/`prompt` | v1.3.2 |
 | R3 | Auto-shorten links | v1.2.0 |
 | R4 | Animation when checking off a task | v1.4.1 |
 | R5 | Save/load/edit custom themes | v1.3.3 (apply), v1.6.0 (edit, import, export) |
-| R6 | Tell the user when the version check fails | v1.7.0 |
+| R6 | Tell the user when the version check fails | v1.7.0 (done) |
 | R7 | Pomodoro timer | Out of scope (owner: "wayyy in the future") |
 | R8 | Polls to users | Out of scope |
 
@@ -3507,11 +3506,11 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | S1 | Persistent storage + usage readout | v1.2.5, v1.3.8 |
-| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest), v1.7.1, v1.7.2 (retire, watchdog) |
+| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest: done), v1.7.1, v1.7.2 (retire, watchdog) |
 | S3 | Undo toasts | v1.2.4 (undo), v1.3.2 (toasts) |
 | S4 | `completedAt`, "overdue N days" | v1.1.2 (classic stamps), v1.2.1, v1.4.1 |
 | S5 | Dated exports, merge import | v1.2.5, v1.3.8 |
-| S6 | Smaller images | v1.7.0 |
+| S6 | Smaller images | v1.7.0 (done) |
 | S7 | Pointer drag with autoscroll | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 
 **Bugs (B)**
