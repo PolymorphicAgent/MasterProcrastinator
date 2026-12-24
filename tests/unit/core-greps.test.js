@@ -681,8 +681,8 @@ const PREVIEW_FILES = [
   'src/theme/draft.js', 'src/theme/library.js', 'src/ui/settings/theme-model.js', 'src/ui/settings/theme-editor.js', 'src/ui/settings/shadow-picker.js',
   // v1.6.1: the theme's color functions, moved out of engine.js
   'src/theme/color.js',
-  // v1.7.0: the update check
-  'src/net/updates.js',
+  // v1.7.0: the update check and its prompt
+  'src/net/updates.js', 'src/ui/update-prompt.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];

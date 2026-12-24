@@ -50,6 +50,8 @@
 // Changes on purpose in v1.5.0 (item 7): header.css keeps the title's width (`min-width: 116px`, `margin: 0`), puts the switch at the left (`.b-toolbar .seg`) and gives
 // the tools a row from 640 px down (the 480 px title row is gone); layout.css shows and hides by `#app[data-view]` alone and widens only #calendar (`--wide`);
 // `switchCssProblems` below asserts them, on planted sheets too.
+// Changes on purpose in v1.7.0 (item 5): overlays.css holds the update prompt (the toast's looks and place, no box while empty, hidden while a toast shows, above the
+// bulk bar) and layout.css the room the page keeps for it; `promptCssProblems` below asserts them, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -1931,7 +1933,9 @@ function selectCssProblems({ list, header, overlays, layout }) {
   for (const [name, css] of [['list.css', list], ['header.css', header], ['overlays.css', overlays], ['layout.css', layout]]) {
     for (const r of positionedRules(css)) if (/--bulk-room/.test(r.body)) users.push(`${name}: ${r.selectors.join(', ')}`);
   }
-  const want = ['overlays.css: body.selecting .toast', 'layout.css: body.selecting .app-footer', 'layout.css: :root'];
+  // Changes on purpose in v1.7.0 (item 5): the update prompt rides above the bar as the toast does, and its room adds to the bar's.
+  const want = ['overlays.css: body.selecting .toast', 'layout.css: body.selecting .app-footer', 'layout.css: :root', 'overlays.css: body.selecting .update-prompt',
+    'layout.css: :root:has(#update-prompt:not(:empty))', 'layout.css: :root:has(#update-prompt:not(:empty)) body.selecting .app-footer'];
   if (users.slice().sort().join('|') !== want.slice().sort().join('|')) out.push(`--bulk-room is used by ${users.join(' and ') || 'nobody'}, not by ${want.join(', ')}`);
   return out;
 }
@@ -2781,5 +2785,57 @@ describe('the theme editor judge, on planted sheets (it can fail)', () => {
       [`${good}\n.pv .x { width: 600px; }`, 'a fixed width in .pv .x'],
     ];
     for (const [css, problem] of cases) assert.ok(editorCssProblems(css).includes(problem), `${problem}: ${JSON.stringify(editorCssProblems(css))}`);
+  });
+});
+
+// ---------- v1.7.0: the update prompt and its room (item 5) ----------
+
+const HAS_PROMPT = ':root:has(#update-prompt:not(:empty))';
+
+/** The problems of the prompt's rules in overlays.css and of its room in layout.css: [] when all hold. */
+function promptCssProblems({ overlays, layout }) {
+  const out = [];
+  const need = (css, selector, declarations) => {
+    const bodies = positionedRules(css).filter((r) => r.selectors.join(', ') === selector).map((r) => r.body);
+    if (bodies.length !== 1) out.push(`${selector}: ${bodies.length} rules`);
+    else for (const d of declarations) if (!bodies[0].split(';').map(squash).includes(d)) out.push(`${selector} lacks ${d}`);
+  };
+  need(overlays, '.update-prompt', ['position: fixed', 'left: 50%', 'bottom: 24px', 'transform: translateX(-50%)', 'z-index: 350', 'display: flex', 'flex-wrap: wrap', 'width: max-content',
+    'max-width: 92vw', 'background: var(--surface)', 'color: var(--text)', 'border: 1px solid var(--accent)', 'border-radius: 14px', 'box-shadow: var(--toast-shadow)']);
+  need(overlays, '.update-prompt:empty', ['padding: 0', 'border: 0', 'box-shadow: none', 'background: none']);
+  need(overlays, '#toasts:not(:empty) + .update-prompt', ['display: none']);
+  need(overlays, 'body.selecting .update-prompt', ['bottom: var(--bulk-room, 112px)']);
+  // empty, it keeps its place in the tree: a live region that appears with its text is not always heard
+  if (positionedRules(overlays).some((r) => r.selectors.includes('.update-prompt:empty') && /display: none|visibility: hidden/.test(r.body))) out.push('the empty prompt leaves the tree');
+  need(layout, HAS_PROMPT, ['scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px)']);
+  need(layout, `${HAS_PROMPT} .app-footer`, ['padding-bottom: 112px']);
+  need(layout, `${HAS_PROMPT} body.selecting .app-footer`, ['padding-bottom: calc(var(--bulk-room, 112px) + 88px)']);
+  return out;
+}
+
+describe('the update prompt\'s looks and room (v1.7.0, item 5)', () => {
+  const sheets2 = () => ({ overlays: readSheet('overlays.css'), layout: readSheet('layout.css') });
+
+  test('overlays.css and layout.css hold every rule, and both stay free of the problems of item 2', () => {
+    assert.deepEqual(promptCssProblems(sheets2()), []);
+    for (const name of ['overlays.css', 'layout.css']) assert.deepEqual(sheetProblems(name, readSheet(name), TOKENS()), [], name);
+  });
+
+  test('planted: a shown-over toast, a box while empty, an empty prompt out of the tree, no scroll padding and no footer room are named', () => {
+    const plant = (name, from, to) => {
+      const s = sheets2();
+      assert.ok(s[name].includes(from), from);
+      return { ...s, [name]: s[name].replace(from, to) };
+    };
+    const cases = [
+      [plant('overlays', '#toasts:not(:empty) + .update-prompt', '#toasts + .nothing'), '#toasts:not(:empty) + .update-prompt: 0 rules'],
+      [plant('overlays', '.update-prompt:empty {\n  padding: 0;', '.update-prompt:empty {\n  padding: 4px;'), '.update-prompt:empty lacks padding: 0'],
+      [plant('overlays', '.update-prompt:empty {', '.update-prompt:empty {\n  display: none;'), 'the empty prompt leaves the tree'],
+      [plant('overlays', 'z-index: 350;', 'z-index: 600;'), '.update-prompt lacks z-index: 350'],
+      [plant('layout', 'scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px);', ''), `${HAS_PROMPT} lacks scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px)`],
+      [plant('layout', 'padding-bottom: 112px;', 'padding-bottom: 60px;'), `${HAS_PROMPT} .app-footer lacks padding-bottom: 112px`],
+      [plant('layout', 'padding-bottom: calc(var(--bulk-room, 112px) + 88px);', 'padding-bottom: 112px;'), `${HAS_PROMPT} body.selecting .app-footer lacks padding-bottom: calc(var(--bulk-room, 112px) + 88px)`],
+    ];
+    for (const [sheets, problem] of cases) assert.ok(promptCssProblems(sheets).includes(problem), `${problem}: ${JSON.stringify(promptCssProblems(sheets))}`);
   });
 });

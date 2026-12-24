@@ -155,7 +155,7 @@ describe('index.html, the new app', () => {
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
-      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'calendar', 'notices',
+      'toolbar', 'active-count', 'more-button', 'toasts', 'update-prompt', 'particles', 'list', 'calendar', 'notices',
       'view-switch', 'view-list', 'view-calendar', 'search-button', 'select-button', 'bulk-bar', 'bulk-count', 'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-note', 'bulk-cancel',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
@@ -434,7 +434,8 @@ function noticesProblems(page) {
   const inner = main[1];
   const at = inner.indexOf('id="notices"');
   if (at === -1 || at < inner.indexOf('id="app-status"') || at > inner.indexOf('id="boot-fallback"')) out.push('#notices is not after #app-status and before #boot-fallback');
-  if ((page.match(/aria-live="polite"/g) || []).length !== 4) out.push('the page does not hold exactly 4 polite live regions (the banner status, the notices, the toasts and the bulk bar\'s count)');
+  // Changes on purpose in v1.7.0 (item 5): the update prompt is the fifth.
+  if ((page.match(/aria-live="polite"/g) || []).length !== 5) out.push('the page does not hold exactly 5 polite live regions (the banner status, the notices, the toasts, the update prompt and the bulk bar\'s count)');
   if (count(page, '<kbd>Ctrl</kbd>+<kbd>S</kbd> export') !== 1) out.push("the footer does not hint Ctrl+S's export");
   return out;
 }
@@ -453,6 +454,33 @@ describe('the notices area and the footer (v1.3.8, item 22)', () => {
     assert.ok(noticesProblems(html.replace(' role="status" aria-live="polite"></div>\n        </section>', '></div>\n        </section>')).includes('the #notices section is missing, repeated or changed'));
     assert.ok(noticesProblems(html.replace(section, '').replace('        <section id="list"', `${section}        <section id="list"`)).includes('#notices is not after #app-status and before #boot-fallback'));
     assert.ok(noticesProblems(html.replace('<kbd>Ctrl</kbd>+<kbd>S</kbd> export • ', '')).includes("the footer does not hint Ctrl+S's export"));
+  });
+});
+
+// ---------- v1.7.0: the update prompt (item 5) ----------
+
+const PROMPT = '<div id="toasts" class="toast-host" role="status" aria-live="polite"></div>\n  <div id="update-prompt" class="update-prompt" role="status" aria-live="polite"></div>';
+
+/** [] when the page holds the empty, polite #update-prompt right after #toasts (CSS hides it by that: `#toasts:not(:empty) + .update-prompt`). */
+const promptProblems = (page) => (page.split(PROMPT).length === 2 ? [] : ['#update-prompt is not the empty status element right after #toasts']);
+
+describe('the update prompt (v1.7.0, item 5)', () => {
+  test('the real page holds it right after #toasts, empty and polite, without a tabindex or a hidden', () => {
+    assert.deepEqual(promptProblems(read()), []);
+  });
+
+  test('planted: moved before #toasts, apart from it, not empty, or not a live region, it fails', () => {
+    const html = read();
+    const [toasts, prompt] = PROMPT.split('\n  ');
+    for (const page of [
+      html.replace(PROMPT, `${prompt}\n  ${toasts}`),
+      html.replace(PROMPT, `${toasts}\n  <p></p>\n  ${prompt}`),
+      html.replace('class="update-prompt" role="status" aria-live="polite"></div>', 'class="update-prompt" role="status" aria-live="polite"> </div>'),
+      html.replace('class="update-prompt" role="status" aria-live="polite"', 'class="update-prompt"'),
+    ]) {
+      assert.notEqual(page, html);
+      assert.deepEqual(promptProblems(page), ['#update-prompt is not the empty status element right after #toasts']);
+    }
   });
 });
 
