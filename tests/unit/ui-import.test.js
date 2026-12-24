@@ -173,7 +173,7 @@ describe('the size bound and the read', () => {
     await p.importFile(fileOf('c.json', '3'));
     assert.deepEqual(w.log.toasts.map((t) => t.text), [
       "Couldn't compare the file with your saved data: storage is full.",
-      'This is a theme file. Theme import arrives in version 1.6; until then, use the classic version.',
+      'This is a theme file. Import it in Settings › Appearance.',
       "Nothing was changed. Storage didn't respond.",
     ]);
     assert.ok(w.log.toasts.every((t) => t.kind === 'error'));
