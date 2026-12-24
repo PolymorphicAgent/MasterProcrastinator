@@ -340,6 +340,9 @@ test('FD3. forced dark starting and stopping is noticed at a change of preferenc
   await showList(page);
   await openEdit(page, 'White');
   await expectFollows(page, true, 'at the start');
+  // the view switch above stored the view in mp.settings: from here on nothing writes a theme key or mp.settings
+  await settled(page);
+  const from = (await spyLog(page)).length;
 
   // the system preference goes dark (Chromium then leaves the page alone) and light again
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -368,8 +371,9 @@ test('FD3. forced dark starting and stopping is noticed at a change of preferenc
   expect({ id: t.id, shown: t.shown, forced: t.forced }).toEqual({ id: 'soft-light', shown: 'soft-light', forced: false });
   await settled(page);
   expect(await page.locator('.toast').count(), 'no toast').toBe(0);
-  expect((await themeWrites(page)).filter((w) => w.key !== SETTINGS), 'no theme key was written').toEqual([]);
+  expect((await spyLog(page)).slice(from).filter((w) => THEME_KEYS.includes(w.key)), 'no theme key and no mp.settings was written').toEqual([]);
   expect((await themeKeys(page))[ACTIVE]).toBe(seeded[ACTIVE]);
+  expect((await themeKeys(page))[THEMES]).toBe(seeded[THEMES]);
   expect((await storedSettings(page)).lastDarkTheme).toBe('solar-warm');
   expect((await storedSettings(page)).lastLightTheme).toBeUndefined();
 });
