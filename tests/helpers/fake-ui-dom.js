@@ -15,7 +15,8 @@
 // `stopPropagation`); `closest` matches a comma list of tags and `.class`es; an element that is moved or removed drops the focus to `body`, and `focus()` does
 // nothing on an element out of the page; `w.changes()` counts the writes to elements that are in the page (a child added, moved or removed; a text, an
 // attribute, a style or a property written, the same value too); `w.media.set(narrow)` flips `matches` and fires `change`; `querySelectorAll` of one `[attr]`
-// presence selector gives the descendants that have it, in document order (any other selector gives `[]`, as without `live`).
+// presence selector gives the descendants that have it, in document order (any other selector gives `[]`, as without `live`). v1.5.3: `w.scrolls` records, in
+// order, every `defaultView.scrollTo(x, y)` as ['scrollTo', x, y] and every `el.scrollIntoView(options)` as ['scrollIntoView', el, options]; nothing moves.
 //
 // An element keeps `listeners` and `attrs` as plain Maps, `hidden`, `className`, `id`, `tabIndex`, `type`, `checked`, `value`, `files` as properties, and
 // `style.setProperty` in `style.map`. It never touches a real DOM, the clock or storage.
@@ -241,6 +242,10 @@ export class LiveEl extends FakeEl {
     return ev;
   }
 
+  scrollIntoView(options) {
+    this.ownerDocument.scrolls.push(['scrollIntoView', this, options]);
+  }
+
   closest(selector) {
     const parts = String(selector).split(',').map((x) => x.trim());
     const hit = (n) => parts.some((q) => (q.startsWith('.') ? n.classList.contains(q.slice(1)) : n.tagName === q.toUpperCase()));
@@ -297,5 +302,7 @@ export function createFakeUiDom({ narrow = false, live = false } = {}) {
   const world = { doc, dialogs: () => doc.body.byTag('dialog').filter((d) => d.open) };
   if (!live) return world;
   doc.activeElement = doc.body;
-  return { ...world, media, changes: () => doc.changes };
+  doc.scrolls = [];
+  doc.defaultView.scrollTo = (x, y) => { doc.scrolls.push(['scrollTo', x, y]); };
+  return { ...world, media, changes: () => doc.changes, scrolls: doc.scrolls };
 }
