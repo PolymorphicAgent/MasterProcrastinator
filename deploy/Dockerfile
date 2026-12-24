@@ -21,7 +21,7 @@ RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /us
 # owned by root: no --chown and no --chmod, so the user the server runs as can read the files and can't change them.
 # Never `COPY . .`: the context is already cut down by .dockerignore, and this list is the second lock.
 COPY server /app/server
-COPY index.html ABOUT.md version.json /app/
+COPY index.html ABOUT.md version.json manifest.webmanifest /app/
 COPY img /app/img
 COPY vendor /app/vendor
 COPY version-readmes /app/version-readmes

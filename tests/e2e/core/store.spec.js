@@ -74,6 +74,7 @@ test('the page loads every module with no console error, and window.__store, raw
     same: true,
     phase: 'new', // make() builds the store and does not load it
     names: [
+      // Changes on purpose in v1.7.0: markOutdated joins the store's functions.
       // Changes on purpose in v1.5.2: rescheduleItem joins the store's functions.
       // Changes on purpose in v1.4.3: moveItems, removeItems and updateItems join the store's functions.
       // Changes on purpose in v1.4.2: swapItems joins the store's functions.
@@ -81,7 +82,7 @@ test('the page loads every module with no console error, and window.__store, raw
       // Changes on purpose in v1.3.7: itemJSON joins the store's functions.
       // Changes on purpose in v1.3.6: duplicateItem joins the store's functions.
       // Changes on purpose in v1.2.4: moveInlineItem, trackInlineMove, listBackups, deleteBackup and noteBackupFailure join the store's functions.
-      'addItem', 'clearCompleted', 'clearPastEvents', 'close', 'deleteBackup', 'deleteItems', 'dismissNotice', 'duplicateItem', 'fileStore', 'group', 'idle', 'itemJSON', 'listBackups', 'load', 'maintain', 'moveInlineItem', 'moveItem',
+      'addItem', 'clearCompleted', 'clearPastEvents', 'close', 'deleteBackup', 'deleteItems', 'dismissNotice', 'duplicateItem', 'fileStore', 'group', 'idle', 'itemJSON', 'listBackups', 'load', 'maintain', 'markOutdated', 'moveInlineItem', 'moveItem',
       'moveItems', 'mutateKey', 'mutateTasks', 'noteBackupFailure', 'on', 'pending', 'rawExport', 'reinsertItems', 'removeItems', 'reportInlineFailure', 'rescheduleItem', 'resetGroup', 'resolveForeign', 'resync', 'run', 'state',
       'swapItems', 'tasks', 'track', 'trackInlineMove', 'updateItem', 'updateItems',
     ],

@@ -681,6 +681,8 @@ const PREVIEW_FILES = [
   'src/theme/draft.js', 'src/theme/library.js', 'src/ui/settings/theme-model.js', 'src/ui/settings/theme-editor.js', 'src/ui/settings/shadow-picker.js',
   // v1.6.1: the theme's color functions, moved out of engine.js
   'src/theme/color.js',
+  // v1.7.0: the update check and its prompt
+  'src/net/updates.js', 'src/ui/update-prompt.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1710,13 +1712,16 @@ describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at mo
 });
 
 describe('fetch: a string or template literal with a same-origin path; no other network API (v1.3.1, item 12)', () => {
-  test('the real tree: fetch is called only in src/ui/project-md.js, twice, with a same-origin literal each; no other network API', () => {
+  // Changes on purpose in v1.7.0 (item 3): the update check is the second caller, with one request.
+  test('the real tree: fetch is called only in src/net/updates.js once and src/ui/project-md.js twice, with a same-origin literal each; no other network API', () => {
     const sources = readSources();
     assert.deepEqual(fetchProblems(sources), []);
     assert.deepEqual(networkUses(sources), []);
-    const callers = Object.entries(sources).filter(([, t]) => /\bfetch\s*\(/.test(stripComments(t)));
-    assert.deepEqual(callers.map(([f]) => f), ['src/ui/project-md.js']);
-    assert.equal((stripComments(callers[0][1]).match(/\bfetch\s*\(/g) || []).length, 2);
+    const callers = Object.entries(sources)
+      .map(([f, t]) => [f, (stripComments(t).match(/\bfetch\s*\(/g) || []).length])
+      .filter(([, n]) => n > 0)
+      .sort();
+    assert.deepEqual(callers, [['src/net/updates.js', 1], ['src/ui/project-md.js', 2]]);
   });
 
   test('planted sources fail: a scheme, a protocol-relative start, an identifier, a call and a template that starts with ${', () => {

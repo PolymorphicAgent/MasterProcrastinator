@@ -29,6 +29,8 @@
 //     loop, then `fn(tx)`; with `allowUnreadable` it is the way out of an unreadable `hw.tasks` (item 6's steps wait for it).
 //     `tx.setActiveTheme(id, { restore })` (v1.2.5) is the one write of `hw.mp_active_theme_v1`, for a restore's themes group and its Undo.
 //     `tx.markSeen({ welcomed, version })` (v1.3.3) is the one write of `mp.welcomed` and `mp.lastSeenVersion`, when a first-load dialog closes.
+//   - The outdated flag (v1.7.0): `markOutdated()` sets it for good, in memory (another build is deployed; only a reload ends it). `state().outdated`
+//     shows it, and `env().outdated()` hands it to refs.js, backups.js and migrate.js, which stop the background deletions and backups by it.
 //   - "Export raw data" (`rawExportOf`), the debounced `shadow` and `maintain`, the pending counts and `idle()`.
 //
 // Every lock request passes `local: options.local` (the fresh-read guard of adapters.js). Inside the lock nothing is awaited but file-store
@@ -208,6 +210,7 @@ export function createStore(options) {
   let files = null;
   let closed = false;
   let busyNow = false;
+  let outdated = false;
 
   const groupInfo = Object.fromEntries(GROUP_KEYS.map((k) => [k, { raw: null, state: 'absent' }]));
   const reportedCauses = new Set();
@@ -271,6 +274,7 @@ export function createStore(options) {
         files: filesState,
         filesCause,
         busy: busyNow,
+        outdated,
         groups: Object.freeze(Object.fromEntries(GROUP_KEYS.map((k) => [k, groupInfo[k].state === 'unreadable' ? 'malformed' : 'ok']))),
         inline: Object.freeze({ count: inlineCount, causes: Object.freeze(inlineCauseList()), moving: movingCount > 0 }),
         pendingForeign: pending === null ? null : Object.freeze({ source: pending.source, cause: pending.cause }),
@@ -387,7 +391,8 @@ export function createStore(options) {
   // Waits, locks and the busy state (item 11)
   // ---------------------------------------------------------------------------------------------------------------------------------
 
-  const env = () => ({ local, files });
+  /** What refs.js, backups.js and migrate.js get. `outdated` is a function: an env outlives an `await`, and the flag may come during one. */
+  const env = () => ({ local, files, outdated: () => outdated });
   const waiters = new Set();
   const aborts = new Set();
   const lockWaits = new Set();
@@ -3167,6 +3172,13 @@ export function createStore(options) {
     refreshInline();
   }
 
+  /** This tab knows that another build is deployed (v1.7.0). Set once and for good, in any phase but `closed`; nothing is written. */
+  function markOutdated() {
+    if (outdated || closed) return;
+    outdated = true;
+    mark();
+  }
+
   function close() {
     if (closed) return closePromise;
     closed = true;
@@ -3230,6 +3242,7 @@ export function createStore(options) {
     listBackups: listBackupsOp,
     deleteBackup: deleteBackupOp,
     noteBackupFailure,
+    markOutdated,
     track,
     pending: pendingCounts,
     idle,

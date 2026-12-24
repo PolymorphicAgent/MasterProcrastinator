@@ -10,6 +10,9 @@ To keep opening the classic version in this browser, turn on **Always open class
 1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Save a backup file with **Export all tasks** (**Ctrl+S**, or ⌘S): in **Settings ⚙️ › Data** or the ⋯ menu.
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
+## Privacy
+Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+
 ## Your tasks
 - Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder, or use **↑ Move to top**, **⇄ Swap with…** and the ⋯ menu; **＋ New task here** under a card adds a task right after it (all in Manual order, with Undo). **Move to date…**, in the ⋯ menu of an active card, gives it another date (with Undo), under any search or sort.
 - **☑ Select** in the toolbar (or **Select items** in the ⋯ menu) selects several cards at once, with Shift+click for a range, so you can complete, move, color or delete them together, each with Undo; **Settings ⚙️ › General** can also put a 🔍 Search button in the toolbar.
@@ -36,7 +39,11 @@ To keep opening the classic version in this browser, turn on **Always open class
 
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
-- It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.
+- It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly. An app installed from Safari starts empty: export your tasks first, then import them in it.
+
+## Updates
+- When a new version is ready, **A new version is available** appears at the bottom of the page. **Reload** takes it, after a save or an import has finished; **✕** (Later) hides the message for 4 hours.
+- **Settings ⚙️ › About** shows the version, the build and the last check for updates, and has **Reload** when a new version is ready.
 
 ## Themes
 - Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and your own custom themes, made here or in the classic version.

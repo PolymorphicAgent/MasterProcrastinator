@@ -7,6 +7,7 @@
 //   projectMarkdownToHTML(text, { headingOffset, dropTitle })   pure: the HTML string (Node runs it)
 //   renderProjectMarkdown(doc, text, opts)           a `div.md-doc` for the page; refuses text with a problem (a TypeError, never the text)
 //   fetchAbout(), fetchNotes(minor)                  the files, fetched from the page's own origin; a success is cached, a failure is not
+//                                                    (a request with no answer within TEXT_DEADLINE_MS is a failure)
 //
 // The project ships these files, so a problem is a bug of the project (the callers say "unavailable"), not a user's input.
 
@@ -14,6 +15,8 @@ import { Marked } from '../../vendor/marked/15.0.12/lib/marked.esm.js';
 import { NOTES_MINORS } from '../core/whatsnew.js';
 
 export const POLICY_NAME = 'mp-md';
+/** One file's deadline, over its body too (v1.7.0): a request that neither answers nor fails must still end. */
+export const TEXT_DEADLINE_MS = 10_000;
 
 let policy; // undefined until first use, then the policy or null (no Trusted Types in this engine)
 
@@ -103,22 +106,28 @@ const cache = new Map();
 /** The text of a 200 from `request()`, cached under `key`; anything else rejects and is not cached. (Each `fetch(` below has a literal URL: core-greps.) */
 async function cached(key, request) {
   if (cache.has(key)) return cache.get(key);
-  const res = await request();
-  if (res.status !== 200) throw new Error('the file could not be loaded');
-  const text = await res.text();
-  cache.set(key, text);
-  return text;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEXT_DEADLINE_MS);
+  try {
+    const res = await request(controller.signal);
+    if (res.status !== 200) throw new Error('the file could not be loaded');
+    const text = await res.text();
+    cache.set(key, text);
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The new app's About text. Rejects when the fetch fails; a failure is not cached. */
 export function fetchAbout() {
-  return cached('about', () => fetch('ABOUT.md'));
+  return cached('about', (signal) => fetch('ABOUT.md', { signal }));
 }
 
 /** The notes of a minor in `NOTES_MINORS`. A minor that is not one is a TypeError (thrown at once). */
 export function fetchNotes(minor) {
   if (typeof minor !== 'string' || !NOTES_MINORS.includes(minor)) throw fail('fetchNotes', 'minor must be one of NOTES_MINORS');
-  return cached(`notes:${minor}`, () => fetch(`version-readmes/${minor}.md`));
+  return cached(`notes:${minor}`, (signal) => fetch(`version-readmes/${minor}.md`, { signal }));
 }
 
 /** For the tests: forget the cached texts. */

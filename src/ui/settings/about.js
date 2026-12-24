@@ -1,7 +1,15 @@
 // Settings > About (roadmap section 7 v1.3.3; the brief's item 15): the head row, "What's new in <minor>", the new app's About text and the
 // link to the classic version. The two Markdown files are the project's own and go through `project-md.js`; every other text is `textContent`.
 //
-//   const content = await buildAbout(document, { version, mode, local, signal });
+//   const content = await buildAbout(document, { version, mode, build, updates, local, signal, place });
+//
+// v1.7.0 (item 8): the head, the lines under it and the "Classic version" block never depend on a fetch: a failed one (the site down, the device offline,
+// just when a failed update check sends the user here) replaces only the two Markdown texts, by one line saying so. Under the head's line stand
+// `Build <16 hex>` (`build`, required) and, in real mode, the update check's line (`updateText`, not a live region), live while Settings is open, with
+// **Reload** once the tab is outdated (a press's answers, waiting and offline, are also put in a visually hidden status, for a screen reader). `updates` is { state, onChange, reload, store } (a TypeError in real mode without it; preview mode shows the build
+// only): the check's state and listener, the prompt's `reload()` and the store, whose `outdated` flag and `state` event the line follows. Pressed, Reload is
+// `aria-disabled` and the line says it waits; on 'offline' it works again with the offline sentence (until the next `different` verdict), on 'dialog' with
+// the line it had. Its subscriptions end with `signal`.
 //
 // v1.3.9 (the switch-over, item 12): in real mode the "Classic version" block holds "Always open classic", a switch (the Data tab's "Include
 // attachments" pattern, `label.switch` with a `role="switch"` checkbox) for the version choice, `mp.classic`. `local` (the page's local adapter) is
@@ -12,16 +20,19 @@
 // a throw puts the checkbox back and shows ALWAYS_CLASSIC_FAILED as an error toast. The switch is never gated by the store's state and never navigates:
 // the choice takes effect from the next visit. `toast` is a test seam.
 //
-// It resolves with the panel's content (a `div.about`), or with a `p.hint-line` holding ABOUT_FAILED_TEXT when a fetch or a render fails (never a
-// rejection). The headings: the dialog's title is the h2, the notes' and ABOUT's `##` are h3 (`headingOffset: 1`, their `#` title dropped), and
+// About never waits for its texts: the whole `div.about` is built first and handed to `place` (the panel gets it at once), with a hidden placeholder
+// where the two texts go. They take its place when the fetches settle (each has project-md.js' deadline, so a request that never answers ends too).
+// It then resolves with that same `div.about`; a fetch or a render that fails puts ABOUT_FAILED_TEXT in the place of the two texts, never a
+// rejection. A failed fetch is not cached, so opening Settings again retries. The headings: the dialog's title is the h2, the notes' and ABOUT's `##` are h3 (`headingOffset: 1`, their `#` title dropped), and
 // "Classic version" is an h3, so no level is skipped.
 
 import { KEYS } from '../../core/schema.js';
 import { NOTES_MINORS, minorOf } from '../../core/whatsnew.js';
 import { fetchAbout, fetchNotes, renderProjectMarkdown } from '../project-md.js';
 import { showToast } from '../toasts.js';
+import { UPDATE_WORDS, updateText } from '../update-prompt.js';
 
-export const ABOUT_FAILED_TEXT = "About couldn't be loaded. Reload the page to try again.";
+export const ABOUT_FAILED_TEXT = "The rest of About couldn't be loaded. Open Settings again to retry.";
 export const ABOUT_PREVIEW_NOTE = 'This is the preview: it works on a copy of your tasks.';
 export const CLASSIC_TEXT_REAL = 'The classic version stays at /v1/. Both versions use the same tasks on this device.';
 export const CLASSIC_TEXT_PREVIEW = 'The classic version stays at /v1/ and shows your real tasks. This preview works on a copy of them, and its changes never reach them.';
@@ -101,62 +112,132 @@ function buildChoiceSwitch(doc, { local, signal, toast }) {
   return { element: label, dispose };
 }
 
-function failedContent(doc) {
-  return el(doc, 'p', 'hint-line', ABOUT_FAILED_TEXT);
+/** Is `updates` what About's update line needs: { state, onChange, reload, store: { state, on } }? */
+export function isAboutUpdates(updates) {
+  const fns = (o, names) => o !== null && typeof o === 'object' && names.every((m) => typeof o[m] === 'function');
+  return fns(updates, ['state', 'onChange', 'reload']) && fns(updates.store, ['state', 'on']);
+}
+
+/** The update check's line and its Reload: a `div.about-update`, redrawn at each check and at the store's `state` until `signal` aborts. */
+function buildUpdateLine(doc, { updates, signal }) {
+  const line = el(doc, 'p', 'hint-line'); // not a live region: the prompt is what is read out
+  const button = el(doc, 'button', 'small', UPDATE_WORDS.reload);
+  button.type = 'button';
+  // What a press of Reload answers, for a screen reader: the line is not live, and the prompt, which is, is inert under the dialog. In the page from the start.
+  const answer = el(doc, 'span', 'about-answer');
+  answer.setAttribute('role', 'status');
+  /** null, 'waiting' (Reload is running) or 'offline' (it found the device offline). */
+  let press = null;
+
+  function draw() {
+    const outdated = updates.store.state().outdated === true;
+    let said = '';
+    if (press === 'waiting') said = UPDATE_WORDS.waiting;
+    else if (press === 'offline') said = UPDATE_WORDS.offline;
+    const text = said === '' ? updateText(updates.state(), outdated) : said;
+    if (line.textContent !== text) line.textContent = text;
+    if (answer.textContent !== said) answer.textContent = said; // only a change is read out
+    button.hidden = !outdated;
+    if (press === 'waiting') button.setAttribute('aria-disabled', 'true'); // not `disabled`: it keeps the focus
+    else button.removeAttribute('aria-disabled');
+  }
+
+  button.addEventListener('click', () => {
+    if (press === 'waiting') return;
+    press = 'waiting';
+    draw();
+    updates.reload().then((result) => {
+      if (result === 'reloading') return; // the page goes
+      press = result === 'offline' ? 'offline' : null;
+      draw();
+    });
+  });
+  draw();
+
+  if (signal === undefined || !signal.aborted) {
+    const offs = [
+      updates.onChange((state) => {
+        if (press === 'offline' && state.last.verdict === 'different') press = null;
+        draw();
+      }),
+      updates.store.on('state', draw),
+    ];
+    signal?.addEventListener('abort', () => { for (const off of offs) off(); }, { once: true });
+  }
+
+  const element = el(doc, 'div', 'about-update');
+  element.append(line, button, answer);
+  return element;
+}
+
+/** The two texts: the minor's notes (when it has some) and ABOUT, or the one line saying they could not be loaded. Never rejects. */
+async function loadTexts(doc, minor) {
+  try {
+    const wantsNotes = NOTES_MINORS.includes(minor);
+    const [about, notes] = await Promise.all([fetchAbout(), wantsNotes ? fetchNotes(minor) : Promise.resolve(null)]);
+    const texts = [];
+    if (notes !== null) {
+      const details = doc.createElement('details');
+      details.className = 'whatsnew';
+      details.open = true;
+      details.append(el(doc, 'summary', '', `What's new in ${minor}`), renderProjectMarkdown(doc, notes, { headingOffset: 1, dropTitle: true }));
+      texts.push(details);
+    }
+    texts.push(renderProjectMarkdown(doc, about, { headingOffset: 1, dropTitle: true }));
+    return texts;
+  } catch {
+    return [el(doc, 'p', 'hint-line', ABOUT_FAILED_TEXT)];
+  }
 }
 
 export async function buildAbout(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
-  const { version, mode, local, signal } = options;
+  const { version, mode, build, updates, local, signal } = options;
   const toast = options.toast ?? showToast;
+  const place = options.place ?? (() => {});
   if (typeof version !== 'string') throw fail('version must be a string');
   const minor = minorOf(version); // a TypeError for a string that is not a version
   if (mode !== 'real' && mode !== 'preview') throw fail('mode must be real or preview');
   if (mode === 'real' && (local === null || typeof local !== 'object' || ['get', 'set', 'remove', 'onChange'].some((m) => typeof local[m] !== 'function'))) {
     throw fail('local must be the local adapter in real mode');
   }
+  if (typeof build !== 'string') throw fail('build must be a string');
+  if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   if (signal !== undefined && (signal === null || typeof signal !== 'object' || typeof signal.addEventListener !== 'function')) throw fail('signal must be an AbortSignal');
   if (typeof toast !== 'function') throw fail('toast must be a function');
+  if (typeof place !== 'function') throw fail('place must be a function');
 
-  try {
-    const wantsNotes = NOTES_MINORS.includes(minor);
-    const [about, notes] = await Promise.all([fetchAbout(), wantsNotes ? fetchNotes(minor) : Promise.resolve(null)]);
+  const root = el(doc, 'div', 'about');
 
-    const root = el(doc, 'div', 'about');
+  const head = el(doc, 'div', 'about-head');
+  const logo = doc.createElement('img');
+  logo.src = 'img/logo-140.png';
+  logo.srcset = 'img/logo-140.png 2x, img/logo-280.png 4x';
+  logo.alt = '';
+  logo.width = 56;
+  logo.height = 56;
+  const who = doc.createElement('div');
+  who.append(el(doc, 'b', '', 'Master Procrastinator'), ' ', el(doc, 'span', 'pill', `v${version}`), el(doc, 'p', 'hint-line', 'Runs in your browser · open source'),
+    el(doc, 'p', 'hint-line', `Build ${build}`));
+  if (mode === 'real') who.append(buildUpdateLine(doc, { updates, signal }));
+  head.append(logo, who);
+  root.append(head);
 
-    const head = el(doc, 'div', 'about-head');
-    const logo = doc.createElement('img');
-    logo.src = 'img/1920.png';
-    logo.alt = '';
-    logo.width = 56;
-    logo.height = 56;
-    const who = doc.createElement('div');
-    who.append(el(doc, 'b', '', 'Master Procrastinator'), ' ', el(doc, 'span', 'pill', `v${version}`), el(doc, 'p', 'hint-line', 'Runs in your browser · open source'));
-    head.append(logo, who);
-    root.append(head);
+  if (mode === 'preview') root.append(el(doc, 'p', 'hint-line', ABOUT_PREVIEW_NOTE));
+  // Only the two texts depend on the network: everything else is in the page before the first await.
+  const slot = el(doc, 'div', 'about-texts');
+  slot.hidden = true;
+  root.append(slot);
 
-    if (mode === 'preview') root.append(el(doc, 'p', 'hint-line', ABOUT_PREVIEW_NOTE));
-
-    if (notes !== null) {
-      const details = doc.createElement('details');
-      details.className = 'whatsnew';
-      details.open = true;
-      details.append(el(doc, 'summary', '', `What's new in ${minor}`), renderProjectMarkdown(doc, notes, { headingOffset: 1, dropTitle: true }));
-      root.append(details);
-    }
-
-    root.append(renderProjectMarkdown(doc, about, { headingOffset: 1, dropTitle: true }));
-
-    const classic = el(doc, 'div', 'classic');
-    const link = el(doc, 'a', 'button-link', CLASSIC_LINK_TEXT);
-    link.href = 'v1/';
-    classic.append(el(doc, 'p', '', mode === 'real' ? CLASSIC_TEXT_REAL : CLASSIC_TEXT_PREVIEW));
-    if (mode === 'real') classic.append(buildChoiceSwitch(doc, { local, signal, toast }).element);
-    classic.append(link);
-    root.append(el(doc, 'h3', 'sec-title', 'Classic version'), classic);
-    return root;
-  } catch {
-    return failedContent(doc);
-  }
+  const classic = el(doc, 'div', 'classic');
+  const link = el(doc, 'a', 'button-link', CLASSIC_LINK_TEXT);
+  link.href = 'v1/';
+  classic.append(el(doc, 'p', '', mode === 'real' ? CLASSIC_TEXT_REAL : CLASSIC_TEXT_PREVIEW));
+  if (mode === 'real') classic.append(buildChoiceSwitch(doc, { local, signal, toast }).element);
+  classic.append(link);
+  root.append(el(doc, 'h3', 'sec-title', 'Classic version'), classic);
+  place(root);
+  slot.replaceWith(...(await loadTexts(doc, minor)));
+  return root;
 }

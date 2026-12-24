@@ -103,6 +103,34 @@ body.selecting .app-footer {
   scroll-padding-bottom: var(--bulk-room, 0px);
 }
 
+/* v1.7.0 (item 5): the update prompt stays at the bottom until it is answered, so the page keeps room for it, as for the bulk bar (WCAG 2.4.11): a focused box
+   scrolls clear of it and the footer's last line ends above it. 112 px holds its two lines at 320 px; in select mode the bar's room comes first. Only the footer
+   grows: nothing above it moves. */
+:root:has(#update-prompt:not(:empty)) {
+  scroll-padding-bottom: calc(var(--bulk-room, 0px) + 112px);
+}
+
+:root:has(#update-prompt:not(:empty)) .app-footer {
+  padding-bottom: 112px;
+}
+
+:root:has(#update-prompt:not(:empty)) body.selecting .app-footer {
+  padding-bottom: calc(var(--bulk-room, 112px) + 88px);
+}
+
+/* The offline sentence takes the prompt to three lines on a phone (101.5 px): 24 px more while it shows. */
+:root:has(#update-prompt.is-offline:not(:empty)) {
+  scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px);
+}
+
+:root:has(#update-prompt.is-offline:not(:empty)) .app-footer {
+  padding-bottom: 136px;
+}
+
+:root:has(#update-prompt.is-offline:not(:empty)) body.selecting .app-footer {
+  padding-bottom: calc(var(--bulk-room, 112px) + 112px);
+}
+
 .app-footer a {
   color: var(--link);
   text-decoration: none;

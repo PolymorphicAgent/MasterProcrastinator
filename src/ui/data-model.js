@@ -261,7 +261,7 @@ export const DATA_WORDS = Object.freeze({
   persistRequest: 'Request',
   persistNo: 'The browser said no. It may allow it later, for example once the site is bookmarked or installed.',
   persistSilent: "The browser didn't answer. It may be asking you in its address bar.",
-  safariLine: "Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.",
+  safariLine: "Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly. An app installed from Safari starts empty: export your tasks first, then import them in it.",
   // the files question and the gaps dialog of an export
   gapsTitle: 'Exported, with gaps',
   // the old-tab question

@@ -227,6 +227,9 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
       `version.json`). `sw.js` (from v1.7.1) counts with its generated block (below) replaced by a fixed placeholder,
       so a change to its hand-written logic changes `build`, and re-stamping doesn't. Text files are hashed with line
       endings normalized to LF, so a checkout with CRLF gives the same hash. The update check compares `build` (v1.7.0).
+    - From v1.7.0 the shape of two fields of `version.json` is frozen: `version`, a SemVer string, and `build`, 16
+      lower-case hex digits. The open tabs of every later build read them, and a stamp of another shape would never
+      reach them. New fields may be added.
   - Both are written by `npm run stamp -- <X.Y.Z>` (`tools/stamp.mjs`). Finalize passes the ID from the progress file's
     header (for the switch-over, the `Final ID` its Finalize step writes there first).
     - The stamp computes `build`. If it differs from the current one, it writes the new `build` and `<X.Y.Z>`.
@@ -347,7 +350,8 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
      and `mp.protectedFiles`), B19, B20, B22, B23 and B24, and three shapes it mishandles: its first load writes `[]`
      over an `hw.tasks` that 1.1 found unreadable (export the raw data from 1.1 first), a `null` attachment stops it
      from starting, and an item whose `iconId` still carries an old `iconDataURL` gets the old icon back. With no CSP on
-     that host, B6 and B21 return too. So close the site's other tabs first, and purge Cloudflare's cache before any tab
+     that host, B6 and B21 return too. It has no `version.json`, so no open tab learns of the move or stops its
+     background work (v1.7.0). So close the site's other tabs first, and purge Cloudflare's cache before any tab
      is reloaded. The Oracle host keeps the cache headers from the drain (§8, before CP-1) for as long as it can serve
      the site. Coming back, the first 1.1 load shows the seal-broken notice and deletes no file for 24 hours; that is
      expected.
@@ -366,7 +370,7 @@ src/
   version.js            written by tools/stamp.mjs
   core/   adapters schema ids semver store migrate inline undo db blobs refs backups time markdown io themeschema
           storage bus
-  ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs
+  ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs update-prompt
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
   theme/  presets engine draft library color forcedark usercolor
@@ -375,7 +379,7 @@ src/
 styles/   tokens.css base.css layout.css + one file per component group
 vendor/   three/0.149.0/{three.min.js,three.module.js} · marked/15.0.12/{marked.min.js,marked.esm.js}
           fonts/{share-tech-mono,inter}/5.3.0/ (woff2 + OFL) · MANIFEST.json
-img/      originals + resized logo and icons
+img/      the resized logo, the icons and the favicon (the 1920 px original is v1/img/1920.png, the same file)
 v1/       classic 1.1, the only copy since the switch-over, self-contained (index.html, js/, css/, img/, vendor/, ABOUT.md,
           version-readmes/); the root js/ and css/ are gone
 sw.js · manifest.webmanifest · version.json
@@ -1231,7 +1235,9 @@ item's types, v1.2.5). File references follow §4.12.
     to a year, or 30 days once handled (Folio's
     `retain()`: `KEEP_DAYS` 365, `KEEP_DONE_DAYS` 30). The owner's ntfy alert for a report from this app names only its
     kind, never its text or email.
-- **Privacy promise (SEC-9).** From v1.7.0, ABOUT, README and the About tab carry this text (each version adjusts it as features arrive):
+- **Privacy promise (SEC-9).** From v1.7.0, ABOUT, README and the About tab carry this text
+  (each version adjusts it as features arrive; v1.7.0 carries it without the two features, and v1.8.2 and v1.9.1 add
+  their bullets; its exact words are in `docs/progress/v1.7.0.md`, item 9):
 
   > Your tasks stay in this browser. The app checks this site for updates. Two features are off until you turn them on,
   > and send data only when you use them:
@@ -2702,17 +2708,17 @@ v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
 v1.7.0 → v1.7.3 merge in order. All four are ★: v1.7.0 because it pauses the ★ maintenance code, v1.7.1 and v1.7.2
 because a service-worker bug can strand tabs on a broken build, and v1.7.3 because it deletes files.
 
-- [ ] **v1.7.0 — Update check, manifest and images** ★ (O17–O20, R6, S6; data-safety dimension)
-  - **Status (2026-12-24 18:58 UTC):** reviewed and fixed on `v1.7.0-updates` (fix loop 1: seven fixes, all confirmed; unit 6513, server 507, e2e 4883 passed with 3 load failures that pass alone, matrix 1140); Finalize running (three small recheck points, docs, stamp 1.7.0), then the merge.
+- [x] **v1.7.0 — Update check, manifest and images** ★ (O17–O20, R6, S6; data-safety dimension)
   - `version.json` (replacing `latest.json`, which is deleted) is checked every 20 minutes and on focus.
   - It prompts "A new version is available — Reload" whenever the deployed `build` differs from the running one, never by
     comparing versions. A rollback therefore reaches open tabs too (§2.9).
   - **An outdated tab stops background work.**
     - A tab is outdated only after a successful check returns a well-formed `version.json` whose `build` differs from
       its own (v1.7.1 adds a waiting worker, v1.7.2 `mp-retire`). A failed, offline or malformed check never marks it.
-    - An outdated tab stops deferred-deletion processing, the pressure roll-off, cleanup and daily backups, and never
-      shrinks `mp.protectedFiles`. The user's own mutations, and the shadow backup and `mp.protectedFiles` additions
-      they cause, stay allowed, since forward compatibility holds. So a build rolled back for a bug in its maintenance
+    - An outdated tab stops deferred-deletion processing, the pressure roll-off, cleanup, daily backups and the
+      retention of every backup kind but the shadow's, and never shrinks `mp.protectedFiles`. The flag is sticky: a
+      later check that answers its own build doesn't clear it, only a reload does. The user's own mutations, and the
+      shadow backup and `mp.protectedFiles` additions they cause, stay allowed, since forward compatibility holds. So a build rolled back for a bug in its maintenance
       stops doing damage in tabs that haven't reloaded yet.
     - E2E: a tab that has seen a different build passes a 20-minute fake tick with no IndexedDB delete and no backup
       write. A failed, an offline and a malformed check each leave maintenance running, and a tab whose build matches
@@ -3343,7 +3349,10 @@ the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
    Also Force Dark on the phone (v1.6.1): with the phone's system theme set to light and Chrome's dark theme for web pages on, does
    Chrome darken a light theme? (Chrome's documentation says `color-scheme: only light`, which the app declares, opts a page out on
    Android; desktop Chromium's flag ignores it under a light preference, which is what v1.6.1's probe and fallback answer.)
-4. Install the app on your computer and your phone, and open it in airplane mode.
+4. Install the app on your computer and your phone, and open it in airplane mode. Look at the icon under the
+   launcher's mask, the name under it and the window. On an iPhone, check that the installed app does start empty
+   (v1.7.0's sentence says so); then import the exported file in it, export again, and find that file in Files. On a
+   Mac, only the first check, if there is one.
 
 **CP-3b (after v1.8.3): reminders.** While waiting, v1.9.0 may be built.
 1. Generate your key(s) with `--new-key` (reserve a budget for yours), set the environment, and create the data folder.
@@ -3438,7 +3447,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
-| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
+| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 |
 | O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
@@ -3451,12 +3460,12 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 
 | ID | Item | Version |
 |---|---|---|
-| R1 | In-app notifications (custom push notification system) | v1.3.2 (toasts), v1.7.0 |
+| R1 | In-app notifications (custom push notification system) | v1.3.2 (toasts), v1.7.0 (the update prompt: done) |
 | R2 | Custom dialogs instead of `alert`/`confirm`/`prompt` | v1.3.2 |
 | R3 | Auto-shorten links | v1.2.0 |
 | R4 | Animation when checking off a task | v1.4.1 |
 | R5 | Save/load/edit custom themes | v1.3.3 (apply), v1.6.0 (edit, import, export) |
-| R6 | Tell the user when the version check fails | v1.7.0 |
+| R6 | Tell the user when the version check fails | v1.7.0 (done) |
 | R7 | Pomodoro timer | Out of scope (owner: "wayyy in the future") |
 | R8 | Polls to users | Out of scope |
 
@@ -3497,11 +3506,11 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | S1 | Persistent storage + usage readout | v1.2.5, v1.3.8 |
-| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest), v1.7.1, v1.7.2 (retire, watchdog) |
+| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest: done), v1.7.1, v1.7.2 (retire, watchdog) |
 | S3 | Undo toasts | v1.2.4 (undo), v1.3.2 (toasts) |
 | S4 | `completedAt`, "overdue N days" | v1.1.2 (classic stamps), v1.2.1, v1.4.1 |
 | S5 | Dated exports, merge import | v1.2.5, v1.3.8 |
-| S6 | Smaller images | v1.7.0 |
+| S6 | Smaller images | v1.7.0 (done) |
 | S7 | Pointer drag with autoscroll | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 
 **Bugs (B)**

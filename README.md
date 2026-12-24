@@ -1,6 +1,6 @@
 # Master Procrastinator
 
-A task manager that runs entirely in the browser. Tasks are kept in `localStorage`, and attachments and icons in IndexedDB, so nothing leaves the user's device.
+A task manager that runs entirely in the browser. Tasks are kept in `localStorage`, and attachments and icons in IndexedDB, so nothing of yours leaves your device.
 
 **Live:** <https://todo.polimorph.dev>
 
@@ -51,10 +51,12 @@ Two commands are for Finalize only (the version files of the new app): `npm run 
 |---|---|
 | `index.html` | The new app's page (the site's root since the switch-over): the shell, in real mode, and the small boot script `src/boot/classic.js` that sends a browser that chose the classic version to `/v1/` |
 | `ABOUT.md` | The new app's About text |
+| `manifest.webmanifest` | The web app manifest: the name, the colors and the icons the site installs with |
+| `img/` | The new app's images: the logo, the icons, the favicon |
 | `vendor/` | The bundled libraries and fonts, with a manifest of their sources and checksums |
 | `version-readmes/` | "What's new" notes shown once after an update |
 | `v1/` | The classic app (1.1), served at `/v1/` with its own `index.html`, `js/` (`globals` → `store` → `untrusted` → `utils` → `slider` → `particles` → `themeSystem` → `shadowPicker` → `triggers` → `app`, loaded in that order as plain scripts; `store.js` is the storage layer, the one writer of the task list; `untrusted.js` renders descriptions and tells files apart by their bytes), `css/`, libraries, images and notes. It is the only copy of classic |
-| `src/` | The new app's modules: `core/` (storage, data, files, backups, import and export), `ui/`, `main.js`, `version.js` |
+| `src/` | The new app's modules: `core/` (storage, data, files, backups, import and export), `net/` (the update check), `ui/`, `main.js`, `version.js` |
 | `styles/` | The new app's stylesheets |
 | `version.json` | The new app's version and build, written by `tools/stamp.mjs` |
 | `server/` | `mp-server.mjs`, the dependency-free static server for development and production, and its libraries |
@@ -84,7 +86,9 @@ Version 2.0.0 is a full overhaul that keeps the original look and feel. The plan
 
 ## Privacy
 
-Out of the box the app sends nothing anywhere. Version 1.1 bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The live site serves 1.1 since 2026-12-13. The site's host, Cloudflare, adds its Web Analytics script to the pages; the app's Content Security Policy blocks it, so it never loads and nothing is sent. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
+Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+
+The app bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The site's host, Cloudflare, adds its Web Analytics script to the pages; the app's Content Security Policy blocks it, so it never loads and nothing is sent. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
 
 ## Bugs and ideas
 

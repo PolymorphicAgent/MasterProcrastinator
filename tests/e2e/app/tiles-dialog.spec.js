@@ -318,7 +318,8 @@ test('TL5. A hostile SVG, an HTML "picture" and a hostile file name as tiles: ra
   for (const src of shown) expect(src.startsWith('data:image/png;base64,') || src === PLACEHOLDER || types[src] === 'image/png', src.slice(0, 40)).toBe(true);
   expect(Object.values(types)).not.toContain('text/html');
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
-  expect(requests.filter((p) => p !== `/${PLACEHOLDER}`), 'no request but the placeholder').toEqual([]);
+  // Changes on purpose in v1.7.0: the update check's /version.json is left out (Firefox fires a focus of its own, and the page looks again)
+  expect(requests.filter((p) => p !== `/${PLACEHOLDER}` && p !== '/version.json'), 'no request but the placeholder').toEqual([]);
 });
 
 // ---------- TL6 ----------

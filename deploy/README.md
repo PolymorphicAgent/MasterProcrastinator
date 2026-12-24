@@ -197,18 +197,21 @@ A release that fails to boot is rolled back, not fixed forward. There are two ro
 
 **To the previous checkpoint's commit, on the homelab** (the usual one): `git checkout <that commit>` and redeploy as in
 the next section. It serves the same origin, and every release reads and writes the data of the next one without loss.
-Open tabs move to it on their next load. A target with no service worker retires installed ones through the server's
-built-in `/sw.js`.
+Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes), because these targets serve a
+`version.json`; older tabs move on their next load. A target with no service worker retires installed ones through the
+server's built-in `/sw.js`.
 
-**Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of the
-site first. Classic 1.0 keeps every field, key and record that 1.1 wrote, but it brings back B8 (a deleted task's file is
-deleted at once, ignoring `mp.pendingDeletes` and `mp.protectedFiles`), B19 (a stale tab overwrites another tab's changes),
-B20 (a failed save is silent), B22, B23 and B24 (dragging with the title filter on deletes the hidden tasks, a slow
-IndexedDB lets the empty list be saved over the stored one, and a legacy inline file that fails to move is dropped), and
-three shapes it mishandles: its first load writes `[]` over a `hw.tasks` that 1.1 found unreadable (**if 1.1 shows the
-unreadable notice, use Export raw data before switching**), a `null` attachment stops it from starting, and an item whose
-`iconId` still carries an old `iconDataURL` gets that old icon back. The Oracle host sends no CSP, so B6 (a description's
-HTML runs) and B21 (an imported HTML or SVG file runs script on the site) come back too.
+**Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of
+the site first. That host has no `version.json`, so no open tab learns of the rollback or stops its background work:
+closing every other tab first stays required. Classic 1.0 keeps every field, key and record that 1.1 wrote, but it
+brings back B8 (a deleted task's file is deleted at once, ignoring `mp.pendingDeletes` and `mp.protectedFiles`), B19 (a
+stale tab overwrites another tab's changes), B20 (a failed save is silent), B22, B23 and B24 (dragging with the title
+filter on deletes the hidden tasks, a slow IndexedDB lets the empty list be saved over the stored one, and a legacy
+inline file that fails to move is dropped), and three shapes it mishandles: its first load writes `[]` over a
+`hw.tasks` that 1.1 found unreadable (**if 1.1 shows the unreadable notice, use Export raw data before switching**), a
+`null` attachment stops it from starting, and an item whose `iconId` still carries an old `iconDataURL` gets that old
+icon back. The Oracle host sends no CSP, so B6 (a description's HTML runs) and B21 (an imported HTML or SVG file runs
+script on the site) come back too.
 
 **Purge Everything in Cloudflare is required on a rollback, before any tab is reloaded**, not merely recommended: classic
 1.0's page loads `js/` and `css/` by the same unversioned URLs that `check-host --public` fetched from the homelab through
@@ -225,7 +228,8 @@ usual one: **deploy `eb736a3` as it is** (CP-2a's commit, classic 1.1 at the roo
 in that run). Then Purge Everything in Cloudflare as a precaution, so that nothing of the new site's answers stays at the edge.
 
 - **What comes back.** Classic 1.1 is at `/` again and the preview is at `/next.html` again. `/v1/` is still classic's copy,
-  byte for byte the root. Open tabs move to the old pages on their next load.
+  byte for byte the root. Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes),
+  because these targets serve a `version.json`; older tabs move on their next load.
 - **Data.** The new app's data is read and edited by classic 1.1 without loss (tested: classic 1.1 boots over data the new app
   wrote, renders it and edits it). Backups the new app took (the `pre2` backup and the prerelease ones) stay in IndexedDB, in the
   `files` store, and classic never lists them.

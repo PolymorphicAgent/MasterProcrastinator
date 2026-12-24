@@ -7,7 +7,8 @@
 // agreement test enforces that). v1.1.2-v1.1.4 add no top-level path (js/store.js was inside js/). v1.3.0 adds `v1/`, the classic
 // snapshot (served until it retires with classic, never dev-only). v1.3.1 adds `next.html`, `version.json`, `src/` and `styles/`,
 // the new app (roadmap §7 v1.3.1). v1.3.9, the switch-over, takes `next.html`, `js/` and `css/` out: the root `index.html` is
-// the new app and classic lives only in `v1/`; `/next.html` is a route (a 308 to `/`), not a file.
+// the new app and classic lives only in `v1/`; `/next.html` is a route (a 308 to `/`), not a file. v1.7.0 adds
+// `manifest.webmanifest` (its icons are under `img/`, which is served whole).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,7 @@ export const SITE = Object.freeze([
   { path: 'index.html', kind: 'file' },
   { path: 'ABOUT.md', kind: 'file' },
   { path: 'version.json', kind: 'file' },
+  { path: 'manifest.webmanifest', kind: 'file' },
   { path: 'img/', kind: 'dir' },
   { path: 'vendor/', kind: 'dir' },
   { path: 'version-readmes/', kind: 'dir' },

@@ -18,8 +18,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { NOTES_MINORS } from '../../src/core/whatsnew.js';
+import { DATA_WORDS } from '../../src/ui/data-model.js';
 import {
-  POLICY_NAME, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
+  POLICY_NAME, TEXT_DEADLINE_MS, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
 } from '../../src/ui/project-md.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
@@ -152,6 +153,52 @@ describe('the project\'s own files', () => {
     assert.match(read('version-readmes', '1.6.md'), /Nothing stored changes/);
   });
 
+  test('the 1.7 notes render their three sections under the dialog\'s offset (v1.7.0)', () => {
+    const notes17 = projectMarkdownToHTML(read('version-readmes', '1.7.md'), { headingOffset: 2 });
+    assert.match(notes17, /^<h3>Version 1\.7<\/h3>/);
+    for (const heading of ['A new version', 'The last check', 'Installing']) assert.ok(notes17.includes(`<h4>${heading}</h4>`), heading);
+    assert.match(read('version-readmes', '1.7.md'), /An app installed from Safari starts empty: export your tasks first, then import them in it\./);
+  });
+
+  // The privacy promise (v1.7.0, the brief's item 9; SEC-9): the same words in ABOUT (the About tab and the first visit) and in README. Whitespace is folded, so a
+  // rewrap is no change. v1.8.2 and v1.9.1 change it on purpose.
+  const PROMISE = 'Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. '
+    + 'A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
+  const folded = (text) => text.replace(/\s+/g, ' ');
+
+  /** What stands under a file's "Privacy" heading, up to the next section. */
+  const privacyOf = (name) => {
+    const [, after, more] = read(name).split('\n## Privacy\n');
+    assert.ok(after !== undefined && more === undefined, `${name} has one Privacy section`);
+    return after.split(/\n## /)[0].trim();
+  };
+
+  // Equality, so that an added sentence fails too: ABOUT's section is the promise and nothing else; README's goes on after its first paragraph.
+  test('ABOUT and README carry the privacy promise, word for word and with nothing added, under a "Privacy" heading', () => {
+    assert.equal(folded(privacyOf('ABOUT.md')), PROMISE, 'ABOUT.md: the whole section');
+    assert.equal(folded(privacyOf('README.md').split(/\n\s*\n/)[0]), PROMISE, 'README.md: its first paragraph');
+  });
+
+  test('ABOUT has Privacy right after "Before you start", where a first visit sees it', () => {
+    const headings = read('ABOUT.md').match(/^## .+$/gm);
+    assert.equal(headings[headings.indexOf('## Before you start') + 1], '## Privacy');
+    assert.ok(headings.includes('## Updates'));
+  });
+
+  test('README has lost its outdated privacy sentences, and keeps the one on Cloudflare\'s blocked script', () => {
+    const readme = folded(read('README.md'));
+    assert.doesNotMatch(readme, /sends nothing anywhere/);
+    assert.doesNotMatch(readme, /The live site serves 1\.1/);
+    assert.match(readme, /so nothing of yours leaves your device\./);
+    assert.match(readme, /Content Security Policy blocks it, so it never loads and nothing is sent\./);
+  });
+
+  test('ABOUT says an app installed from Safari starts empty, in the words of the Data tab (v1.7.0)', () => {
+    const last = 'An app installed from Safari starts empty: export your tasks first, then import them in it.';
+    assert.ok(DATA_WORDS.safariLine.endsWith(` ${last}`));
+    assert.match(read('ABOUT.md'), /^- .*Safari may delete this site's data after 7 days.* An app installed from Safari starts empty: export your tasks first, then import them in it\.$/m);
+  });
+
   test('ABOUT describes the theme editor and no longer sends a theme\'s author to the classic version (v1.6.0)', () => {
     const about = read('ABOUT.md');
     assert.match(about, /\*\*Theme editor\*\*/);
@@ -231,6 +278,30 @@ describe('fetchAbout and fetchNotes', () => {
       globalThis.fetch = async () => answer(status, 'x');
       await assert.rejects(fetchAbout(), String(status));
     }
+  });
+
+  test('a request that never answers is abandoned at the deadline, for each file, and is not cached (v1.7.0)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const signals = [];
+    // As a browser's fetch: it settles only when the signal aborts it.
+    globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+      signals.push(signal);
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+    for (const request of [() => fetchAbout(), () => fetchNotes('1.3')]) {
+      let ended = false;
+      const done = assert.rejects(request()).then(() => { ended = true; });
+      t.mock.timers.tick(TEXT_DEADLINE_MS - 1);
+      for (let i = 0; i < 10; i++) await null;
+      assert.equal(ended, false);
+      assert.equal(signals.at(-1).aborted, false);
+      t.mock.timers.tick(1);
+      assert.equal(signals.at(-1).aborted, true);
+      await done;
+    }
+    assert.equal(TEXT_DEADLINE_MS, 10_000);
+    globalThis.fetch = async () => answer(200, 'ok');
+    assert.equal(await fetchAbout(), 'ok');
   });
 
   test('fetchNotes takes only a minor of NOTES_MINORS: anything else is a TypeError at once, and nothing is asked', () => {

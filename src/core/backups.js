@@ -9,7 +9,7 @@
 //     `shadow` that becomes a `foreign` backup).
 //   - `listBackups` (metadata only: no blob is read), `deleteBackup`, `removeBackups` and `applyRetention` (a roll-off or a delete queues,
 //     in `mp.pendingDeletes`, the ids only that backup held, BEFORE its record is deleted; a record that can't be read is deleted all
-//     the same, a timeout excepted).
+//     the same, a timeout excepted). In an outdated tab (v1.7.0) only the `shadow` is retained: every other kind waits for a current tab.
 //
 // Every function that writes is an in-lock function: it takes the token of `withTasksLock` (adapters.js) as its first argument, refuses a
 // dead one or one made for the other mode than its file store's (a TypeError), and checks the token again after every await before it
@@ -27,7 +27,7 @@
 import { LOCK_GEN_KEY, ReadOnlyError, isHeld } from './adapters.js';
 import { backupIdOf, isBackupId, isFileId, parseBackupId } from './ids.js';
 import {
-  assertEnv, isQueueEntry, protectFiles, queueFileDeletes, readProtected, recomputeProtected, scanFileIds, settingsHolders, taskFileIds,
+  assertEnv, isOutdated, isQueueEntry, protectFiles, queueFileDeletes, readProtected, recomputeProtected, scanFileIds, settingsHolders, taskFileIds,
   taskRefs, tilesHolders,
 } from './refs.js';
 import { KEYS, isObj, readVerdict } from './schema.js';
@@ -235,9 +235,13 @@ function checkMayShrink(fnName, mayShrink) {
 
 const isPlain = (v) => isObj(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 
-/** The retention that follows a write, reported and never a failure of the write; a dead token is reported as `cause: 'lock'`. */
+/**
+ * The retention that follows a write, reported and never a failure of the write; a dead token is reported as `cause: 'lock'`. In an outdated tab
+ * every kind but `shadow` (its own write replaces the previous one) is a `noop`: the next backup of the kind from a current tab catches up.
+ */
 async function retentionAfter(held, env, options) {
   if (!isHeld(held)) return { status: 'failed', rolledOff: [], queued: [], protect: null, cause: 'lock' };
+  if (isOutdated(env) && !options.kinds.includes('shadow')) return { status: 'noop', rolledOff: [], queued: [], protect: null };
   return applyRetention(held, env, options);
 }
 
@@ -554,8 +558,9 @@ export async function deleteBackup(held, env, id, options = {}) {
 
 /**
  * The retention (in-lock): for each kind named (default every kind), the readable records of that kind that its row (`RETENTION`, by
- * `retainedBy`) doesn't keep and that `keep` doesn't name are removed, oldest first, through `removeBackups`; then one
- * `recomputeProtected`. A kind this build doesn't know, an unreadable record and a record whose id isn't a backup id are never rolled
+ * `retainedBy`) doesn't keep and that `keep` doesn't name are removed, oldest first, one `removeBackups` each; then one
+ * `recomputeProtected`. In an outdated tab nothing but a `shadow` is removed, also when the flag comes after the listing or between two
+ * records. A kind this build doesn't know, an unreadable record and a record whose id isn't a backup id are never rolled
  * off; a failed listing deletes nothing. `{ status: 'written' | 'noop' | 'failed', rolledOff, queued, protect, cause?, error? }`.
  */
 export async function applyRetention(held, env, options = {}) {
@@ -582,14 +587,15 @@ export async function applyRetention(held, env, options = {}) {
     own.forEach((b, rank) => {
       if (!retainedBy(RETENTION[kind], rank, b.createdAt, now) && !kept.has(b.id)) old.push(b.id);
     });
-    for (const id of old.reverse()) doomed.push(id); // oldest first
+    for (const id of old.reverse()) doomed.push({ id, kind }); // oldest first
   }
-  let rolledOff = [];
-  let queued = [];
-  if (doomed.length > 0) {
-    const result = await removeBackups(held, env, doomed);
-    rolledOff = result.removed;
-    queued = result.queued;
+  const rolledOff = [];
+  const queued = [];
+  for (const { id, kind } of doomed) {
+    if (kind !== 'shadow' && isOutdated(env)) continue; // read before each record: the flag may come during the listing or the last removal
+    const result = await removeBackups(held, env, [id]);
+    for (const b of result.removed) rolledOff.push(b);
+    for (const fid of result.queued) queued.push(fid);
     if (result.status === 'failed') {
       const extra = { cause: result.cause };
       if (result.error !== undefined) extra.error = result.error;

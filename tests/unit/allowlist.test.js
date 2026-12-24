@@ -23,7 +23,8 @@ describe('SITE and DEV_ONLY', () => {
       SITE.map((e) => `${e.kind}:${e.path}`),
       [
         // Changes on purpose at the switch-over (v1.3.9): next.html, js/ and css/ left the site.
-        'file:index.html', 'file:ABOUT.md', 'file:version.json', 'dir:img/', 'dir:vendor/',
+        // Changes on purpose in v1.7.0: manifest.webmanifest joined it.
+        'file:index.html', 'file:ABOUT.md', 'file:version.json', 'file:manifest.webmanifest', 'dir:img/', 'dir:vendor/',
         'dir:version-readmes/', 'dir:v1/', 'dir:src/', 'dir:styles/',
       ],
     );
@@ -52,7 +53,7 @@ describe('isAllowed', () => {
         'index.html', 'ABOUT.md', 'img', 'img/', 'vendor', 'vendor/', 'version-readmes', 'version-readmes/',
         'src/main.js', 'src/sub/deep/x.js', 'styles/base.css', 'vendor/three/0.149.0/build/three.min.js', 'img/a.png', 'version-readmes/1.0.md',
         'v1', 'v1/', 'v1/index.html', 'v1/js/app.js', 'v1/vendor/three/0.149.0/build/three.min.js',
-        'version.json', 'src', 'src/', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
+        'version.json', 'manifest.webmanifest', 'src', 'src/', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
         'src/sub/', 'src/nonexistent-file', // existence is the file system's business, not the allowlist's
       ]) {
         assert.equal(isAllowed(p, o), true, `${label}: ${p}`);
@@ -65,7 +66,7 @@ describe('isAllowed', () => {
         'package.json', 'package-lock.json', 'server', 'server/', 'server/mp-server.mjs', 'deploy', 'deploy/.env', 'tests', 'tests/',
         'tests/unit/x.test.js', 'tests/harness', 'tests/harness/page.html', 'docs', 'docs/decisions.md', 'proposals/x.html', '.git',
         '.git/HEAD', 'node_modules', 'node_modules/x/y.js', 'latest.json', 'README.md', 'CLAUDE.md', 'playwright.config.js', '.env',
-        '.gitignore', 'sw.js', 'real.html', 'next.html', 'js', 'js/', 'js/app.js', 'css', 'css/styles.css', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest',
+        '.gitignore', 'sw.js', 'real.html', 'next.html', 'js', 'js/', 'js/app.js', 'css', 'css/styles.css', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest/', 'x.webmanifest',
       ]) {
         assert.equal(isAllowed(p, o), false, `${label}: ${p}`);
       }
@@ -158,12 +159,12 @@ describe('listSiteFiles', () => {
     const base = tmp();
     for (const f of [
       'index.html', 'ABOUT.md', 'src/b.js', 'src/a.js', 'src/sub/deep/c.js', 'styles/s.css', 'img/i.png', 'vendor/x/1.0.0/x.js',
-      'version-readmes/1.0.md', 'version.json',
+      'version-readmes/1.0.md', 'version.json', 'manifest.webmanifest',
       // private or not listed (js/, css/ and next.html left the site at the switch-over): never in the list
       'js/a.js', 'css/s.css', 'next.html', 'package.json', 'README.md', 'latest.json', 'server/mp-server.mjs', 'docs/a.md', 'tests/harness/p.html', '.env', 'node_modules/n/i.js', 'deploy/Dockerfile',
     ]) put(base, f);
     assert.deepEqual(listSiteFiles(base), [
-      'ABOUT.md', 'img/i.png', 'index.html', 'src/a.js', 'src/b.js', 'src/sub/deep/c.js', 'styles/s.css',
+      'ABOUT.md', 'img/i.png', 'index.html', 'manifest.webmanifest', 'src/a.js', 'src/b.js', 'src/sub/deep/c.js', 'styles/s.css',
       'vendor/x/1.0.0/x.js', 'version-readmes/1.0.md', 'version.json',
     ]);
   });
@@ -203,7 +204,7 @@ describe('listSiteFiles', () => {
     assert.ok(list.some((f) => f.startsWith('version-readmes/')), 'version-readmes/');
     assert.ok(list.some((f) => f.startsWith('img/')), 'img/');
     assert.ok(list.includes('v1/index.html') && list.includes('v1/js/app.js'), 'v1/');
-    for (const f of ['src/main.js', 'version.json', 'styles/preview.css']) assert.ok(list.includes(f), f);
+    for (const f of ['src/main.js', 'version.json', 'manifest.webmanifest', 'styles/preview.css']) assert.ok(list.includes(f), f);
     // Changes on purpose at the switch-over (v1.3.9): classic's js/ and css/ and the preview's next.html are no longer served.
     for (const f of ['js/app.js', 'css/styles.css', 'next.html']) assert.ok(!list.includes(f), f);
     for (const f of list) {

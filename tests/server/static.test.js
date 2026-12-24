@@ -54,6 +54,48 @@ function makeSite() {
   return { base, root };
 }
 
+// v1.7.0, items 6 and 7: the manifest is served with the root's headers, the icons are served, and the two files the version
+// deleted are plain 404s. img/ is served whole, so only the file's absence makes /img/1920.png one.
+for (const dev of [true, false]) {
+  describe(`the manifest and the images on this checkout, ${dev ? 'dev' : 'production'} mode (v1.7.0)`, () => {
+    let srv;
+    before(async () => {
+      srv = await startServer({ dev });
+    });
+    after(() => srv.stop());
+
+    test("/manifest.webmanifest is a 200 with its type, no-cache and the root's headers, and no CSP (it is not a document)", async () => {
+      const root = await request(srv, '/');
+      const r = await request(srv, '/manifest.webmanifest');
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['content-type'], 'application/manifest+json; charset=utf-8');
+      assert.equal(r.headers['cache-control'], 'no-cache');
+      const names = ['x-content-type-options', 'referrer-policy', 'cross-origin-opener-policy', 'permissions-policy', 'strict-transport-security'];
+      for (const name of names) assert.equal(r.headers[name], root.headers[name], name);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      assert.equal(r.headers['strict-transport-security'] === undefined, dev, 'HSTS in production only');
+      assert.equal(r.headers['content-security-policy'], undefined);
+      assert.ok(r.body.equals(fs.readFileSync(path.join(REPO_ROOT, 'manifest.webmanifest'))), 'the bytes of the file');
+    });
+
+    test('the new images are served as images', async () => {
+      for (const name of ['logo-140.png', 'logo-280.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) {
+        const r = await request(srv, `/img/${name}`);
+        assert.equal(r.status, 200, name);
+        assert.equal(r.headers['content-type'], 'image/png', name);
+      }
+    });
+
+    test('/latest.json and /img/1920.png are 404', async () => {
+      for (const p of ['/latest.json', '/img/1920.png']) {
+        const r = await request(srv, p);
+        assert.equal(r.status, 404, p);
+        assert.equal(r.text, 'Not found\n', p);
+      }
+    });
+  });
+}
+
 describe('mp-server --dev on this checkout', () => {
   let srv;
   before(async () => {

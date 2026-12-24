@@ -243,6 +243,54 @@ body.selecting .toast {
   margin-left: 10px;
 }
 
+/* v1.7.0 (item 5): the update prompt, its own element after #toasts (never a .toast: dialogs.js moves those into a dialog), with the toast's looks and place.
+   Empty, it has no box but stays in the tree, so its live region is heard when the text comes. Hidden while a toast shows; under an open dialog's backdrop by
+   the dialog's top layer. It stays until it is answered, so it is under the menus (400): one opened at the bottom is never covered by it. */
+.update-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 350;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  width: max-content;
+  max-width: 92vw;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  padding: 10px 16px;
+  border-radius: 14px;
+  box-shadow: var(--toast-shadow);
+  font-size: 14px;
+  text-align: center;
+}
+
+.update-prompt:empty {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+
+#toasts:not(:empty) + .update-prompt {
+  display: none;
+}
+
+body.selecting .update-prompt {
+  bottom: var(--bulk-room, 112px);
+}
+
+/* Too narrow for one line: the text takes the first and the two buttons the second, never ✕ alone on a third (the page's room is sized for two lines). */
+@media (max-width: 359px) {
+  .update-text {
+    flex-basis: 100%;
+  }
+}
+
 /* Pointer drag (v1.3.5): the look of src/ui/pointer-drag.js's classes and attributes (F3's drag CSS, theme variables only).
    Nothing on next.html carries them yet. The ghost's position and margin are also set inline by the engine, so a later sheet can't lose them. */
 .drag-handle {
