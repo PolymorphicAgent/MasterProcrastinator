@@ -1,4 +1,4 @@
-// tests/unit/theme-engine.test.js (v1.3.3, items 8 to 10): src/theme/engine.js. A fake document with a style map and a meta, a fake `local` that
+// tests/unit/theme-engine.test.js (v1.3.3, items 8 to 10; v1.6.0, item 2, the preview): src/theme/engine.js. A fake document with a style map and a meta, a fake `local` that
 // counts every write, and a fake store whose `run` calls `fn` with a fake `tx` that writes the fake `local` the way the real one does (a
 // `written` or `noop`, a `malformed` refusal over an unreadable group key). The page's own engine is driven; nothing here reads the real storage.
 
@@ -665,5 +665,191 @@ describe('toggle (B12)', () => {
     assert.deepEqual({ ...(await engine.toggle()) }, { status: 'failed', cause: 'read-only' });
     assert.equal(engine.current().theme.id, 'soft-light');
     assert.equal(THEME_NOT_SAVED, "Couldn't save this theme, so it applies to this page only.");
+  });
+});
+
+// ---------- the preview (v1.6.0, item 2) ----------
+
+describe('preview and previewing', () => {
+  const LIGHT_DRAFT = Object.freeze({
+    vars: Object.freeze({ ...SOFT.vars, '--bg': '#fafafa', '--primary': '#fbbf24', '--primary-500': '#123456' }),
+    particles: Object.freeze({ h: 10, s: 0.5, l: 0.4, opacity: 0.3 }),
+    shadow: '5px 5px 14px #00000044',
+  });
+  const DARK_DRAFT = Object.freeze({ vars: Object.freeze({ ...MIDNIGHT.vars, '--bg': '#010203' }), particles: LIGHT_DRAFT.particles, shadow: null });
+  const onPage = (page) => page.style.get('--bg');
+
+  test('the page gets the draft as a custom theme gets its values: all of them, the mode, the button text colors and no tokens', () => {
+    const { engine, page } = rig({ stored: { [KEYS.activeTheme]: 'solar-warm' } });
+    assert.equal(engine.previewing(), false);
+    assert.equal(engine.preview(LIGHT_DRAFT), undefined);
+    assert.equal(engine.previewing(), true);
+    for (const [name, value] of Object.entries(LIGHT_DRAFT.vars)) assert.equal(page.style.get(name), value, name);
+    assert.equal(page.style.get('--card-shadow'), LIGHT_DRAFT.shadow);
+    assert.equal(page.style.get('--on-primary'), TEXT.black);
+    assert.equal(page.style.get('--on-primary-500'), TEXT.white);
+    assert.equal(page.style.has('--danger'), false, "Solar Warm's token is not the preview's");
+    assert.equal(page.doc.documentElement.dataset.theme, 'light');
+    assert.equal(page.meta.content, 'only light');
+    engine.preview(null);
+    assert.equal(engine.previewing(), false);
+    assert.equal(onPage(page), presetById('solar-warm').vars['--bg']);
+    assert.equal(page.style.get('--danger'), '#fca5a5');
+    assert.equal(page.style.has('--card-shadow'), false);
+    assert.equal(page.doc.documentElement.dataset.theme, 'dark');
+  });
+
+  test('current() and themes() never see the preview', () => {
+    const { engine } = rig({ stored: { [KEYS.themes]: json(v2themes), [KEYS.activeTheme]: TH2 } });
+    const current = engine.current();
+    const { customs } = engine.themes();
+    engine.preview(LIGHT_DRAFT);
+    assert.equal(engine.current(), current);
+    assert.equal(engine.current().theme.id, TH2);
+    assert.equal(engine.themes().customs, customs);
+    assert.deepEqual(engine.themes().customs.map((t) => t.id), [TH1, TH2, TH3]);
+    assert.equal(engine.themes().presets, PRESETS);
+  });
+
+  test('refresh, an event of each followed key and connect keep the preview on the page while current() follows storage; ending it shows the new theme', () => {
+    const { engine, world, page } = rig({ connect: false, stored: { [KEYS.activeTheme]: 'solar-warm' } });
+    engine.preview(LIGHT_DRAFT);
+    world.data.set(KEYS.activeTheme, 'cyberpunk');
+    engine.refresh();
+    assert.equal(engine.current().theme.id, 'cyberpunk');
+    assert.equal(onPage(page), '#fafafa');
+    for (const [key, id] of [[KEYS.activeTheme, 'arctic-frost'], [KEYS.themes, 'solar-warm'], [KEYS.settings, 'ocean-depths'], [null, 'forest-night']]) {
+      world.data.set(KEYS.activeTheme, id);
+      world.emit({ key });
+      assert.equal(engine.current().theme.id, id, String(key));
+      assert.equal(onPage(page), '#fafafa', String(key));
+      assert.equal(engine.previewing(), true, String(key));
+    }
+    engine.connect(fakeStore(world));
+    assert.equal(onPage(page), '#fafafa');
+    engine.preview(null);
+    assert.equal(onPage(page), presetById('forest-night').vars['--bg']);
+  });
+
+  test('a preview that is set, changed or ended repaints with the same current() object; a refresh and a pick make a new one', async () => {
+    const { engine } = rig();
+    const seen = [];
+    engine.onApply((c, shown) => seen.push([c, shown]));
+    const first = engine.current();
+    engine.preview(LIGHT_DRAFT);
+    engine.preview(DARK_DRAFT);
+    engine.preview(null);
+    assert.equal(seen.length, 3);
+    for (const [c] of seen) assert.equal(c, first);
+    assert.equal(engine.current(), first);
+    engine.preview(LIGHT_DRAFT);
+    engine.refresh();
+    const second = engine.current();
+    assert.notEqual(second, first);
+    assert.equal(seen.at(-1)[0], second);
+    const done = engine.pick('midnight');
+    assert.notEqual(engine.current(), second);
+    await done;
+  });
+
+  test("onApply's second argument is the theme on the page: the preview's while there is one, else the current theme", () => {
+    const { engine, world } = rig({ connect: false });
+    const seen = [];
+    engine.onApply((c, shown) => seen.push([c.theme, shown]));
+    engine.preview(LIGHT_DRAFT);
+    const [theme, shown] = seen.at(-1);
+    assert.equal(theme, MIDNIGHT);
+    assert.deepEqual({ ...shown.vars }, { ...LIGHT_DRAFT.vars });
+    assert.deepEqual({ ...shown.particles }, { ...LIGHT_DRAFT.particles });
+    assert.equal(shown.shadow, LIGHT_DRAFT.shadow);
+    assert.equal(shown.mode, 'light');
+    world.data.set(KEYS.activeTheme, 'cyberpunk');
+    world.emit({ key: KEYS.activeTheme });
+    assert.equal(seen.at(-1)[0], presetById('cyberpunk'));
+    assert.equal(seen.at(-1)[1], shown, 'the preview, not the theme another tab picked');
+    engine.preview(null);
+    assert.equal(seen.at(-1)[1], presetById('cyberpunk'));
+  });
+
+  test('null without a preview, the first time or twice after one, repaints nothing', () => {
+    const { engine, page } = rig();
+    let calls = 0;
+    engine.onApply(() => { calls += 1; });
+    const painted = page.log.length;
+    engine.preview(null);
+    assert.equal(page.log.length, painted);
+    engine.preview(DARK_DRAFT);
+    engine.preview(null);
+    const after = page.log.length;
+    engine.preview(null);
+    assert.equal(page.log.length, after);
+    assert.equal(calls, 2);
+    assert.equal(engine.previewing(), false);
+  });
+
+  test('invalid values of a draft never reach <html>', () => {
+    const { engine, page } = rig({ connect: false });
+    const particles = [];
+    engine.onApply((c, shown) => particles.push({ ...shown.particles }));
+    engine.preview({
+      vars: { '--bg': 'url(http://x)', '--text': 'red', '--surface': '#111111', '--link': 'var(--text)', '--accent': '#fff; x: y', '--evil': '#ffffff', color: '#ffffff', '--card-shadow': '0 0 4px #000000' },
+      particles: { h: 999, s: 'x', l: 0.5 },
+      shadow: 'calc(1px) red',
+    });
+    assert.deepEqual([...page.style], [['--surface', '#111111']]);
+    assert.deepEqual(particles, [{ ...MIDNIGHT.particles, l: 0.5 }]);
+  });
+
+  test('anything but null and { vars, particles, shadow } is a TypeError that names preview, and changes nothing', () => {
+    const { engine, page } = rig();
+    engine.preview(DARK_DRAFT);
+    const style = json([...page.style]);
+    const ok = { vars: {}, particles: {}, shadow: null };
+    for (const bad of [undefined, 0, false, '', 'secret', [], {}, { ...ok, vars: undefined }, { ...ok, vars: [] }, { ...ok, vars: 'secret' },
+      { ...ok, particles: null }, { ...ok, particles: 5 }, { ...ok, shadow: undefined }, { ...ok, shadow: 5 }]) {
+      assert.throws(() => engine.preview(bad), (e) => e instanceof TypeError && /^preview:/.test(e.message) && !/secret/.test(e.message), json(bad));
+    }
+    assert.equal(json([...page.style]), style);
+    assert.equal(engine.previewing(), true);
+  });
+
+  test('pick ends the preview, and the settings patch comes from the current theme, not the shown one', async () => {
+    const { engine, world, page } = rig();
+    engine.preview(LIGHT_DRAFT);
+    const done = engine.pick('solar-warm');
+    assert.equal(engine.previewing(), false);
+    assert.equal(onPage(page), presetById('solar-warm').vars['--bg']);
+    await done;
+    assert.deepEqual(settingsOf(world), { lastDarkTheme: 'solar-warm' });
+  });
+
+  test('🌗 ends the preview and leaves from the current theme, not the preview', async () => {
+    const { engine, world, page } = rig();
+    engine.preview(LIGHT_DRAFT); // a light preview over Midnight: from the shown theme 🌗 would go to a dark one
+    const done = engine.toggle();
+    assert.equal(engine.previewing(), false);
+    assert.equal(engine.current().theme.id, 'soft-light');
+    assert.equal(onPage(page), SOFT.vars['--bg']);
+    await done;
+    assert.deepEqual(settingsOf(world), { lastLightTheme: 'soft-light', lastDarkTheme: 'midnight' });
+  });
+
+  test('a pick that throws leaves the preview', () => {
+    const { engine, page } = rig();
+    engine.preview(LIGHT_DRAFT);
+    assert.throws(() => engine.pick('nope'), TypeError);
+    assert.equal(engine.previewing(), true);
+    assert.equal(onPage(page), '#fafafa');
+  });
+
+  test('a preview reads and writes no storage', () => {
+    const { engine, world, store } = rig({ stored: { [KEYS.themes]: json(v2themes) } });
+    const reads = world.reads.length;
+    engine.preview(LIGHT_DRAFT);
+    engine.preview(DARK_DRAFT);
+    engine.preview(null);
+    assert.equal(world.reads.length, reads);
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual(store.calls, []);
   });
 });

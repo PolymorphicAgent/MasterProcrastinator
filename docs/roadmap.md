@@ -369,7 +369,7 @@ src/
   ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
-  theme/  presets engine editor shadow forcedark usercolor
+  theme/  presets engine draft library forcedark usercolor
   fx/     particles
   net/    updates reminders feedback
 styles/   tokens.css base.css layout.css + one file per component group
@@ -810,6 +810,9 @@ never deletes events.
   Invalid values are skipped, never written back.
 - v2 writes `hw.mp_active_theme_v1` only when the user picks a theme. An unknown or invalid active id shows Midnight
   without overwriting the key.
+- What the new app stores (v1.6.0): the eleven `vars` as `#rrggbb`, the four particle numbers, and `shadow` where the
+  theme has one. An overwrite in the editor replaces a known value it can't read, after saying so. A save and an import
+  count as the user's pick of what they stored, and deleting the active theme leaves the active key.
 
 ### 4.8 File lifetime
 
@@ -1251,7 +1254,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 36 scenes x 3 widths of PNGs (1080; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 38 scenes x 3 widths of PNGs (1140; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2665,10 +2668,9 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
 ∥ v1.5. v1.6 owns `src/theme/` (including `usercolor.js`), `src/ui/settings/appearance.js` and `styles/tokens.css`.
 v1.6.0 → v1.6.1 is a chain, and v1.6 merges after v1.5.3 (§2.6).
 
-- [ ] **v1.6.0 — Theme editor** ★ (O1, R5). The first new-app UI that saves, overwrites and deletes entries in the
+- [x] **v1.6.0 — Theme editor** ★ (O1, R5). The first new-app UI that saves, overwrites and deletes entries in the
   shared `hw.mp_custom_themes_v1` while `/v1/` tabs may be open, so it gets the Opus review and the data safety and
   classic coexistence dimension. The classic e2e cases below are acceptance criteria.
-  - **Status (2026-12-24 07:47 UTC):** reviewed on `v1.6.0-themes`: no blocker or major; six verified minors (a theme name with a line break, a long name widening the editor, blocked buttons that look enabled, a preview after close, three test gaps) go into Finalize, now running (stamp 1.6.0).
   - All 11 variables, the particle color, the opacity slider, the shadow-direction picker (the math from
     `shadowPicker.js`) and the shadow color. The shadow is saved in the theme's top-level `shadow` field (B12, §4.7).
   - Live preview; Save as custom (✦ tiles, deleted with Undo); Reset.
@@ -3537,6 +3539,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B36 | **New (v1.1.3):** in classic 1.1, a decode or raster that passes its 10 s deadline goes on, and a later draw starts another decode of the same file while it runs (two at once, when memory is shortest) | v1.1.4 |
 | B37 | **New (v1.2.0's planning):** in classic 1.1, a link that shows its URL shows the URL's format and C1 control characters as typed (bidi controls, zero-width characters, U+0085), so `https://x.com/` + U+202E + `fdp.exe` reads as `…/exe.pdf` while it leads elsewhere | v1.2.0 (the new app); classic: not planned (the owner, 2026-12-14) |
 | B38 | **New (v1.4.3's planning):** the Undo of a delete (single Delete, Clear completed, Clear past) puts an item back at the end of the list when the item next to it has no id or is `null` | v1.4.3 |
+| B39 | **New (v1.6.0's planning):** the new app's Data import stores a theme that has no `vars` as it is, and classic 1.1 then throws at every load, so the custom theme tiles and the theme editor of `/v1/` are gone | v1.6.0 (the owner is told) |
 
 ## 11. Out of scope
 

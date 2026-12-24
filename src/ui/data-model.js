@@ -314,7 +314,7 @@ export function reasonText(reason, detail = {}, action = 'generic') {
     case 'not-json':
     case 'unknown-format': return "This file isn't an export of Master Procrastinator.";
     case 'mp-backup': return 'This is an internal backup file. In Settings › Data, export a backup to get a file you can import.';
-    case 'mp-theme': return 'This is a theme file. Theme import arrives in version 1.6; until then, use the classic version.';
+    case 'mp-theme': return 'This is a theme file. Import it in Settings › Appearance.';
     case 'raw-export': return DATA_WORDS.importRaw;
     case 'newer-version': return 'This file was exported by a newer version of the app. Reload to update, then try again.';
     case 'unreadable-file': {

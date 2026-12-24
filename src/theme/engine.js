@@ -8,6 +8,11 @@
 // values reach the page only after `themeView` has validated them, and only through CSSOM (`style.setProperty`), never a style string.
 // No storage API is named here (the adapter is passed in); no color literal (presets.js holds them); a caller's mistake is a TypeError that
 // names the function and the argument, never a value.
+//
+// The preview (v1.6.0): `preview(values)` paints the theme editor's draft over the current theme, stored nowhere, and `preview(null)` ends it.
+// The draft is validated as a stored custom theme is. One place paints (`paint`): the preview while there is one, else the current theme.
+// `current()`, `themes()`, a pick's settings patch and 🌗's target never see it; `pick` and `toggle` end it before they apply. A preview that is
+// set, changed or ended repaints with the same frozen `current()` object; only a refresh or a pick makes a new one.
 
 import { KEYS, patchSettings, readVerdict, settingsView } from '../core/schema.js';
 import { THEME_VARS, isThemeColor, themeView } from '../core/themeschema.js';
@@ -23,6 +28,8 @@ export const UNTITLED_THEME = 'Untitled theme';
 const MIDNIGHT = presetById(DEFAULT_DARK);
 const SOFT_LIGHT = presetById(DEFAULT_LIGHT);
 const SWATCH_VARS = Object.freeze(['--bg', '--surface', '--primary', '--accent']);
+/** The id of the theme a preview paints; it is never listed, stored or picked. */
+const PREVIEW_ID = 'preview';
 const THEME_KEYS = Object.freeze([KEYS.activeTheme, KEYS.themes, KEYS.settings]);
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -209,6 +216,17 @@ export function swatchesOf(theme) {
   return SWATCH_VARS.map((name) => (Object.hasOwn(theme.vars, name) ? theme.vars[name] : base.vars[name]));
 }
 
+// ---------- The preview ----------
+
+/** The theme a preview paints: the draft's values, validated and completed as a stored custom theme's are (`customThemesOf`). */
+function previewThemeOf(values) {
+  if (!isObject(values) || !isObject(values.vars) || !isObject(values.particles) || (values.shadow !== null && typeof values.shadow !== 'string')) {
+    throw typeError('preview', 'values must be null or { vars, particles, shadow }');
+  }
+  const { vars, particles, shadow } = values;
+  return customThemesOf([{ id: PREVIEW_ID, vars, particles, shadow }])[0];
+}
+
 // ---------- The engine ----------
 
 const throwLater = (err) => setTimeout(() => { throw err; });
@@ -240,19 +258,34 @@ export function createThemeEngine(doc) {
   let store = null;
   let customs = Object.freeze([]);
   let cur = Object.freeze({ theme: MIDNIGHT, source: 'default' });
+  let previewed = null;
   let inflight = 0;
   const listeners = new Set();
 
-  function setCurrent(next) {
-    cur = Object.freeze({ theme: next.theme, source: next.source });
-    applyTheme(doc, cur.theme);
+  /** The one place that paints: the preview while there is one, else the current theme; then the listeners, with both. */
+  function paint() {
+    const shown = previewed ?? cur.theme;
+    applyTheme(doc, shown);
     for (const fn of [...listeners]) {
       try {
-        fn(cur);
+        fn(cur, shown);
       } catch (err) {
         throwLater(err);
       }
     }
+  }
+
+  function setCurrent(next) {
+    cur = Object.freeze({ theme: next.theme, source: next.source });
+    paint();
+  }
+
+  /** Paint `values` (`{ vars, particles, shadow }`) over the current theme, or end the preview (`null`). Reads and writes no storage. */
+  function preview(values) {
+    const next = values === null ? null : previewThemeOf(values);
+    if (next === null && previewed === null) return;
+    previewed = next;
+    paint();
   }
 
   /**
@@ -317,6 +350,7 @@ export function createThemeEngine(doc) {
 
   function applyPick(target) {
     const patch = recordPatch({ current: cur, target });
+    previewed = null;
     setCurrent({ theme: target, source: 'page' });
     if (store === null) return Promise.resolve(Object.freeze({ status: 'page-only' }));
     return save(target, patch);
@@ -339,6 +373,10 @@ export function createThemeEngine(doc) {
     return applyPick(toggleTarget({ current: cur, settings, customs: listed }));
   }
 
+  /**
+   * `fn(cur, shown)` after every paint: `cur` is `current()`, `shown` the theme on the page (the preview's while there is one). A listener
+   * never calls `preview`, `pick` or `refresh`: the listeners after it would end with the older colors.
+   */
   function onApply(fn) {
     if (typeof fn !== 'function') throw typeError('onApply', 'fn must be a function');
     listeners.add(fn);
@@ -352,6 +390,8 @@ export function createThemeEngine(doc) {
     themes: () => Object.freeze({ presets: PRESETS, customs }),
     pick,
     toggle,
+    preview,
+    previewing: () => previewed !== null,
     onApply,
     refresh,
   });

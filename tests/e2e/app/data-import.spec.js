@@ -220,7 +220,7 @@ test('I3. a file that is not an export is refused with its sentence: no dialog, 
   const records = await realRecordIds(page);
   const cases = [
     [jsonFile('notes.json', 'this is not json'), "This file isn't an export of Master Procrastinator."],
-    [jsonFile('theme.json', JSON.stringify({ type: 'mp-theme', theme: {} })), 'This is a theme file. Theme import arrives in version 1.6; until then, use the classic version.'],
+    [jsonFile('theme.json', JSON.stringify({ type: 'mp-theme', theme: {} })), 'This is a theme file. Import it in Settings › Appearance.'],
     [jsonFile('raw.json', JSON.stringify({ rawExport: 1, keys: { 'hw.tasks': '[' } })), "This is a raw data export. It can't be imported; it holds data the app couldn't read."],
     [jsonFile('future.json', JSON.stringify({ format: 'master-procrastinator', version: 99, tasks: [] })), 'This file was exported by a newer version of the app. Reload to update, then try again.'],
     [jsonFile('backup.json', JSON.stringify({ format: 'mp-backup', version: 1, keys: {} })), 'This is an internal backup file. In Settings › Data, export a backup to get a file you can import.'],

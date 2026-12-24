@@ -341,21 +341,29 @@ describe('cleanImportedTheme', () => {
     // Changes on purpose in v1.2.5 fix loop 1 (FX5-5): an empty or blank name (classic stores neither: `||` and `trim() ||`) is replaced too.
     for (const blank of ['', ' ', '   ', '\t\n']) assert.equal(cleanImportedTheme({ id: 'a', name: blank }).name, 'Imported theme', JSON.stringify(blank));
     assert.equal(cleanImportedTheme({ id: 'a', name: ' x ' }).name, ' x ', 'a name with a visible character is kept as it is');
-    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', z: 1, name: 5, y: 2 })), ['id', 'z', 'name', 'y', 'isPreset']);
+    // Changes on purpose in v1.6.0 (B39): a theme without `vars` gets an empty one as its last key.
+    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', z: 1, name: 5, y: 2 })), ['id', 'z', 'name', 'y', 'isPreset', 'vars']);
     const absent = cleanImportedTheme({ id: 'a', z: 1 });
-    assert.deepEqual(Object.keys(absent), ['id', 'z', 'name', 'isPreset']);
+    assert.deepEqual(Object.keys(absent), ['id', 'z', 'name', 'isPreset', 'vars']);
     assert.equal(absent.name, 'Imported theme');
   });
 
   test('isPreset is false in place, or appended', () => {
-    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', isPreset: true, name: 'n', q: 1 })), ['id', 'isPreset', 'name', 'q']);
+    // Changes on purpose in v1.6.0 (B39): the empty `vars` of a theme that had none is the last key.
+    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', isPreset: true, name: 'n', q: 1 })), ['id', 'isPreset', 'name', 'q', 'vars']);
     for (const isPreset of [true, 'yes', 1, null]) assert.equal(cleanImportedTheme({ id: 'a', isPreset }).isPreset, false);
     assert.equal(cleanImportedTheme({ id: 'a' }).isPreset, false);
   });
 
-  test('vars that is not an object becomes {}; an absent vars stays absent', () => {
+  // Changes on purpose in v1.6.0 (B39): an absent vars was left absent, and classic throws at every load over such a theme.
+  test('vars that is not an object becomes {}; an absent vars becomes {} as the last key (B39)', () => {
     for (const vars of ['x', null, [], 5]) assert.deepEqual(cleanImportedTheme({ id: 'a', vars }).vars, {}, JSON.stringify(vars));
-    assert.equal(Object.hasOwn(cleanImportedTheme({ id: 'a' }), 'vars'), false);
+    assert.deepEqual(cleanImportedTheme({ id: 'a' }).vars, {});
+    // after the other appended keys, whether `name` and `isPreset` were there or not
+    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', z: 1 })), ['id', 'z', 'name', 'isPreset', 'vars']);
+    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', isPreset: true, name: 'n', q: 1 })), ['id', 'isPreset', 'name', 'q', 'vars']);
+    // a vars that is there keeps its place
+    assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', vars: 5, name: 'n' })), ['id', 'vars', 'name', 'isPreset']);
   });
 
   test('null without a string id of 1 to 200 characters, or when raw is not an object', () => {

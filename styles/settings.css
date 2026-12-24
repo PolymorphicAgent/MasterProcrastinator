@@ -174,6 +174,14 @@ h3.sec-title {
   min-width: 0;
 }
 
+/* A custom theme's tile and its × (v1.6.0): the wrapper takes the grid cell in place of task.css' inline-flex and lets the tile fill it. The × and its
+   states are task.css' `.tx`: 8 px past the tile's corner, so inside the grid's 10px gap. */
+.theme-tw {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
 /* A custom theme's name is any string: one long word wraps inside the tile and never widens it. */
 .theme-tile b {
   min-width: 0;
@@ -234,6 +242,192 @@ h3.sec-title {
   font-size: 11px;
   border: 1px solid var(--accent);
   color: var(--accent);
+}
+
+/* The theme editor (v1.6.0, item 9; F3's `.editor`, `.egrp`, `.ecol`, `.pv`; ui/settings/theme-editor.js). The boxes go side by side where 200 px fit, so
+   one column at 320 px, and nothing in it has a width the panel can't hold: the one grid column takes no width from its content, so a theme's name (any
+   string, one long word too) wraps in the hint lines. A blocked Save or Import looks disabled. The color inputs are task.css'. */
+.theme-editor,
+.theme-name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.theme-editor .hint-line {
+  overflow-wrap: anywhere;
+}
+
+.theme-editor button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+.egroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+
+.egrp {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--surface-2) 50%, transparent);
+}
+
+.egrp h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Effects takes a row of its own, its particle and shadow columns side by side where they fit. */
+.egrp.fx {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  column-gap: 18px;
+}
+
+.egrp.fx > h4 {
+  grid-column: 1 / -1;
+}
+
+.fxcol {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+}
+
+/* The slider takes its column's width. */
+.fxcol > .sl {
+  justify-self: stretch;
+}
+
+.ecol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.ecol input[type="color"] {
+  flex: none;
+}
+
+/* F3's sample card, inert: the page's theme on a small piece of the page. */
+.pv {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pvc {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+  font-size: 13px;
+}
+
+.pvc small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pvc a {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.theme-name {
+  gap: 6px;
+}
+
+.theme-name input {
+  max-width: 260px;
+}
+
+/* The theme editor's shadow direction picker (v1.6.0, item 7; ui/settings/shadow-picker.js). A departure from F3 for contrast: the line, the arrowhead
+   and the center are --text and the circle's edge is --muted (F3's --primary is 2.32:1 on --surface in Midnight, its --border edge at most 1.71:1 in
+   nine presets). The dot stays --accent. The focus ring is base.css'. */
+.shadow-picker {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+  font-size: 13px;
+}
+
+/* The circle alone takes a finger's swipe: beside it, the panel still scrolls. */
+.shp-svg {
+  width: 140px;
+  height: 140px;
+  touch-action: none;
+  cursor: crosshair;
+  border-radius: 50%;
+}
+
+.shp-circle {
+  fill: var(--surface);
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+
+.shp-center,
+.shp-arrow {
+  fill: var(--text);
+}
+
+.shp-line {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.shp-dot {
+  fill: var(--accent);
+  cursor: grab;
+}
+
+.shp-value {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The words again, for a screen reader after an arrow key: visually hidden, still in the accessibility tree (the shell's .app-status rule). */
+.shp-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* About. */
@@ -375,7 +569,8 @@ h3.sec-title {
   }
 }
 
-/* Forced colors: the swatches keep their colors, and the selected tab stays marked where the tint is forced away and every transparent border is repainted. */
+/* Forced colors: the swatches keep their colors, and the selected tab stays marked where the tint is forced away and every transparent border is repainted.
+   The shadow picker's svg is not forced by itself, so it names system colors. */
 @media (forced-colors: active) {
   .sw4 {
     forced-color-adjust: none;
@@ -387,6 +582,33 @@ h3.sec-title {
 
   .stabs [role="tab"][aria-selected="true"] {
     border-left-color: Highlight;
+  }
+
+  .shp-circle {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .shp-line {
+    stroke: CanvasText;
+  }
+
+  .shp-center,
+  .shp-arrow {
+    fill: CanvasText;
+  }
+
+  .shp-dot {
+    fill: Highlight;
+  }
+
+  .shp-svg:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .theme-editor button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
   }
 }
 

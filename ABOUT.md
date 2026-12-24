@@ -39,9 +39,11 @@ To keep opening the classic version in this browser, turn on **Always open class
 - It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.
 
 ## Themes
-- Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and the custom themes you made in the classic version.
+- Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and your own custom themes, made here or in the classic version.
 - **🌗** switches between the last light theme and the last dark theme you used.
-- To make or change a custom theme, use the classic version for now. Editing arrives in version 1.6.
+- The **Theme editor** under the themes changes the colors, the particle color and opacity, and the shadow of the theme you picked, and shows every change on the whole page. Only **Save as custom theme** keeps it: **Reset**, or closing Settings, takes it back.
+- **×** on a custom theme (or the **Delete** key) removes it, with Undo. **Export theme** saves a theme as a file, and **Import theme…** adds one.
+- A theme saved here works in the classic version too. Its shadow shows only in the new version.
 
 ## Background particles
 - The particle field behind the page is the classic one. Turn it on or off and set how many particles it draws in **Settings ⚙️ › Appearance**.

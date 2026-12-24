@@ -1,4 +1,4 @@
-// The particle background and Settings > Appearance > Background particles (v1.3.4, the brief's item 11, Q1 to Q14). Real-mode tests go to the root (`REAL_URL`)
+// The particle background and Settings > Appearance > Background particles (v1.3.4, the brief's item 11, Q1 to Q14; v1.6.0, Q15). Real-mode tests go to the root (`REAL_URL`)
 // on seeded profiles. Q11 (the preview's own particles) retired at the switch-over (v1.3.9, item 19: no page opens the preview). This spec keeps WebGL (software, SwiftShader) except where a test says it
 // runs without; the other app specs run without it (tests/unit/app-webgl.test.js). Every test calls `guard()` once, with no allowance: a console
 // error, a page error, a CSP violation or a request to another origin fails it.
@@ -29,6 +29,7 @@
 //   Q12  the `context === null` check dropped (`makeRenderer(canvas, null)` runs, three logs its own error, the reason is 'renderer')
 //   Q13  no `try` around `makeRenderer` (a page error, and the boot is `failed`)
 //   Q14  `.sl` without its inline padding (the panel scrolls sideways at the 1,000,000 bubble); the forced-colors block dropped
+//   Q15  control.js giving the field the current theme's particles, not the shown one's (the editor's color never reaches it)
 
 import { guard } from '../../helpers/guard.js';
 import { test, expect } from '@playwright/test';
@@ -103,15 +104,15 @@ async function shown(dialog) {
     amount: Number(await c.amount.inputValue()),
     amountMax: Number(await c.amount.getAttribute('max')),
     valuetext: await c.amount.getAttribute('aria-valuetext'),
-    bubble: await dialog.locator('.slv').textContent(),
-    slinfo: await dialog.locator('.slinfo span').nth(1).textContent(),
+    bubble: await dialog.locator('.particle-settings .slv').textContent(),
+    slinfo: await dialog.locator('.particle-settings .slinfo span').nth(1).textContent(),
     max: Number(await c.max.inputValue()),
   };
 }
 
 /** The bubble's centre against F3's formula at the range's box, in px: how far apart, for a value of the range. */
 function bubbleOffset(dialog) {
-  return dialog.locator('.slw').evaluate((slw) => {
+  return dialog.locator('.particle-settings .slw').evaluate((slw) => {
     const range = slw.querySelector('input[type="range"]');
     const bubble = slw.querySelector('.slv');
     const min = Number(range.min);
@@ -288,7 +289,7 @@ test('Q4. Amount: the bubble, the range and the field follow, the store holds th
   await pick(page, 'points').toBe(5000);
   const dialog = await openAppearance(page);
   const c = particleControls(dialog);
-  const bubble = dialog.locator('.slv');
+  const bubble = dialog.locator('.particle-settings .slv');
 
   await c.amount.fill('2500');
   await expect(bubble).toHaveText('2,500');
@@ -386,7 +387,7 @@ test('Q4c. a drag out and back to the start value, released there: the page show
   // the page goes back to the stored (seeded) value: the range, the bubble, the field and the state agree, and nothing is left unsaved
   await pick(page, 'source').toBe('stored');
   await expect(c.amount).toHaveValue(String(startValue));
-  await expect(dialog.locator('.slv')).toHaveText('5,000');
+  await expect(dialog.locator('.particle-settings .slv')).toHaveText('5,000');
   await pick(page, 'points').toBe(startValue);
   expect(await particlesState(page)).toMatchObject({ count: startValue, source: 'stored' });
   await page.waitForTimeout(500); // a negative check: no late live apply and no late toast
@@ -411,7 +412,7 @@ test('Q5. Max: it clamps Amount, a raise keeps it, a bad entry puts the field ba
   await expect(c.max).toHaveValue('3000');
   await expect(c.amount).toHaveValue('3000');
   await expect(c.amount).toHaveAttribute('max', '3000');
-  await expect(dialog.locator('.slinfo span').nth(1)).toHaveText('3,000');
+  await expect(dialog.locator('.particle-settings .slinfo span').nth(1)).toHaveText('3,000');
   await expect.poll(stored).toBe('{"on":true,"count":3000,"max":3000}');
 
   await c.max.fill('20000');
@@ -419,7 +420,7 @@ test('Q5. Max: it clamps Amount, a raise keeps it, a bad entry puts the field ba
   await expect(c.max).toHaveValue('20000');
   await expect(c.amount).toHaveValue('3000');
   await expect(c.amount).toHaveAttribute('max', '20000');
-  await expect(dialog.locator('.slinfo span').nth(1)).toHaveText('20,000');
+  await expect(dialog.locator('.particle-settings .slinfo span').nth(1)).toHaveText('20,000');
   await expect.poll(stored).toBe('{"on":true,"count":3000,"max":20000}');
 
   const writes = (await writesOf(page)).settings.length;
@@ -736,12 +737,12 @@ for (const width of [1440, 390]) {
 
     for (const amount of ['1000000', '0']) {
       await c.amount.fill(amount);
-      await expect(dialog.locator('.slv')).toHaveText(Number(amount).toLocaleString('en-US'));
+      await expect(dialog.locator('.particle-settings .slv')).toHaveText(Number(amount).toLocaleString('en-US'));
       await dialog.locator('.particle-settings').scrollIntoViewIfNeeded();
       const m = await panel.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
       expect(m.scroll, `the panel's scrollWidth at Amount ${amount}`).toBe(m.client);
       const pb = await panel.boundingBox();
-      const bb = await dialog.locator('.slv').boundingBox();
+      const bb = await dialog.locator('.particle-settings .slv').boundingBox();
       expect(bb.x, `the bubble's left edge at ${amount}`).toBeGreaterThanOrEqual(pb.x);
       expect(bb.x + bb.width, `the bubble's right edge at ${amount}`).toBeLessThanOrEqual(pb.x + pb.width);
     }
@@ -757,4 +758,35 @@ test('Q14c. forced colors: the switch and the slider are native again', async ({
   for (const control of [c.toggle, c.amount]) {
     expect(await control.evaluate((el) => getComputedStyle(el).appearance)).toBe('auto');
   }
+});
+
+// ----- Q15 -----
+
+test('Q15. the theme editor\'s particle color and opacity reach the field live and leave with Esc, nothing written', async ({ page }, testInfo) => {
+  await openReal(page);
+  const first = await particlesState(page);
+  if (!first.available) {
+    expect(isEngineWithoutGuarantee(testInfo), 'Chromium has software WebGL here: the field must be available').toBe(true);
+    untestable(testInfo, NO_WEBGL_ENGINE(testInfo.project.name));
+    return;
+  }
+  await lightField(page); // the frames are cheap: the colors are what is checked
+  await pick(page, 'colors').toEqual(MIDNIGHT);
+  const dialog = await openAppearance(page);
+
+  await dialog.getByRole('textbox', { name: 'Particle color', exact: true }).fill('#00ff00');
+  await pick(page, 'colors').toEqual({ h: 120, s: 1, l: 0.5, opacity: 0.22 });
+  await dialog.getByRole('slider', { name: 'Particle opacity', exact: true }).fill('60');
+  await pick(page, 'colors').toEqual({ h: 120, s: 1, l: 0.5, opacity: 0.6 });
+  expect((await particlesState(page)).material.opacity, 'the live material, not only the value').toBe(0.6);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await pick(page, 'colors').toEqual(MIDNIGHT);
+  expect((await particlesState(page)).material.opacity).toBe(MIDNIGHT.opacity);
+  expect(await storedSettings(page)).toBeNull();
+  const w = await writesOf(page);
+  expect(w.settings).toEqual([]);
+  expect(w.classic).toEqual([]);
+  expect(await readLocal(page, ['hw.mp_custom_themes_v1', 'hw.mp_active_theme_v1'])).toEqual({});
 });

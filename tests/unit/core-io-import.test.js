@@ -664,6 +664,21 @@ describe('markers keep the local files (item 11)', () => {
 describe('themes, tiles, defaults and settings (item 12 through the apply)', () => {
   const bothSides = () => world({ ...CE_LOCAL, 'hw.mp_custom_themes_v1': JSON.stringify(THEMES.local['hw.mp_custom_themes_v1']), 'hw.mp_active_theme_v1': THEMES.local['hw.mp_active_theme_v1'] }, CE_IDS);
 
+  // (v1.6.0, B39) classic reads `theme.vars['--bg']` of every stored theme at each load, so an import stores no theme without `vars`.
+  test('a theme that has no vars is stored with an empty vars (B39); the same file again is unchanged', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const text = v2Text({ tasks: [], themes: [{ id: 'custom_novars', name: 'No colors' }] });
+    const first = await run(a, text, { mode: 'merge', themes: true });
+    assert.equal(first.r.status, 'written', JSON.stringify(first.r));
+    assert.deepEqual(readJSON(w, 'hw.mp_custom_themes_v1'), [{ id: 'custom_novars', name: 'No colors', isPreset: false, vars: {} }]);
+    const stored = w.read('hw.mp_custom_themes_v1');
+    const second = await run(a, text, { mode: 'merge', themes: true });
+    assert.deepEqual(second.p.preview.groups.themes, { inFile: true, state: 'ok', added: 0, copies: 0, unchanged: 1, invalid: 0 });
+    assert.equal(w.read('hw.mp_custom_themes_v1'), stored);
+  });
+
   test('v2-export-v2.json merged into the themes of v2-themes and the tiles of v2-classic-edited: the theme copies, the unchanged one skipped, tiles unioned', async () => {
     const w = bothSides();
     const a = boot(w);

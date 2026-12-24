@@ -1,6 +1,7 @@
 // src/fx/control.js (v1.3.4, item 5; roadmap sections 4.5 and 5): the page's one particle controller. It reads the particle values (the
 // stored fields of `mp.settings`' `particles`, the rest seeded from classic's three keys, `particlesOf`), drives the field with them, follows
-// another tab's and classic's changes and the active theme's particle colours, and stores a user's change through the store.
+// another tab's and classic's changes and the shown theme's particle colours (the active one's, or a preview's), and stores a user's change
+// through the store.
 //
 // It never writes at creation, at a refresh or on an event: only `change` with `save` on writes, and only through `store.mutateKey` (so
 // `mp.settings` keeps its one writer, store.js, and its read-modify-write; the classic keys are read inside the apply, in the store's
@@ -155,7 +156,7 @@ export function createParticleControl(options) {
 
   field.colors(theme.current().theme.particles);
   refresh();
-  theme.onApply((cur) => field.colors(cur.theme.particles));
+  theme.onApply((cur, shown) => field.colors(shown.particles));
   local.onChange((e) => {
     const key = e === null || typeof e !== 'object' ? undefined : e.key;
     if (key !== null && key !== undefined && !FOLLOWED_KEYS.includes(key)) return;

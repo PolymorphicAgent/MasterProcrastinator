@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`): every preset in thirty-six scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-six PNGs per preset per project: 1080), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`): every preset in thirty-eight scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-eight PNGs per preset per project: 1140), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -11,9 +11,14 @@
 // every scene but the calendar's (`rail-week` among them) shows cards, whose pictures (`imagesSettled`) are in before
 // the shot.
 //
-// The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
-// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
+// The first test (`... in the shell and Settings scenes`) has nine scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
+// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `theme-editor` and `theme-effects` (v1.6.0, below), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
 // profile with no seen keys), `whatsnew` (`mp.welcomed` and `mp.lastSeenVersion` at `.9` of the noted minor before the stamp's: the stamp's own notes alone; v1.5.0 derives it) and `about` (an empty profile that holds only the active key).
+//
+// **The theme editor** (v1.6.0). `theme-editor` seeds its own themes key (`MATRIX_THEME`, a custom theme with fixed values and a shadow; the preset under test stays active), focuses that theme's tile by the
+// keyboard, so its × shows at every width, and asserts the ×, the three color groups in view and both theme keys unchanged. `theme-effects` (the plain seed) is Appearance scrolled to Effects, with the sample card
+// and the buttons, the themes key still absent. The editor is longer than the panel, so these two take a window 1500 px high and let the panel grow (`seedThemeScene`, `letPanelGrow`): they are not what a user sees
+// on one screen. What changes by design in v1.6.0 and is for Finalize's look review: `settings-appearance` (the theme editor under the tiles, in place of the note) and `settings-particles` (the editor above it).
 // The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), v1.5.2's `move-date` (the same card, ⋯ › Move to date…, the date
 // emptied and Move pressed: the error under the field), `search` (`v2-classic-edited`, the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and
 // `drag-cards` (`v1-classic-shared-files` with `hw.sort` absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up). v1.3.5's
@@ -99,6 +104,7 @@ import { NOTES_MINORS, compareMinors, minorOf } from '../../../src/core/whatsnew
 import { WORDS } from '../../../src/ui/list-model.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
+import { THEME_WORDS } from '../../../src/ui/settings/theme-model.js';
 import { EDGE } from '../../../src/ui/pointer-drag.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
@@ -110,6 +116,7 @@ import {
 guard();
 
 const ACTIVE = 'hw.mp_active_theme_v1';
+const THEMES = 'hw.mp_custom_themes_v1';
 const NOW = new Date(2026, 11, 19, 10, 0, 0); // the fixed clock of every scene that runs the app
 
 const dialogNamed = (page, name) => page.getByRole('dialog', { name, exact: true });
@@ -172,6 +179,33 @@ function seenBeforeThisMinor() {
   return `${NOTES_MINORS.filter((m) => compareMinors(m, current) < 0).at(-1)}.9`;
 }
 
+/** The custom theme of `theme-editor` (v1.6.0): fixed values and a shadow, in classic's shape. The preset under test stays the active one. */
+const MATRIX_THEME = {
+  id: 'custom_matrix', name: 'Harbor', description: 'Custom theme', isPreset: false,
+  vars: {
+    '--bg': '#0a1a2a', '--text': '#e0f0ff', '--surface': '#12283d', '--surface-2': '#1a3a57', '--link': '#7cc4ff', '--muted': '#8fa8bf',
+    '--primary': '#1e88e5', '--primary-500': '#42a5f5', '--accent': '#26c6da', '--ring': '#1e88e5', '--border': '#2c4a66',
+  },
+  particles: { h: 190, s: 0.8, l: 0.6, opacity: 0.4 },
+  shadow: '2px 4px 14px #00000044',
+};
+const MATRIX_THEMES = JSON.stringify([MATRIX_THEME]);
+
+/**
+ * The theme editor is longer than the Settings panel (`min(520px, 70dvh)`), and a page shot can't show more of a dialog than it shows. So the two theme scenes take
+ * a window `THEME_HEIGHT` high (the width is the project's, set before the page loads) and `letPanelGrow` gives the panel the dialog's `92dvh`; `finish` puts
+ * the project's window back.
+ */
+const THEME_HEIGHT = 1500;
+let projectSize = null;
+async function seedThemeScene(page, local) {
+  projectSize = page.viewportSize();
+  await page.setViewportSize({ width: projectSize.width, height: THEME_HEIGHT });
+  await seedApp(page, 'v1-classic-shared-files', { local });
+}
+const letPanelGrow = (dialog) => dialog.locator('.settings-wrap').evaluate((el) => { el.style.height = '100dvh'; });
+const projectWindow = (page) => page.setViewportSize(projectSize);
+
 /** The scenes: `seedIt(page, id)` seeds a fresh profile with `id` active, `reach(page, id)` brings the page to the scene and asserts it got there. */
 const SCENES = [
   {
@@ -201,6 +235,55 @@ const SCENES = [
       await section.scrollIntoViewIfNeeded();
       await expect(section).toBeVisible();
       await expect(dialog.getByRole('switch', { name: 'Particles', exact: true })).toBeVisible();
+    },
+  },
+  {
+    // v1.6.0: the custom tile with its × (focused by the keyboard, so it shows at every width) and the color groups under it
+    name: 'theme-editor',
+    seedIt: (page, id) => seedThemeScene(page, { [ACTIVE]: id, [THEMES]: MATRIX_THEMES }),
+    finish: projectWindow,
+    reach: async (page, id) => {
+      const dialog = await openSettingsTab(page, 'Appearance');
+      await letPanelGrow(dialog);
+      const tile = dialog.locator(`.theme-tile[data-theme-id="${MATRIX_THEME.id}"]`);
+      await expect(tile).toHaveAttribute('aria-pressed', 'false');
+      await expect(dialog.locator(`.theme-tile[data-theme-id="${id}"]`)).toHaveAttribute('aria-pressed', 'true');
+      await page.mouse.move(2, 2); // no tile is hovered
+      await page.keyboard.press('Shift'); // the last input is the keyboard, so the focus ring (:focus-visible) shows
+      await tile.focus();
+      await expect(tile).toBeFocused();
+      expect(await tile.evaluate((el) => el.matches(':focus-visible')), 'the tile was focused by the keyboard').toBe(true);
+      // the tile at the top of the panel, with room for the × that sticks out of its corner
+      await tile.evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        el.closest('.spanel').scrollBy(0, -16);
+      });
+      const cross = dialog.getByRole('button', { name: THEME_WORDS.remove(MATRIX_THEME.name), exact: true });
+      await expect(cross).toBeVisible();
+      await expect(cross).toBeInViewport({ ratio: 1 });
+      for (const group of ['Surfaces', 'Text', 'Brand']) {
+        await expect(dialog.getByRole('group', { name: group, exact: true }), `the ${group} group is in view`).toBeInViewport({ ratio: 1 });
+      }
+      expect(await readLocal(page, [THEMES, ACTIVE]), 'nothing was written').toEqual({ [THEMES]: MATRIX_THEMES, [ACTIVE]: id });
+    },
+  },
+  {
+    // v1.6.0: Effects, the sample card and the editor's buttons
+    name: 'theme-effects',
+    seedIt: (page, id) => seedThemeScene(page, { [ACTIVE]: id }),
+    finish: projectWindow,
+    reach: async (page, id) => {
+      const dialog = await openSettingsTab(page, 'Appearance');
+      await letPanelGrow(dialog);
+      const effects = dialog.getByRole('group', { name: THEME_WORDS.effects, exact: true });
+      await effects.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      for (const [what, shown] of [
+        ['Effects', effects], ['the sample card', dialog.locator('.theme-editor .pv')],
+        ['Save', dialog.getByRole('button', { name: THEME_WORDS.save, exact: true })],
+        ['Export', dialog.getByRole('button', { name: THEME_WORDS.exportTheme, exact: true })],
+      ]) await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
+      await page.mouse.move(2, 2);
+      expect(await readLocal(page, [THEMES, ACTIVE]), 'nothing was written').toEqual({ [ACTIVE]: id });
     },
   },
   {
@@ -1000,8 +1083,8 @@ async function appScene(page, testInfo, id, scene) {
 
 for (const id of PRESET_THEME_IDS) {
   test(`the ${id} preset in the shell and Settings scenes @matrix`, async ({ page }, testInfo) => {
-    // seven scenes of one load each, by design: this is the matrix's budget, not a slow assertion
-    test.setTimeout(170_000);
+    // nine scenes of one load each, by design: this is the matrix's budget, not a slow assertion
+    test.setTimeout(220_000);
     await prepare(page);
     for (const scene of SCENES) await appScene(page, testInfo, id, scene);
   });

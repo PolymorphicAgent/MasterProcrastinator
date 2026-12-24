@@ -251,7 +251,7 @@ describe('every result has a sentence, read from the sources of io.js and store.
     assert.equal(reasonText('not-json'), "This file isn't an export of Master Procrastinator.");
     assert.equal(reasonText('unknown-format'), "This file isn't an export of Master Procrastinator.");
     assert.equal(reasonText('mp-backup'), 'This is an internal backup file. In Settings › Data, export a backup to get a file you can import.');
-    assert.equal(reasonText('mp-theme'), 'This is a theme file. Theme import arrives in version 1.6; until then, use the classic version.');
+    assert.equal(reasonText('mp-theme'), 'This is a theme file. Import it in Settings › Appearance.');
     assert.equal(reasonText('raw-export'), "This is a raw data export. It can't be imported; it holds data the app couldn't read.");
     assert.equal(reasonText('newer-version'), 'This file was exported by a newer version of the app. Reload to update, then try again.');
     assert.equal(reasonText('unreadable-file', { at: [2, 4] }, 'import'), "Some tasks in this file can't be read (items 3, 5), so nothing was imported.");
