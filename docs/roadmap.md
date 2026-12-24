@@ -2703,6 +2703,7 @@ v1.7.0 → v1.7.3 merge in order. All four are ★: v1.7.0 because it pauses the
 because a service-worker bug can strand tabs on a broken build, and v1.7.3 because it deletes files.
 
 - [ ] **v1.7.0 — Update check, manifest and images** ★ (O17–O20, R6, S6; data-safety dimension)
+  - **Status (2026-12-24 14:26 UTC):** planning (maps, Opus brief, three lenses).
   - `version.json` (replacing `latest.json`, which is deleted) is checked every 20 minutes and on focus.
   - It prompts "A new version is available — Reload" whenever the deployed `build` differs from the running one, never by
     comparing versions. A rollback therefore reaches open tabs too (§2.9).
