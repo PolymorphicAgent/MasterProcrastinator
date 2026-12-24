@@ -103,15 +103,15 @@ async function shown(dialog) {
     amount: Number(await c.amount.inputValue()),
     amountMax: Number(await c.amount.getAttribute('max')),
     valuetext: await c.amount.getAttribute('aria-valuetext'),
-    bubble: await dialog.locator('.slv').textContent(),
-    slinfo: await dialog.locator('.slinfo span').nth(1).textContent(),
+    bubble: await dialog.locator('.particle-settings .slv').textContent(),
+    slinfo: await dialog.locator('.particle-settings .slinfo span').nth(1).textContent(),
     max: Number(await c.max.inputValue()),
   };
 }
 
 /** The bubble's centre against F3's formula at the range's box, in px: how far apart, for a value of the range. */
 function bubbleOffset(dialog) {
-  return dialog.locator('.slw').evaluate((slw) => {
+  return dialog.locator('.particle-settings .slw').evaluate((slw) => {
     const range = slw.querySelector('input[type="range"]');
     const bubble = slw.querySelector('.slv');
     const min = Number(range.min);
@@ -288,7 +288,7 @@ test('Q4. Amount: the bubble, the range and the field follow, the store holds th
   await pick(page, 'points').toBe(5000);
   const dialog = await openAppearance(page);
   const c = particleControls(dialog);
-  const bubble = dialog.locator('.slv');
+  const bubble = dialog.locator('.particle-settings .slv');
 
   await c.amount.fill('2500');
   await expect(bubble).toHaveText('2,500');
@@ -386,7 +386,7 @@ test('Q4c. a drag out and back to the start value, released there: the page show
   // the page goes back to the stored (seeded) value: the range, the bubble, the field and the state agree, and nothing is left unsaved
   await pick(page, 'source').toBe('stored');
   await expect(c.amount).toHaveValue(String(startValue));
-  await expect(dialog.locator('.slv')).toHaveText('5,000');
+  await expect(dialog.locator('.particle-settings .slv')).toHaveText('5,000');
   await pick(page, 'points').toBe(startValue);
   expect(await particlesState(page)).toMatchObject({ count: startValue, source: 'stored' });
   await page.waitForTimeout(500); // a negative check: no late live apply and no late toast
@@ -411,7 +411,7 @@ test('Q5. Max: it clamps Amount, a raise keeps it, a bad entry puts the field ba
   await expect(c.max).toHaveValue('3000');
   await expect(c.amount).toHaveValue('3000');
   await expect(c.amount).toHaveAttribute('max', '3000');
-  await expect(dialog.locator('.slinfo span').nth(1)).toHaveText('3,000');
+  await expect(dialog.locator('.particle-settings .slinfo span').nth(1)).toHaveText('3,000');
   await expect.poll(stored).toBe('{"on":true,"count":3000,"max":3000}');
 
   await c.max.fill('20000');
@@ -419,7 +419,7 @@ test('Q5. Max: it clamps Amount, a raise keeps it, a bad entry puts the field ba
   await expect(c.max).toHaveValue('20000');
   await expect(c.amount).toHaveValue('3000');
   await expect(c.amount).toHaveAttribute('max', '20000');
-  await expect(dialog.locator('.slinfo span').nth(1)).toHaveText('20,000');
+  await expect(dialog.locator('.particle-settings .slinfo span').nth(1)).toHaveText('20,000');
   await expect.poll(stored).toBe('{"on":true,"count":3000,"max":20000}');
 
   const writes = (await writesOf(page)).settings.length;
@@ -736,12 +736,12 @@ for (const width of [1440, 390]) {
 
     for (const amount of ['1000000', '0']) {
       await c.amount.fill(amount);
-      await expect(dialog.locator('.slv')).toHaveText(Number(amount).toLocaleString('en-US'));
+      await expect(dialog.locator('.particle-settings .slv')).toHaveText(Number(amount).toLocaleString('en-US'));
       await dialog.locator('.particle-settings').scrollIntoViewIfNeeded();
       const m = await panel.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
       expect(m.scroll, `the panel's scrollWidth at Amount ${amount}`).toBe(m.client);
       const pb = await panel.boundingBox();
-      const bb = await dialog.locator('.slv').boundingBox();
+      const bb = await dialog.locator('.particle-settings .slv').boundingBox();
       expect(bb.x, `the bubble's left edge at ${amount}`).toBeGreaterThanOrEqual(pb.x);
       expect(bb.x + bb.width, `the bubble's right edge at ${amount}`).toBeLessThanOrEqual(pb.x + pb.width);
     }

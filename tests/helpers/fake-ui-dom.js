@@ -10,6 +10,8 @@
 //   el.fire(type, event)        any listener type
 //   w.dialogs()                 the open `<dialog>` elements in the body
 //
+// v1.6.0: `doc.createElementNS(ns, tag)` (the theme editor's shadow picker draws an svg) gives an element as `createElement` does, with `namespaceURI`.
+//
 // `createFakeUiDom({ live: true })` (v1.5.0, opt-in; the users above are unchanged) adds what a focus and "nothing is touched" test needs, as a browser does it:
 // `insertBefore`, `before`, `after`, `classList`, `hasAttribute`, `style.removeProperty`; `fire` bubbles up the parents with `event.target` (and
 // `stopPropagation`); `closest` matches a comma list of tags and `.class`es; an element that is moved or removed drops the focus to `body`, and `focus()` does
@@ -292,6 +294,7 @@ export function createFakeUiDom({ narrow = false, live = false } = {}) {
     changes: 0,
     defaultView: { matchMedia: () => media },
     createElement: (tag) => new Element(doc, tag),
+    createElementNS: (ns, tag) => Object.assign(new Element(doc, tag), { namespaceURI: ns }),
     addEventListener: (type) => listeners.push(type),
     removeEventListener() {},
     querySelector: () => null,

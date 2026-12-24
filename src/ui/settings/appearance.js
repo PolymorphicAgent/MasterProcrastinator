@@ -1,5 +1,5 @@
-// Settings > Appearance (roadmap section 7 v1.3.3; the brief's item 14, and v1.6.0's item 8): the theme tiles, F3's preset grid, and the delete of a
-// custom theme. Text only: a name and a description are put in the page with `textContent`, the four swatch colors with `style.setProperty` (a
+// Settings > Appearance (roadmap section 7 v1.3.3; the brief's item 14, and v1.6.0's item 8): the theme tiles, F3's preset grid, the delete of a
+// custom theme, and under "Theme editor" the editor of theme-editor.js. Text only: a name and a description are put in the page with `textContent`, the four swatch colors with `style.setProperty` (a
 // color the engine already validated).
 //
 //   const a = buildAppearance(document, { theme, store });   a.element (append it to the panel), a.dispose()
@@ -8,7 +8,7 @@
 // error toast. The tiles follow `theme.onApply`: when nothing about the list of themes changed (the ids, the names, the swatches), only each tile's
 // `aria-pressed` is updated in place, so the focus and a screen reader's place stay; when the list changed the tiles are rebuilt, and the focus moves
 // only if it was on a tile or its × that the rebuild removed or replaced: to the tile with the same id, else to the tile now at that place, else the
-// last. `dispose()` ends the subscriptions.
+// last. `dispose()` ends the subscriptions and the editor's preview.
 //
 // A custom theme's tile is `span.tw.theme-tw` > `button.theme-tile` + `button.tx` (×, one Tab stop per tile; Delete or Backspace on the tile does
 // the same), as the saved tiles of tiles.js. Deleting asks nothing and offers Undo, which works after Settings closed (`theme/library.js` does the
@@ -20,6 +20,7 @@ import { THEME_NOT_SAVED, swatchesOf } from '../../theme/engine.js';
 import { removeTheme, restoreTheme } from '../../theme/library.js';
 import { WORDS } from '../list-model.js';
 import { showToast } from '../toasts.js';
+import { createThemeEditor } from './theme-editor.js';
 import { REASON_ID, THEME_WORDS, themeText, themesBlocked } from './theme-model.js';
 
 export const CUSTOM_BADGE_TEXT = '✦ Custom';
@@ -37,7 +38,7 @@ export function buildAppearance(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
   const { theme, store } = options;
-  if (theme === null || typeof theme !== 'object' || ['themes', 'current', 'pick', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
+  if (theme === null || typeof theme !== 'object' || ['themes', 'current', 'pick', 'preview', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
     throw fail('theme must be a theme engine');
   }
   if (store === null || typeof store !== 'object' || ['state', 'on', 'mutateKey'].some((m) => typeof store[m] !== 'function')) {
@@ -55,7 +56,11 @@ export function buildAppearance(doc, options) {
   reasonLine.className = 'hint-line';
   reasonLine.id = REASON_ID;
   reasonLine.hidden = true;
-  element.append(themesTitle, grid, reasonLine);
+  const editorTitle = doc.createElement('h3');
+  editorTitle.className = 'sec-title';
+  editorTitle.textContent = THEME_WORDS.title;
+  const editor = createThemeEditor(doc, { theme, store });
+  element.append(themesTitle, grid, reasonLine, editorTitle, editor.element);
 
   /** id -> { root, tile, x }: a preset's root is its tile and it has no ×. */
   let entries = new Map();
@@ -241,6 +246,7 @@ export function buildAppearance(doc, options) {
       if (disposed) return;
       disposed = true;
       for (const off of offs) off();
+      editor.dispose();
     },
   });
 }

@@ -133,6 +133,7 @@ function fakeDoc({ narrow = false, menuOpen = false } = {}) {
     baseURI: 'http://localhost/real.html',
     defaultView: { matchMedia: (q) => { queries.push(q); return media; } },
     createElement: (tag) => new FakeEl(doc, tag),
+    createElementNS: (ns, tag) => new FakeEl(doc, tag), // v1.6.0: the editor's shadow picker
     querySelector: (sel) => (sel === '.menu[role="menu"]' && menuOpen ? new FakeEl(doc, 'div') : null),
     media,
     queries,
@@ -372,6 +373,8 @@ function fakeEngine({ customs = [], active = 'midnight' } = {}) {
     current: () => ({ theme: presetById(e.active) ?? e.list.find((t) => t.id === e.active), source: 'stored' }),
     onApply(fn) { fns.add(fn); return () => fns.delete(fn); },
     pick(id) { e.picks.push(id); return Promise.resolve(e.pickResult); },
+    previews: [],
+    preview(values) { e.previews.push(values); },
     apply() { for (const fn of [...fns]) fn(e.current()); },
     refresh() { e.apply(); },
     listeners: () => fns.size,
@@ -379,19 +382,23 @@ function fakeEngine({ customs = [], active = 'midnight' } = {}) {
   return e;
 }
 
-const customTheme = (id, name, bg = '#112233') => ({ id, name, mode: 'dark', vars: { '--bg': bg }, onPrimary: undefined, tokens: {}, custom: true });
+const customTheme = (id, name, bg = '#112233') => ({
+  id, name, mode: 'dark', vars: { '--bg': bg }, onPrimary: undefined, tokens: {}, custom: true, particles: { h: 220, s: 0.9, l: 0.1, opacity: 0.22 },
+});
 
 describe('buildAppearance', () => {
   const tilesOf = (a) => a.element.byClass('theme-tile');
 
   // Changes on purpose in v1.6.0: the Theme editor's note and heading are gone (the editor comes under the tiles), a custom tile is in a span with its ×,
-  // and a reason line follows the grid.
-  test('the structure: Themes, the ten presets in order with their descriptions, the custom tiles with the badge and ×, the hidden reason line', () => {
+  // and a reason line follows the grid, then "Theme editor" over the editor (theme-editor.js' own tests are ui-theme-editor.test.js).
+  test('the structure: Themes, the ten presets in order with their descriptions, the custom tiles with the badge and ×, the hidden reason line, the editor', () => {
     const doc = fakeDoc();
     const engine = fakeEngine({ customs: [customTheme('th1', 'Mine')] });
     const a = buildAppearance(doc, { theme: engine, store: themeStore() });
-    const [t1, grid, reason] = a.element.children;
-    assert.equal(a.element.children.length, 3);
+    const [t1, grid, reason, t2, editor] = a.element.children;
+    assert.equal(a.element.children.length, 5);
+    assert.deepEqual([t2.tagName, t2.className, t2.textContent], ['H3', 'sec-title', 'Theme editor']);
+    assert.equal(editor.className, 'theme-editor');
     assert.equal(t1.tagName, 'H3');
     assert.equal(t1.className, 'sec-title');
     assert.equal(t1.textContent, 'Themes');
@@ -529,10 +536,11 @@ describe('buildAppearance', () => {
     const doc = fakeDoc();
     const engine = fakeEngine();
     const a = buildAppearance(doc, { theme: engine, store: themeStore() });
-    assert.equal(engine.listeners(), 1);
+    assert.equal(engine.listeners(), 2, 'the tiles and the editor');
     const before = tilesOf(a);
     a.dispose();
     assert.equal(engine.listeners(), 0);
+    assert.deepEqual(engine.previews, [null], 'the editor ends its preview');
     engine.active = 'cyberpunk';
     engine.list = [customTheme('th9', 'Late')];
     engine.apply();
@@ -570,6 +578,7 @@ function storeEngine(store, active) {
     current: () => ({ theme: presetById(e.active) ?? customs.find((t) => t.id === e.active) ?? presetById('midnight') }),
     onApply(fn) { fns.add(fn); return () => fns.delete(fn); },
     pick(id) { e.picks.push(id); return Promise.resolve({ status: 'saved' }); },
+    preview() {},
     refresh() {
       e.refreshes += 1;
       customs = customThemesOf(store.list);
@@ -2696,8 +2705,8 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
 
   test('the teardown: the pictures\' scope is closed, both subscriptions end, and a later change draws nothing', async () => {
     const g = await world({ tiles: { icons: ['f_a'] }, files: ['f_a'] });
-    // Changes on purpose in v1.6.0: three live subscriptions, Appearance's `state` among them (it was General's two).
-    assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 0, 3]);
+    // Changes on purpose in v1.6.0: four live subscriptions, Appearance's two `state` ones (its tiles and its editor) among them (it was General's two).
+    assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 0, 4]);
     g.d.close();
     await drive();
     assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 1, 0]);

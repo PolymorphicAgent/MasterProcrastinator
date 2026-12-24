@@ -244,6 +244,119 @@ h3.sec-title {
   color: var(--accent);
 }
 
+/* The theme editor (v1.6.0, item 9; F3's `.editor`, `.egrp`, `.ecol`, `.pv`; ui/settings/theme-editor.js). The boxes go side by side where 200 px fit, so
+   one column at 320 px, and nothing in it has a width the panel can't hold. The color inputs are task.css'. */
+.theme-editor,
+.theme-name {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.egroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+
+.egrp {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--surface-2) 50%, transparent);
+}
+
+.egrp h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Effects takes a row of its own, its particle and shadow columns side by side where they fit. */
+.egrp.fx {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  column-gap: 18px;
+}
+
+.egrp.fx > h4 {
+  grid-column: 1 / -1;
+}
+
+.fxcol {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+}
+
+/* The slider takes its column's width. */
+.fxcol > .sl {
+  justify-self: stretch;
+}
+
+.ecol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.ecol input[type="color"] {
+  flex: none;
+}
+
+/* F3's sample card, inert: the page's theme on a small piece of the page. */
+.pv {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pvc {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+  font-size: 13px;
+}
+
+.pvc small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pvc a {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.theme-name {
+  gap: 6px;
+}
+
+.theme-name input {
+  max-width: 260px;
+}
+
 /* The theme editor's shadow direction picker (v1.6.0, item 7; ui/settings/shadow-picker.js). A departure from F3 for contrast: the line, the arrowhead
    and the center are --text and the circle's edge is --muted (F3's --primary is 2.32:1 on --surface in Midnight, its --border edge at most 1.71:1 in
    nine presets). The dot stays --accent. The focus ring is base.css'. */
