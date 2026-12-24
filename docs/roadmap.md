@@ -1189,6 +1189,11 @@ item's types, v1.2.5). File references follow §4.12.
     or pen there. A live card's ⋯ has Move to date…, under any search or sort, which only sets a date; there are no arrow keys between days. A line under the calendar says
     items can be dragged or opened, unless nothing can be changed. While another tab is busy a moved item stays on its old day, and can't be moved again until it is saved.
   - At 960 px and narrower the seven days are stacked. On a phone, Month | Week and ‹ Today › take a second row under the title, in the month too.
+  - Rail (v1.5.3): from 1200 px it stands right of the list, below that it is a block above the list, closed at every load; both are hidden in Calendar view. Upcoming
+    events shows events only (today's, those of the seven days after, and one from yesterday still running; none dismissed or past), and "This week" is Monday to Sunday,
+    with up to four dots a day, finished ones hollow. A day opens Calendar › Week with that day outlined, and counts as choosing Calendar and Week. From 1200 px the list
+    stands left of the middle in both views and the calendar is 1080 px wide. The list's search, type filter and sort don't change the rail, nothing can be dragged onto
+    it, and it scrolls by itself when its events don't fit the window.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
