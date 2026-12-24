@@ -116,6 +116,8 @@ export function createUpdatePrompt(doc, options) {
   let offlineNote = false;
   let quietTimer = null;
   let running = null;
+  /** The dialogs open at a press of the running Reload: none of them stops it. */
+  let atPress = new Set();
   let said = false;
   /** The element the focus came into the prompt from. */
   let opener = null;
@@ -209,7 +211,6 @@ export function createUpdatePrompt(doc, options) {
   }
 
   async function run() {
-    const atPress = new Set(openDialogs()); // Settings, when About's Reload was pressed
     if (navigator.onLine === false) return refuse('offline');
     if (shown) say(UPDATE_WORDS.waiting, false);
     await store.idle({ kinds: [...WAITED_KINDS] });
@@ -222,7 +223,11 @@ export function createUpdatePrompt(doc, options) {
   }
 
   function reload() {
-    if (running !== null) return running;
+    if (running !== null) {
+      for (const d of openDialogs()) atPress.add(d); // pressed again, in Settings' About: that dialog is no reason to stay
+      return running;
+    }
+    atPress = new Set(openDialogs()); // Settings, when About's Reload was pressed
     running = run().then((result) => {
       if (result !== 'reloading') running = null; // a page that is reloading takes no second press
       return result;

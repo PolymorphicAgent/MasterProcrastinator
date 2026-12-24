@@ -382,6 +382,45 @@ describe('reload()', () => {
     assert.deepEqual(s.reloads, [1]);
   });
 
+  test('pressed again in a dialog opened during the wait (Settings, About\'s Reload): that dialog does not stop it, a later one still does', async () => {
+    const s = setup();
+    s.prompt.outdated();
+    let end = s.store.busy('save');
+    const first = s.prompt.reload(); // the prompt's press: no dialog
+    s.openDialog();
+    const second = s.prompt.reload();
+    assert.equal(second, first);
+    end();
+    assert.equal(await second, 'reloading');
+    assert.deepEqual(s.reloads, [1]);
+
+    const t = setup();
+    t.prompt.outdated();
+    end = t.store.busy('save');
+    t.prompt.reload();
+    t.openDialog();
+    const again = t.prompt.reload();
+    t.openDialog();
+    end();
+    assert.equal(await again, 'dialog');
+    assert.deepEqual(t.reloads, []);
+  });
+
+  test('a dialog noted at a press that was refused is not remembered at the next', async () => {
+    const s = setup();
+    s.prompt.outdated();
+    const dialog = s.openDialog();
+    online = false;
+    assert.equal(await s.prompt.reload(), 'offline'); // noted, then refused
+    online = true;
+    dialog.open = false;
+    const end = s.store.busy('save');
+    const result = s.prompt.reload();
+    dialog.open = true;
+    end();
+    assert.equal(await result, 'dialog');
+  });
+
   test('offline at the press: nothing is waited for, the offline sentence with the buttons, until the next `different`', async () => {
     const s = setup();
     s.prompt.outdated();
