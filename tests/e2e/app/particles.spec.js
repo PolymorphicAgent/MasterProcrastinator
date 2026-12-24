@@ -1,4 +1,4 @@
-// The particle background and Settings > Appearance > Background particles (v1.3.4, the brief's item 11, Q1 to Q14). Real-mode tests go to the root (`REAL_URL`)
+// The particle background and Settings > Appearance > Background particles (v1.3.4, the brief's item 11, Q1 to Q14; v1.6.0, Q15). Real-mode tests go to the root (`REAL_URL`)
 // on seeded profiles. Q11 (the preview's own particles) retired at the switch-over (v1.3.9, item 19: no page opens the preview). This spec keeps WebGL (software, SwiftShader) except where a test says it
 // runs without; the other app specs run without it (tests/unit/app-webgl.test.js). Every test calls `guard()` once, with no allowance: a console
 // error, a page error, a CSP violation or a request to another origin fails it.
@@ -29,6 +29,7 @@
 //   Q12  the `context === null` check dropped (`makeRenderer(canvas, null)` runs, three logs its own error, the reason is 'renderer')
 //   Q13  no `try` around `makeRenderer` (a page error, and the boot is `failed`)
 //   Q14  `.sl` without its inline padding (the panel scrolls sideways at the 1,000,000 bubble); the forced-colors block dropped
+//   Q15  control.js giving the field the current theme's particles, not the shown one's (the editor's color never reaches it)
 
 import { guard } from '../../helpers/guard.js';
 import { test, expect } from '@playwright/test';
@@ -757,4 +758,35 @@ test('Q14c. forced colors: the switch and the slider are native again', async ({
   for (const control of [c.toggle, c.amount]) {
     expect(await control.evaluate((el) => getComputedStyle(el).appearance)).toBe('auto');
   }
+});
+
+// ----- Q15 -----
+
+test('Q15. the theme editor\'s particle color and opacity reach the field live and leave with Esc, nothing written', async ({ page }, testInfo) => {
+  await openReal(page);
+  const first = await particlesState(page);
+  if (!first.available) {
+    expect(isEngineWithoutGuarantee(testInfo), 'Chromium has software WebGL here: the field must be available').toBe(true);
+    untestable(testInfo, NO_WEBGL_ENGINE(testInfo.project.name));
+    return;
+  }
+  await lightField(page); // the frames are cheap: the colors are what is checked
+  await pick(page, 'colors').toEqual(MIDNIGHT);
+  const dialog = await openAppearance(page);
+
+  await dialog.getByRole('textbox', { name: 'Particle color', exact: true }).fill('#00ff00');
+  await pick(page, 'colors').toEqual({ h: 120, s: 1, l: 0.5, opacity: 0.22 });
+  await dialog.getByRole('slider', { name: 'Particle opacity', exact: true }).fill('60');
+  await pick(page, 'colors').toEqual({ h: 120, s: 1, l: 0.5, opacity: 0.6 });
+  expect((await particlesState(page)).material.opacity, 'the live material, not only the value').toBe(0.6);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await pick(page, 'colors').toEqual(MIDNIGHT);
+  expect((await particlesState(page)).material.opacity).toBe(MIDNIGHT.opacity);
+  expect(await storedSettings(page)).toBeNull();
+  const w = await writesOf(page);
+  expect(w.settings).toEqual([]);
+  expect(w.classic).toEqual([]);
+  expect(await readLocal(page, ['hw.mp_custom_themes_v1', 'hw.mp_active_theme_v1'])).toEqual({});
 });
