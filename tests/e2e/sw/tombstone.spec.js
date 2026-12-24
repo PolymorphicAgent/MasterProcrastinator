@@ -15,6 +15,7 @@
 
 import { expect, test } from '../../helpers/swserver.js';
 import { guard } from '../../helpers/guard.js';
+import { deploy } from '../../helpers/deploy.js';
 
 // firefox and webkit scan this folder under their own `use` (serviceWorkers: 'block' from the config): this file allows them.
 test.use({ serviceWorkers: 'allow' });
@@ -33,8 +34,10 @@ const record = async (page, fn) => {
 };
 
 test.describe('the tombstone retires an installed worker', () => {
-  test('a page that answers is left alone; a visible page that does not is navigated after 10 s, to its URL without the fragment; an uncontrolled page with a dialog open is untouched; the caches and the registration are gone; requests do not wait for the activation', { tag: ['@timing', '@smoke'] }, async ({ context, page: A, swServer, browserName }) => {
+  test('a page that answers is left alone; a visible page that does not is navigated after 10 s, to its URL without the fragment; an uncontrolled page with a dialog open is untouched; the caches and the registration are gone; requests do not wait for the activation', { tag: ['@timing', '@smoke'] }, async ({ context, page: A, swServer, browserName }, testInfo) => {
     test.setTimeout(150_000);
+    // Changes on purpose in v1.7.1: the checkout has a sw.js, which the server answers in place of the tombstone: a site without one.
+    await deploy(swServer, testInfo.outputPath('site'), { worker: false, harness: true });
 
     // U: opened first, before any worker exists, and never reloaded. It has a dialog open.
     const U = await context.newPage();

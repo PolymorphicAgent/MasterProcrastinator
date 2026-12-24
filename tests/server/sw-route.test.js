@@ -1,6 +1,6 @@
 // GET /sw.js (v1.1.5 brief items 8 and 15): the built-in tombstone when the site has no sw.js file, the root's own sw.js when
-// it is a regular file whose real path is <real root>/sw.js (a real one wins, although sw.js is not on the allowlist until
-// v1.7.1), and in dev the dummy worker while its fault is on. All three go through the same response path as a static
+// it is a regular file whose real path is <real root>/sw.js (a real one wins; sw.js is on the allowlist since v1.7.1, and this
+// route answers it before the static files), and in dev the dummy worker while its fault is on. All three go through the same response path as a static
 // JavaScript file: no-cache, an ETag of the bytes sent, 304, gzip when at least 1 KiB and accepted, Vary: Accept-Encoding
 // always, no CSP (it is not HTML). The tombstone's behaviour is tests/unit/tombstone.test.js and tests/e2e/sw/.
 
@@ -15,7 +15,8 @@ import zlib from 'node:zlib';
 import { createMpServer } from '../../server/lib/create-server.mjs';
 import { DUMMY_SW_JS } from '../../server/lib/fault.mjs';
 import { TOMBSTONE_JS } from '../../server/lib/tombstone.mjs';
-import { request, startServer } from '../helpers/mpserver.js';
+import { precacheFiles } from '../../server/lib/allowlist.mjs';
+import { REPO_ROOT, request, startServer } from '../helpers/mpserver.js';
 
 const WIN = process.platform === 'win32';
 const LINK_KIND = WIN ? 'junction' : 'dir';
@@ -279,6 +280,57 @@ describe('/sw.js under CSP_MODE and in a root that has no files at all', () => {
     } finally {
       await srv.stop();
       fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+// v1.7.1: the repository's own sw.js, and everything it keeps.
+describe('/sw.js of this repository (production)', () => {
+  let srv;
+  before(async () => {
+    srv = await startServer({ dev: false });
+  });
+  after(async () => {
+    await srv.stop();
+  });
+
+  test('is the file, as text/javascript with no-cache and no CSP', async () => {
+    const r = await request(srv, '/sw.js');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers['content-type'], JS_TYPE);
+    assert.equal(r.headers['cache-control'], 'no-cache');
+    assert.equal(r.headers['content-security-policy'], undefined);
+    assert.ok(r.body.equals(fs.readFileSync(path.join(REPO_ROOT, 'sw.js'))));
+  });
+
+  test('every file the worker keeps, asked as it asks (?b=), is a 200 with its own bytes and no Location', async () => {
+    const files = precacheFiles(REPO_ROOT);
+    assert.ok(files.length > 100);
+    for (const file of files) {
+      const r = await request(srv, `/${file}?b=0123456789abcdef`);
+      assert.equal(r.status, 200, file);
+      assert.equal(r.headers.location, undefined, file);
+      assert.ok(r.body.equals(fs.readFileSync(path.join(REPO_ROOT, file))), file);
+    }
+  });
+});
+
+// v1.7.1: sw.js is on the allowlist, which ignores case on Windows and macOS. The platform is faked in the child server, and
+// files of both spellings stand in for what such a disk finds.
+describe('/sw.js where names ignore case (Windows and macOS)', () => {
+  test('/SW.js and /Sw.JS stay a 404, while another allowed file is served in any case', async () => {
+    const site = makeSite();
+    site.put('sw.js', REAL_SW);
+    for (const rel of ['SW.js', 'Sw.JS', 'INDEX.HTML']) site.put(rel, '// another spelling\n');
+    const env = { NODE_OPTIONS: "--import=data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})" };
+    const srv = await startServer({ dev: false, root: site.root, env });
+    try {
+      assert.equal((await request(srv, '/INDEX.HTML')).status, 200, 'the allowlist ignores case here');
+      for (const p of ['/SW.js', '/Sw.JS', '/SW.js/']) assert.equal((await request(srv, p)).status, 404, p);
+      assert.equal((await request(srv, '/sw.js')).status, 200);
+    } finally {
+      await srv.stop();
+      fs.rmSync(site.base, { recursive: true, force: true });
     }
   });
 });

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeFixture, fixtureFiles } from '../helpers/stamp-fixture.js';
+import { makeFixture, fixtureFiles, workerFiles } from '../helpers/stamp-fixture.js';
 import { describeGitFailure } from '../helpers/repo-lint.js';
 
 function git(fx, args, cwd) {
@@ -54,6 +54,29 @@ test('a stamped, committed tree checked out into a fresh git worktree with CRLF 
     const bad = await fx.cli(['--check'], { root: second });
     assert.equal(bad.code, 1, `${bad.stdout}${bad.stderr}`);
     assert.match(bad.stderr, /build differs/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+// v1.7.1: with a sw.js the block holds sha256s of the raw bytes, so only a checkout with the same line endings passes. The
+// repository forces LF (.gitattributes), so the tree here does too; the case above keeps a tree without sw.js, whose build is
+// the same with CRLF.
+test('with a sw.js, a stamped, committed tree checked out fresh with LF passes check:stamp', async () => {
+  const fx = makeFixture({ files: workerFiles(), gitattributes: '* text=auto eol=lf\n*.png binary\n' });
+  try {
+    git(fx, ['init', '-q']);
+    git(fx, ['add', '--', '.']);
+    git(fx, ['commit', '-q', '-m', 'fixture']);
+    const stamped = await fx.cli(['1.2.3']);
+    assert.equal(stamped.code, 0, stamped.stderr);
+    assert.equal(git(fx, ['status', '--porcelain=v1']).split('\n').filter(Boolean).length, 3, 'the three stamped files changed');
+    git(fx, ['add', '--', '.']);
+    git(fx, ['commit', '-q', '-m', 'stamp 1.2.3']);
+    const second = path.join(fx.base, 'checkout');
+    git(fx, ['worktree', 'add', '-q', '--detach', second, 'HEAD']);
+    const ok = await fx.cli(['--check'], { root: second });
+    assert.equal(ok.code, 0, `${ok.stdout}${ok.stderr}`);
   } finally {
     fx.cleanup();
   }

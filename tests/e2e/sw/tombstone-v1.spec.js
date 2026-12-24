@@ -15,6 +15,7 @@
 
 import { expect, test } from '../../helpers/swserver.js';
 import { guard } from '../../helpers/guard.js';
+import { deploy } from '../../helpers/deploy.js';
 import { seed } from '../../helpers/seed.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { V1_URL } from '../../helpers/urls.js';
@@ -25,8 +26,10 @@ guard(); // nothing is allowed
 
 const T_NAV_MAX = 20_000; // as tombstone.spec.js: the worker's pass runs at 10 s, and one this late is too late
 
-test('the tombstone never messages or navigates a page of /v1/, which is controlled and visible', { tag: '@timing' }, async ({ context, page: A, swServer }) => {
+test('the tombstone never messages or navigates a page of /v1/, which is controlled and visible', { tag: '@timing' }, async ({ context, page: A, swServer }, testInfo) => {
   test.setTimeout(150_000);
+  // Changes on purpose in v1.7.1: the checkout has a sw.js, which the server answers in place of the tombstone: a site without one.
+  await deploy(swServer, testInfo.outputPath('site'), { worker: false, harness: true });
 
   // A registers the dummy worker, then reloads and is polled as controlled.
   await swServer.fault('dummy-sw', true);

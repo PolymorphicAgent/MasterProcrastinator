@@ -19,8 +19,13 @@ const mods = await loadRepoModules(REPO_ROOT);
 const FILES = mods.allowlist.listSiteFiles(REPO_ROOT);
 const disk = (file) => fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')));
 
-/** What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw. */
-function world({ change = (req, res) => res, switched = true } = {}) {
+/**
+ * What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw.
+ * Changes on purpose in v1.7.1: /sw.js is the repository's own sw.js; a `repo` without one (withoutWorker) gets the tombstone.
+ */
+function world({ change = (req, res) => res, switched = true, repo = REPO_ROOT } = {}) {
+  const files = repo === REPO_ROOT ? FILES : mods.allowlist.listSiteFiles(repo);
+  const read = (file) => fs.readFileSync(path.join(repo, ...file.split('/')));
   const sec = mods.headers.securityHeaders({ production: true });
   const lower = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
   const answer = (status, body, mime, cache, extra = {}) => ({
@@ -33,7 +38,7 @@ function world({ change = (req, res) => res, switched = true } = {}) {
     calls.push(req);
     const p = req.path.split('?')[0];
     let res;
-    const file = p === '/' ? 'index.html' : p === '/v1/' ? 'v1/index.html' : FILES.find((f) => urlPathOf(f) === p);
+    const file = p === '/' ? 'index.html' : p === '/v1/' ? 'v1/index.html' : files.find((f) => urlPathOf(f) === p);
     if (req.base.startsWith('http://') && !req.base.includes('127.0.0.1')) {
       res = { status: 301, body: Buffer.alloc(0), headers: { location: `https://${new URL(req.base).hostname}${req.path}` } };
     } else if (switched && p === '/next.html') {
@@ -44,11 +49,11 @@ function world({ change = (req, res) => res, switched = true } = {}) {
       // v1.3.9: a missing file under /v1/ is the server's /v1/ page, under the classic policy.
       const mime = 'text/html; charset=utf-8';
       res = answer(404, mods.v1page.V1_PAGE, mime, mods.headers.CACHE_DEFAULT, mods.headers.cspHeaders('v1/index.html', mime));
-    } else if (p === '/sw.js') res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
+    } else if (p === '/sw.js' && !file) res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
     else if (p === '/api/health') res = answer(200, '{"ok":true,"reminders":"off"}', 'application/json; charset=utf-8', mods.headers.CACHE_API);
     else if (file) {
       const mime = mods.mime.mimeFor(file);
-      res = answer(200, disk(file), mime, expectedCacheControl(file, mods.headers), mods.headers.cspHeaders(file, mime));
+      res = answer(200, read(file), mime, expectedCacheControl(file, mods.headers), mods.headers.cspHeaders(file, mime));
     } else res = answer(404, 'Not found\n', 'text/plain; charset=utf-8', mods.headers.CACHE_DEFAULT);
     if (res.status === 200 && p !== '/api/health') {
       // ETag, 304 and gzip as the server does them, so the origin-only checks pass in the canned world too.
@@ -66,6 +71,18 @@ function world({ change = (req, res) => res, switched = true } = {}) {
   return transport;
 }
 
+/** Run `fn(repo)` with a copy of the repository that has no sw.js (a rollback's checkout): the server answers its tombstone. */
+async function withoutWorker(fn) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-nosw-'));
+  try {
+    fs.cpSync(path.join(REPO_ROOT, 'server'), path.join(tmp, 'server'), { recursive: true });
+    for (const f of FILES.filter((x) => x !== 'sw.js')) fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }), fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
+    return await fn(tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 const run = (transport, mode = 'origin', base = mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test') =>
   runChecks({ mode, base, repo: REPO_ROOT, transport, modules: mods });
 const runSwitch = (transport, mode = 'origin', modules = mods) =>
@@ -73,6 +90,7 @@ const runSwitch = (transport, mode = 'origin', modules = mods) =>
 const byId = (results, id) => results.find((r) => r.id === id);
 const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id);
 const setHeader = (res, name, value) => ({ ...res, headers: { ...res.headers, [name]: value } });
+const onPath = (wanted, fn) => (req, res) => (req.path === wanted ? fn(res) : res);
 const dropHeader = (res, name) => {
   const { [name]: _gone, ...headers } = res.headers;
   return { ...res, headers };
@@ -453,25 +471,20 @@ describe('each check on canned responses', () => {
     assert.deepEqual(failing(await run(probe)), ['private-paths']);
   });
 
+  // Changes on purpose in v1.7.1: the repository has a sw.js, so the tombstone's cases run on a copy without one.
   test('sw-js: wrong type, a CSP, another body; and a repository sw.js is what it must serve', async () => {
-    const wrongBody = await run(world({ change: (req, res) => (req.path === '/sw.js' ? { ...res, body: Buffer.from('//x') } : res) }));
-    assert.deepEqual(failing(wrongBody), ['sw-js']);
-    const withCsp = await run(world({ change: (req, res) => (req.path === '/sw.js' ? setHeader(res, 'content-security-policy', mods.headers.CLASSIC_CSP) : res) }));
-    assert.deepEqual(failing(withCsp), ['sw-js']);
-    const wrongType = await run(world({ change: (req, res) => (req.path === '/sw.js' ? setHeader(res, 'content-type', 'text/plain') : res) }));
-    assert.deepEqual(failing(wrongType), ['sw-js']);
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-sw-'));
-    try {
-      fs.cpSync(path.join(REPO_ROOT, 'server'), path.join(tmp, 'server'), { recursive: true });
-      for (const f of FILES) fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }), fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
-      fs.writeFileSync(path.join(tmp, 'sw.js'), '// a real worker\n');
-      const real = await runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: world() });
-      assert.equal(byId(real, 'sw-js').ok, false, 'the tombstone is served but the repository has its own sw.js');
-      const t2 = world({ change: (req, res) => (req.path === '/sw.js' ? { ...res, body: Buffer.from('// a real worker\n') } : res) });
-      assert.equal(byId(await runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: t2 }), 'sw-js').ok, true);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    await withoutWorker(async (tmp) => {
+      const check = (change) => runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: world({ repo: tmp, change }) });
+      const onWorker = (fn) => (req, res) => (req.path === '/sw.js' ? fn(res) : res);
+      assert.deepEqual(failing(await check()), [], 'the tombstone, for a repository without a sw.js');
+      assert.deepEqual(failing(await check(onWorker((res) => ({ ...res, body: Buffer.from('//x') })))), ['sw-js']);
+      assert.deepEqual(failing(await check(onWorker((res) => setHeader(res, 'content-security-policy', mods.headers.CLASSIC_CSP)))), ['sw-js']);
+      assert.deepEqual(failing(await check(onWorker((res) => setHeader(res, 'content-type', 'text/plain')))), ['sw-js']);
+    });
+    // the repository's own: the tombstone is not it
+    const tombstone = onPath('/sw.js', (res) => ({ ...res, body: Buffer.from(mods.tombstone.TOMBSTONE_JS) }));
+    assert.equal(byId(await run(world({ change: tombstone })), 'sw-js').ok, false, 'the tombstone is served but the repository has its own sw.js');
+    assert.equal(byId(await run(world()), 'sw-js').ok, true);
   });
 
   test('health: misconfigured by name, an unexpected value, ok false, not JSON, a bad status', async () => {

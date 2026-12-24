@@ -868,6 +868,23 @@ firefox and webkit). Every test there is `@timing` and each file calls `test.use
   from the worker's source), never on when a message arrived: load delays a message, and the spec fails under load otherwise.
 - Run one: `MP_E2E_PASS=timing npx playwright test tests/e2e/sw --project=sw --output=<dir>` (PowerShell: `$env:MP_E2E_PASS='timing'`).
 
+### The service worker's sites (`deploy.js`, v1.7.1)
+
+The repository has a `sw.js`, whose committed precache block is a placeholder or stale until Finalize, so **no test compares hashes
+with the committed tree**. A test that needs a good list, another build or a root without a worker takes a site from `deploy.js`
+(a copy of the shipped files with `stampedFiles`' texts written over it, never `stamp()`, which refuses a lower version):
+
+- `writeSite(dest, { version, change, worker, harness, killSW })` → `{ root, version, build }`. `dest` is new or empty (usually
+  `testInfo.outputPath('site')`), `change(root)` edits the copy before it is stamped, `worker: false` leaves `sw.js` out (the server
+  answers the tombstone), `harness: true` adds `tests/harness/`.
+- `await deploy(swServer, dest, options)`: `writeSite`, then the fixture's server restarts on it, on the same port. The tombstone
+  specs use `{ worker: false, harness: true }`.
+- `stampedRepo(dest, { version })` → `{ root, script }`: what `check-host` takes as `--repo` and can serve (`copyServer(dest)`, the
+  first file under each private directory and the stamped texts).
+
+`sw.js` itself is unit-tested in a `vm` (`tests/unit/sw.test.js`, fakes for `caches` and `fetch`; it replaces the block with its own
+list), and its `HEADERS` line must follow `server/lib/headers.mjs`.
+
 ## Deploy files, tools and the repository's own checks (v1.1.6)
 
 Nothing here needs Docker, a browser or the network. Run them with `npm run test:unit` and `npm run test:server`.
@@ -1152,7 +1169,8 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   `fx.cli()` and `fx.git()`. **Every git command and every stamp child runs with `GIT_CONFIG_NOSYSTEM=1`, an empty `GIT_CONFIG_GLOBAL` in the
   fixture's own folder, and an author and committer whose address has no dot**, so no user or system setting (`commit.gpgsign`,
   `core.hooksPath`, `init.templateDir`, `core.autocrlf`) applies. A test that runs git on a fixture uses `gitEnvFor`, never the process's
-  own environment, and removes its folder with `fx.cleanup()`.
+  own environment, and removes its folder with `fx.cleanup()`. `workerFiles()` (v1.7.1) is the same tree with LF text files, a file
+  under `v1/` and a `sw.js` (`WORKER_SOURCE`, markers around the placeholder), for the block's cases.
 - **The shell and the components (v1.3.2).** `shell.spec.js`, `components.spec.js` and `no-movement.spec.js` open `REAL_URL` on a fresh or
   seeded profile (real-mode tests: `guard()` with no allowance; v1.3.2's `shell-preview.spec.js` retired at v1.3.9). **A component is tested at `/` (`REAL_URL`) through `import('/src/ui/x.js')` in `page.evaluate`**: the import gives the page's own module
   instances (one `current` toast, one open menu, one dialog stack), under the new-app CSP with Trusted Types, so a component that reached for

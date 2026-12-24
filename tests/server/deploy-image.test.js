@@ -5,7 +5,7 @@
 // HOST=127.0.0.1 and PORT=0 (the image's own HOST would be 0.0.0.0), in production mode.
 //
 // It checks that the tree serves everything the page needs (every local URL of index.html, the new app's page at the root, and of classic's
-// v1/index.html under /v1/, every CSS url(), ABOUT.md, the version notes, /sw.js's tombstone), that the new app's page and files are served (the
+// v1/index.html under /v1/, every CSS url(), ABOUT.md, the version notes, /sw.js), that the new app's page and files are served (the
 // root page under the new-app CSP, version.json, src/, styles/; /next.html a 308), and what it must not serve is a 404 (/js/app.js, /css/styles.css,
 // /real.html, package.json), that the compose file's
 // healthcheck command, run against it, says healthy and then unhealthy once it is stopped, and that a real SIGTERM ends it
@@ -260,7 +260,8 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
     assert.ok(seen > 20, `only ${seen} url() values found: the scan reads nothing`);
   });
 
-  test('/ABOUT.md, every version note and /sw.js (the tombstone) answer 200', async () => {
+  // Changes on purpose in v1.7.1: the image holds sw.js, so /sw.js is that file and no longer the tombstone.
+  test('/ABOUT.md, every version note and /sw.js (the site\'s own worker) answer 200', async () => {
     for (const p of ['ABOUT.md', ...listSiteFiles(REPO_ROOT).filter((f) => f.startsWith('version-readmes/'))]) {
       const res = await request(srv, `/${p}`);
       assert.equal(res.status, 200, p);
@@ -270,6 +271,7 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
     const sw = await request(srv, '/sw.js');
     assert.equal(sw.status, 200);
     assert.match(sw.headers['content-type'], /^text\/javascript/);
+    assert.ok(sw.body.equals(fs.readFileSync(path.join(REPO_ROOT, 'sw.js'))), '/sw.js differs');
   });
 
   test('/package.json and /real.html answer 404, and so do the other private paths', async () => {

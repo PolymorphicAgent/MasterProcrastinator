@@ -222,10 +222,18 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     assert.match(detail(r, 'cache-control'), /Cache-Control is public, max-age=31536001, immutable, expected public, max-age=31536000, immutable/);
   });
 
-  test('a copy with a real sw.js: only sw-js', async () => {
+  // Changes on purpose in v1.7.1: the repository has a sw.js, so another one differs as a file (bytes) and as the worker (sw-js).
+  test('a copy with another sw.js: bytes and sw-js', async () => {
     const { script } = makeCopy({ 'sw.js': '// a real worker\n' });
     const r = await check({ dev: false, script });
-    assert.deepEqual(failing(r), ['sw-js']);
+    assert.deepEqual(failing(r), ['bytes', 'sw-js']);
+  });
+
+  test('a copy without a sw.js, so the server answers the tombstone: bytes (a 404 is not it) and sw-js', async () => {
+    const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'sw.js')));
+    const r = await check({ dev: false, script });
+    assert.deepEqual(failing(r), ['bytes', 'sw-js']);
+    assert.match(detail(r, 'sw-js'), /the body is not the repository's sw\.js/);
   });
 
   test('a copy whose reminders module is misconfigured: only health, by name', async () => {

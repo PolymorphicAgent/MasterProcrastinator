@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { DEV_ONLY, SITE, isAllowed, listSiteFiles } from '../../server/lib/allowlist.mjs';
+import { DEV_ONLY, SITE, isAllowed, listSiteFiles, precacheFiles } from '../../server/lib/allowlist.mjs';
 import { REPO_ROOT } from '../helpers/paths.js';
 
 const EXACT = { caseInsensitive: false };
@@ -23,8 +23,8 @@ describe('SITE and DEV_ONLY', () => {
       SITE.map((e) => `${e.kind}:${e.path}`),
       [
         // Changes on purpose at the switch-over (v1.3.9): next.html, js/ and css/ left the site.
-        // Changes on purpose in v1.7.0: manifest.webmanifest joined it.
-        'file:index.html', 'file:ABOUT.md', 'file:version.json', 'file:manifest.webmanifest', 'dir:img/', 'dir:vendor/',
+        // Changes on purpose in v1.7.0: manifest.webmanifest joined it. Changes on purpose in v1.7.1: sw.js joined it.
+        'file:index.html', 'file:ABOUT.md', 'file:version.json', 'file:manifest.webmanifest', 'file:sw.js', 'dir:img/', 'dir:vendor/',
         'dir:version-readmes/', 'dir:v1/', 'dir:src/', 'dir:styles/',
       ],
     );
@@ -53,7 +53,7 @@ describe('isAllowed', () => {
         'index.html', 'ABOUT.md', 'img', 'img/', 'vendor', 'vendor/', 'version-readmes', 'version-readmes/',
         'src/main.js', 'src/sub/deep/x.js', 'styles/base.css', 'vendor/three/0.149.0/build/three.min.js', 'img/a.png', 'version-readmes/1.0.md',
         'v1', 'v1/', 'v1/index.html', 'v1/js/app.js', 'v1/vendor/three/0.149.0/build/three.min.js',
-        'version.json', 'manifest.webmanifest', 'src', 'src/', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
+        'version.json', 'manifest.webmanifest', 'sw.js', 'src', 'src/', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
         'src/sub/', 'src/nonexistent-file', // existence is the file system's business, not the allowlist's
       ]) {
         assert.equal(isAllowed(p, o), true, `${label}: ${p}`);
@@ -66,7 +66,7 @@ describe('isAllowed', () => {
         'package.json', 'package-lock.json', 'server', 'server/', 'server/mp-server.mjs', 'deploy', 'deploy/.env', 'tests', 'tests/',
         'tests/unit/x.test.js', 'tests/harness', 'tests/harness/page.html', 'docs', 'docs/decisions.md', 'proposals/x.html', '.git',
         '.git/HEAD', 'node_modules', 'node_modules/x/y.js', 'latest.json', 'README.md', 'CLAUDE.md', 'playwright.config.js', '.env',
-        '.gitignore', 'sw.js', 'real.html', 'next.html', 'js', 'js/', 'js/app.js', 'css', 'css/styles.css', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest/', 'x.webmanifest',
+        '.gitignore', 'sw.js/', 'sw.json', 'src2/sw.js', 'real.html', 'next.html', 'js', 'js/', 'js/app.js', 'css', 'css/styles.css', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest/', 'x.webmanifest',
       ]) {
         assert.equal(isAllowed(p, o), false, `${label}: ${p}`);
       }
@@ -196,6 +196,14 @@ describe('listSiteFiles', () => {
     assert.deepEqual(listSiteFiles(path.join(base, 'does-not-exist')), []);
   });
 
+  test('precacheFiles (v1.7.1) is the same list without sw.js, version.json and classic\'s v1/; licenses and icons stay', () => {
+    const base = tmp();
+    const kept = ['ABOUT.md', 'img/i.png', 'index.html', 'manifest.webmanifest', 'src/a.js', 'src/sw.js', 'vendor/x/1.0.0/LICENSE'];
+    for (const f of [...kept, 'sw.js', 'version.json', 'v1/index.html', 'v1/sw.js']) put(base, f);
+    assert.deepEqual(listSiteFiles(base), [...kept, 'sw.js', 'version.json', 'v1/index.html', 'v1/sw.js'].sort());
+    assert.deepEqual(precacheFiles(base), kept);
+  });
+
   test('on this checkout it lists the files of the site and none of the private ones', () => {
     const list = listSiteFiles(REPO_ROOT);
     assert.deepEqual(list, [...list].sort());
@@ -204,7 +212,7 @@ describe('listSiteFiles', () => {
     assert.ok(list.some((f) => f.startsWith('version-readmes/')), 'version-readmes/');
     assert.ok(list.some((f) => f.startsWith('img/')), 'img/');
     assert.ok(list.includes('v1/index.html') && list.includes('v1/js/app.js'), 'v1/');
-    for (const f of ['src/main.js', 'version.json', 'manifest.webmanifest', 'styles/preview.css']) assert.ok(list.includes(f), f);
+    for (const f of ['src/main.js', 'version.json', 'manifest.webmanifest', 'sw.js', 'styles/preview.css']) assert.ok(list.includes(f), f);
     // Changes on purpose at the switch-over (v1.3.9): classic's js/ and css/ and the preview's next.html are no longer served.
     for (const f of ['js/app.js', 'css/styles.css', 'next.html']) assert.ok(!list.includes(f), f);
     for (const f of list) {

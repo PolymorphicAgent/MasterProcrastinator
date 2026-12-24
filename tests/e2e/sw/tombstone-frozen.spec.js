@@ -20,6 +20,7 @@
 
 import { expect, test } from '../../helpers/swserver.js';
 import { createGuard, guard } from '../../helpers/guard.js';
+import { deploy } from '../../helpers/deploy.js';
 import { launchRawChrome } from '../../helpers/rawchrome.js';
 import { TOMBSTONE_JS } from '../../../server/lib/tombstone.mjs';
 
@@ -71,8 +72,10 @@ async function until(page, label, read) {
 test.describe('the tombstone and pages that are not in front', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', "Page.setWebLifecycleState is Chromium's DevTools protocol: no other engine can freeze a page this way (listed under \"Untestable here\")");
 
-  test('a frozen page is not navigated and gets mp-retire when it resumes; a hidden page is messaged at once and not navigated; a visible page that does not answer is navigated', { tag: ['@timing', '@smoke'] }, async ({ swServer }) => {
+  test('a frozen page is not navigated and gets mp-retire when it resumes; a hidden page is messaged at once and not navigated; a visible page that does not answer is navigated', { tag: ['@timing', '@smoke'] }, async ({ swServer }, testInfo) => {
     test.setTimeout(150_000);
+    // Changes on purpose in v1.7.1: the checkout has a sw.js, which the server answers in place of the tombstone: a site without one.
+    await deploy(swServer, testInfo.outputPath('site'), { worker: false, harness: true });
     const g = createGuard({ origin: swServer.url });
     // A stall anywhere fails the test at 120 s and says where it was (the test's own timeout at 150 s would say nothing).
     let stage = 'launching Chromium';

@@ -31,6 +31,18 @@ export function fixtureFiles() {
   };
 }
 
+/** A stand-in for sw.js (v1.7.1): the markers around the placeholder, and code outside them. */
+export const WORKER_SOURCE = "'use strict';\n// <mp-precache>\nvar PRECACHE = null;\n// </mp-precache>\nself.addEventListener('fetch', function () {});\n";
+
+/**
+ * The tree with a sw.js: the text files with LF (the stamp refuses CR LF once there is a sw.js), the PNG as it is, and a file
+ * under v1/, which is shipped and which the worker never keeps.
+ */
+export function workerFiles() {
+  const lf = Object.fromEntries(Object.entries(fixtureFiles()).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll('\r\n', '\n') : v]));
+  return { ...lf, 'v1/index.html': '<!doctype html>\n<title>classic</title>\n', 'sw.js': WORKER_SOURCE };
+}
+
 export function gitEnvFor(base) {
   const config = path.join(base, 'gitconfig');
   if (!fs.existsSync(config)) fs.writeFileSync(config, '');

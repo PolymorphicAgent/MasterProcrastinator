@@ -25,8 +25,8 @@
 //   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
 //      falls through to the static files like any other path (GET 404, POST 405).
 //   8. /sw.js: the first active fault worker (dev), else the root's own sw.js when it is a regular file whose real path is
-//      <real root>/sw.js, else the built-in tombstone (tombstone.mjs). It is a route, not an allowlist entry: sw.js joins the
-//      allowlist only in v1.7.1, and then the real file wins with no change here.
+//      <real root>/sw.js, else the built-in tombstone (tombstone.mjs). sw.js is on the allowlist too (v1.7.1); this route answers
+//      it first. Any other spelling of it (/SW.js) is a 404, on Windows and macOS as well, whose file systems ignore case.
 //   8b. /next.html (v1.3.9): 308 to / (the query kept when printable), in both modes, whether or not the file exists.
 //   9. The static files: the first allowlist check, path resolution, the second check (on the real path), then the file.
 //
@@ -313,6 +313,8 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
     // 8. /sw.js, exactly and case-sensitively (a trailing slash or another case is no route: step 9 says 404).
     if (segments.length === 1 && segments[0] === 'sw.js' && !trailingSlash) return serveWorker(req, res);
+    // Step 9 would find the file under another spelling where names ignore case (the allowlist does there too).
+    if (segments.length === 1 && segments[0].toLowerCase() === 'sw.js') return notFound(res, req);
 
     // 8b. /next.html (v1.3.9): the preview's old address answers 308 to the root and keeps a printable query (an old bookmark's
     // ?v2 survives). Exactly this path, case-sensitive, no trailing slash, as /sw.js: any other spelling falls to step 9 (404).
