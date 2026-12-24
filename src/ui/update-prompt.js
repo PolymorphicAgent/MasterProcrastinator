@@ -16,8 +16,9 @@
 // ✕ empties it for LATER_MS; the first `different` verdict after that shows it again. The store's flag stays set whatever the prompt does.
 //
 // Reload waits for the user's own work (a save, an import, a restore, an export; never background work, which may wait for another tab's lock without
-// limit) and then looks, in the same step as the end of the wait: a dialog that was not open at the press means the user may be typing in it, so the page
-// stays; so does a browser that is offline (no worker serves the page yet: a reload would swap a working app for the browser's error page).
+// limit), lets one task go by (the code that was waiting on the same work runs first: an export then opens its question or its warning) and then looks: a
+// dialog that was not open at the press means the user may be typing in it, so the page stays; so does a browser that is offline (no worker serves the
+// page yet: a reload would swap a working app for the browser's error page).
 //
 // The focus is never lost: ✕ pressed with the focus inside gives it back to where it was (else the list, in the calendar its title); when the buttons go,
 // a focus on them moves to the element itself.
@@ -65,6 +66,19 @@ export function updateText(state, outdated) {
 function fail(what) {
   return new TypeError(`createUpdatePrompt: ${what}`);
 }
+
+/**
+ * Resolves after one task, so after every pending microtask: `store.idle` settles before the exporter's own continuation, which opens its dialog. A
+ * message, not a timer: a faked or throttled clock does not hold it.
+ */
+const nextTask = () => new Promise((resolve) => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => {
+    channel.port1.close();
+    resolve();
+  };
+  channel.port2.postMessage(null);
+});
 
 const isObj = (v) => v !== null && typeof v === 'object';
 const has = (o, names) => isObj(o) && names.every((m) => typeof o[m] === 'function');
@@ -198,6 +212,7 @@ export function createUpdatePrompt(doc, options) {
     if (navigator.onLine === false) return refuse('offline');
     if (shown) say(UPDATE_WORDS.waiting, false);
     await store.idle({ kinds: [...WAITED_KINDS] });
+    await nextTask();
     // No await from here on: the look and the reload are one step. The page stayed usable during the wait.
     if (openDialogs().some((d) => !atPress.has(d))) return refuse('dialog');
     if (navigator.onLine === false) return refuse('offline');

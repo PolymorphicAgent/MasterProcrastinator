@@ -5,7 +5,7 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the page touched before
 // `markOutdated`, the prompt drawn again at each verdict, ✕ for good, ✕ forgotten at once, a second `reloadPage`, background work waited for, no look for
-// a new dialog, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕ or while waiting, the
+// a new dialog, the look before the export's own dialog can open, any dialog refusing the reload, no offline look (at the press, after the wait), the focus lost to the body after ✕ or while waiting, the
 // failure toast early, twice, over a toast or a dialog, in a hidden or outdated tab, and the region turned off when the page was not clear.
 
 import assert from 'node:assert/strict';
@@ -235,7 +235,7 @@ describe('reload()', () => {
     assert.deepEqual(s.reloads, []);
     assert.deepEqual(s.store.idleCalls, [['save', 'import', 'restore', 'export']]);
     end();
-    await settle();
+    assert.equal(await s.prompt.reload(), 'reloading'); // the same running promise
     assert.deepEqual(s.reloads, [1]);
     assert.equal(result, 'reloading');
   });
@@ -287,6 +287,23 @@ describe('reload()', () => {
     dialog.open = false;
     assert.equal(await s.prompt.reload(), 'reloading');
     assert.deepEqual(s.reloads, [1]);
+  });
+
+  // An export opens its question or its warning in a continuation of its own, some microtasks after `store.idle` has resolved.
+  test('a dialog that opens a few microtasks after the work ends stops it: \'dialog\', no reload', async () => {
+    const s = setup();
+    s.prompt.outdated();
+    s.store.idle = () => {
+      const done = Promise.resolve();
+      done.then(async () => {
+        for (let i = 0; i < 10; i++) await null;
+        s.openDialog();
+      });
+      return done;
+    };
+    assert.equal(await s.prompt.reload(), 'dialog');
+    assert.deepEqual(s.reloads, []);
+    assert.equal(s.text(), UPDATE_WORDS.available);
   });
 
   test('a dialog open at the press (Settings, from About) does not stop it', async () => {
