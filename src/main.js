@@ -15,6 +15,8 @@
 // again, and at each tick, which checks first and only then maintains. A `different` verdict goes to the update prompt's `outdated()`, the one entry that
 // marks the store and shows the prompt. Preview mode has no check and its tick is as it was.
 //
+// v1.7.1 (item 4): and has a service worker (src/net/worker.js), started at `ready` and told of every check: it is registered only after the first good one.
+//
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
 
@@ -31,6 +33,7 @@ import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
 import { createUpdates } from './net/updates.js';
+import { createWorker } from './net/worker.js';
 import { createUpdatePrompt } from './ui/update-prompt.js';
 import { createShell } from './ui/shell.js';
 import { showToast } from './ui/toasts.js';
@@ -172,6 +175,7 @@ const S = {
   foreign: null,
   updates: null,
   prompt: null,
+  worker: null,
 };
 
 function setBootStatus(status) {
@@ -578,8 +582,15 @@ async function start() {
   if (mode === 'real') {
     S.updates = createUpdates({ build });
     S.prompt = createUpdatePrompt(document, { updates: S.updates, store, reloadPage });
+    S.worker = createWorker({
+      build,
+      onOutdated: () => { if (!S.dead) S.prompt.outdated(); },
+      onTaken: () => { if (!S.dead) S.prompt.outdated(); },
+    });
     S.updates.onChange((state) => {
-      if (!S.dead && state.last.verdict === 'different') S.prompt.outdated();
+      if (S.dead) return;
+      if (state.last.verdict === 'different') S.prompt.outdated();
+      S.worker.heard(state.last);
     });
   }
   S.list = createList(document, {
@@ -664,11 +675,13 @@ async function start() {
 
   S.interval = setInterval(() => { tick(store, fl).catch(throwLater); }, PERIOD_MS);
   // One check now, not awaited: a browser may restore a tab from its cache, so a page just opened can be outdated, and About has a last check from the start.
+  // The worker's side is started first: it only listens until that check has answered.
+  S.worker?.start();
   S.updates?.check();
 
   const tasks = Object.freeze({ state: () => taskDialogState() });
   const copy = S.copy === null ? null : Object.freeze({ status: () => S.copy.status() });
-  const updates = S.updates === null ? null : Object.freeze({ state: S.updates.state });
+  const updates = S.updates === null ? null : Object.freeze({ state: S.updates.state, worker: () => ({ served: S.worker.served() }) });
   return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy, updates });
 }
 
