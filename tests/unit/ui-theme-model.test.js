@@ -13,7 +13,7 @@ import { shadowAt } from '../../src/theme/draft.js';
 import { causeText } from '../../src/ui/data-model.js';
 import { readOnlyText, WORDS } from '../../src/ui/list-model.js';
 import {
-  REASON_ID, THEME_ACTIONS, THEME_GROUPS, THEME_WORDS, shadowText, themeText, themesBlocked,
+  FORCED_ID, REASON_ID, THEME_ACTIONS, THEME_GROUPS, THEME_WORDS, shadowText, themeText, themesBlocked,
 } from '../../src/ui/settings/theme-model.js';
 
 const HEX = '#000000';
@@ -47,6 +47,21 @@ describe('the groups and the words', () => {
     assert.equal(THEME_WORDS.notActive('Sea'), '“Sea” was saved, but couldn\'t be made the active theme.');
     assert.equal(THEME_WORDS.remove('Sea'), 'Delete the theme “Sea”');
     assert.equal(THEME_WORDS.unreadable, "Your saved themes can't be read, so none can be saved. Export or reset them from the notice under the toolbar.");
+  });
+
+  test('the sentences while the browser forces its dark colors (v1.6.1): the note, its two second sentences and the editor\'s hint', () => {
+    assert.equal(FORCED_ID, 'mp-themes-forced');
+    assert.equal(THEME_WORDS.forced, "Your browser is forcing dark colors on this page, so light themes can't show, nor can changes to one in the editor.");
+    assert.equal(THEME_WORDS.forcedKept('Soft Light', 'Midnight'), ' The page shows “Midnight” in place of “Soft Light” until that stops.');
+    assert.equal(THEME_WORDS.forcedPick, ' A light theme you pick shows when that stops.');
+    assert.equal(THEME_WORDS.hintForced('Soft Light', false),
+      "Editing a copy of “Soft Light”. With a light background, its changes can't show while your browser forces dark colors; save to keep them.");
+    assert.equal(THEME_WORDS.hintForced('Mine', true),
+      "Editing “Mine”. With a light background, its changes can't show while your browser forces dark colors. Save replaces it; give it a new name to save a copy.");
+    const hostile = `<img src=x>\u202e${'n'.repeat(100)}`;
+    const cut = `“<img src=x>${'n'.repeat(69)}…”`;
+    assert.equal(THEME_WORDS.forcedKept(hostile, hostile), ` The page shows ${cut} in place of ${cut} until that stops.`);
+    for (const custom of [true, false]) assert.ok(THEME_WORDS.hintForced(hostile, custom).includes(cut), String(custom));
   });
 
   test('a long or hostile name is cut and cleaned', () => {

@@ -18,12 +18,16 @@
 // included. While `themesBlocked` gives a reason, Save and Import are `aria-disabled` with the reason line under the tiles (`REASON_ID`, drawn by
 // appearance.js); the colors, the preview, Reset and Export still work.
 //
+// While the browser forces its dark colors (`theme.forced()`, v1.6.1), a draft with a light background is not what the page shows (the engine wears
+// a dark theme), and the hint over the controls says so; the draft, the inputs, Save and Export keep the true colors.
+//
 // `dispose()` ends the preview, so no way of closing Settings leaves an unsaved look. A save that ends after it still stores, picks and says so.
 // It never writes storage itself: every write is theme/library.js' or the engine's pick. A caller's mistake is a TypeError that names the argument.
 
 import { bubbleLeft } from './particles.js';
 import { createShadowPicker } from './shadow-picker.js';
 import { REASON_ID, THEME_GROUPS, THEME_WORDS, shadowText, themeText, themesBlocked } from './theme-model.js';
+import { isLightColor } from '../../theme/color.js';
 import { draftOf, hexOf, hexToHsl, hslToHex, pointOf, recolor, sameLook, shadowAt, shadowColorOf } from '../../theme/draft.js';
 import { THEME_FILE_MAX, importTheme, saveTheme, themeFile } from '../../theme/library.js';
 import { TEXT } from '../../theme/presets.js';
@@ -46,7 +50,7 @@ export function createThemeEditor(doc, options) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.createElementNS !== 'function') throw fail('doc must be a document');
   if (!isObj(options)) throw fail('options must be an object');
   const { theme, store, dialogs = { confirmDialog }, toast = showToast, save = saveText } = options;
-  if (!isObj(theme) || ['current', 'pick', 'preview', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
+  if (!isObj(theme) || ['current', 'forced', 'pick', 'preview', 'onApply', 'refresh'].some((m) => typeof theme[m] !== 'function')) {
     throw fail('theme must be a theme engine');
   }
   if (!isObj(store) || ['state', 'on', 'mutateKey'].some((m) => typeof store[m] !== 'function')) throw fail('store must be a store');
@@ -204,8 +208,17 @@ export function createThemeEditor(doc, options) {
   /** Whether the name field still names the source: empty, or the source's name as a text field shows it (without CR and LF). */
   const namesSource = () => ['', loaded.name.replace(/[\r\n]/g, '').trim()].includes(nameInput.value.trim());
 
+  /** The line over the controls; it goes by the draft's background while the browser forces its dark colors. */
+  function drawHint() {
+    const custom = loaded.custom === true;
+    let text;
+    if (theme.forced() && isLightColor(draft.vars['--bg'])) text = THEME_WORDS.hintForced(loaded.name, custom);
+    else text = custom ? THEME_WORDS.hintCustom(loaded.name) : THEME_WORDS.hintPreset(loaded.name);
+    if (hint.textContent !== text) hint.textContent = text;
+  }
+
   function drawName() {
-    hint.textContent = loaded.custom === true ? THEME_WORDS.hintCustom(loaded.name) : THEME_WORDS.hintPreset(loaded.name);
+    drawHint();
     const fallback = fallbackName();
     nameInput.setAttribute('placeholder', fallback);
     const empty = nameInput.value.trim() === '';
@@ -249,6 +262,8 @@ export function createThemeEditor(doc, options) {
   }
 
   function applied(cur) {
+    // before the early return: a preview's repaint (every input) and a change of the browser's forced dark come with the same `current()`
+    drawHint();
     if (cur === handled) return;
     handled = cur;
     if (ownPick) return;

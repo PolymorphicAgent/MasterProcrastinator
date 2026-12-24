@@ -8,6 +8,7 @@
 //   shadowText(shadow)                 a draft's shadow in words (item 7)
 //   themesBlocked(state)               over `store.state()`: why Save, Import and × can't work, or null
 //   REASON_ID                          the id of the visible line that shows that reason, for the controls that point at it
+//   FORCED_ID                          the id of the note about the browser's forced dark colors (v1.6.1), for the light themes' tiles
 //
 // It must never: show a raw status, reason, cause or key, or put a stored value in an error (a TypeError names the function and the argument).
 
@@ -20,6 +21,7 @@ const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
 
 export const REASON_ID = 'mp-themes-reason';
+export const FORCED_ID = 'mp-themes-forced';
 
 const quoted = (name) => `“${cutName(name)}”`;
 
@@ -31,10 +33,18 @@ export const THEME_GROUPS = Object.freeze([
 ].map(([label, fields]) => Object.freeze({ label, fields: Object.freeze(fields.map(([name, text]) => Object.freeze({ name, label: text }))) })));
 
 export const THEME_WORDS = Object.freeze({
+  // the note while the browser forces its dark colors (v1.6.1): what the page shows, never what is stored; `forced`, then one of the two
+  forced: 'Your browser is forcing dark colors on this page, so light themes can\'t show, nor can changes to one in the editor.',
+  forcedKept: (name, shown) => ` The page shows ${quoted(shown)} in place of ${quoted(name)} until that stops.`,
+  forcedPick: ' A light theme you pick shows when that stops.',
   // the editor
   title: 'Theme editor',
   hintPreset: (name) => `Editing a copy of ${quoted(name)}. Changes show on the whole page; save to keep them.`,
   hintCustom: (name) => `Editing ${quoted(name)}. Changes show on the whole page. Save replaces it; give it a new name to save a copy.`,
+  /** The editor's hint for a light draft while the browser forces its dark colors. */
+  hintForced: (name, custom) => (custom
+    ? `Editing ${quoted(name)}. With a light background, its changes can't show while your browser forces dark colors. Save replaces it; give it a new name to save a copy.`
+    : `Editing a copy of ${quoted(name)}. With a light background, its changes can't show while your browser forces dark colors; save to keep them.`),
   effects: 'Effects',
   particleColor: 'Particle color',
   particleOpacity: 'Particle opacity',
