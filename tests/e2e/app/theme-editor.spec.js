@@ -525,6 +525,26 @@ test('TE7. a read-only and a full store: a picked theme can still be edited on t
     await expect(control).toHaveAttribute('aria-describedby', 'mp-themes-reason');
   }
   await expect(await crossOf(dialog, mine)).toHaveAttribute('title', reason);
+  // a blocked Save and Import look disabled, in forced colors too; Reset does not
+  for (const control of [saveButton(editor), importing]) {
+    await expect(control).toHaveCSS('opacity', '0.5');
+    await expect(control).toHaveCSS('cursor', 'not-allowed');
+  }
+  await expect(button(editor, THEME_WORDS.reset)).toHaveCSS('opacity', '1');
+  await page.emulateMedia({ forcedColors: 'active' });
+  const gray = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('span'));
+    probe.style.color = 'GrayText';
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+  for (const control of [saveButton(editor), importing]) {
+    await expect(control).toHaveCSS('color', gray);
+    await expect(control).toHaveCSS('border-top-color', gray);
+  }
+  await expect(button(editor, THEME_WORDS.reset)).not.toHaveCSS('color', gray);
+  await page.emulateMedia({ forcedColors: 'none' });
   for (const [label, press] of [
     ['Save', async () => { await saveButton(editor).focus(); await page.keyboard.press('Enter'); }],
     ['Import', async () => { await importing.focus(); await page.keyboard.press('Enter'); }],
@@ -570,8 +590,11 @@ test('TE7. a read-only and a full store: a picked theme can still be edited on t
 
 test('TE8. at 390 and 320 px and in forced colors: nothing sideways, every control by Tab in order with its name, the sample card none', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'it sets its own widths');
-  await openReal(page);
+  // the active theme is a custom one with a long unbroken name: the hint shows it, and it must not widen the editor
+  const long = customTheme('custom_te8', 'W'.repeat(80));
+  await openReal(page, { [THEMES]: [long], [ACTIVE]: long.id });
   const { dialog, editor } = await openEditor(page);
+  await expect(editor.getByText(THEME_WORDS.hintCustom(long.name), { exact: true })).toBeVisible();
 
   /** The editor's controls, by role and name, in Tab order. */
   const ordered = [
@@ -610,6 +633,12 @@ test('TE8. at 390 and 320 px and in forced colors: nothing sideways, every contr
     for (const control of ordered.slice(0, 12)) await expect(control).toHaveAttribute('type', 'color'); // the eleven and the particles'
     await expect(color(editor, THEME_WORDS.shadowColor)).toHaveAttribute('type', 'color');
   }
+
+  // the empty name field's hint line holds the name too
+  await page.setViewportSize({ width: 320, height: 844 });
+  await nameInput(editor).fill('');
+  await expect(editor.getByText(THEME_WORDS.emptyName(long.name), { exact: true })).toBeVisible();
+  expect(await dialog.locator('.spanel:not([hidden])').evaluate((panel) => panel.scrollWidth - panel.clientWidth), 'the empty name').toBe(0);
 });
 
 // ----- TE9 -----

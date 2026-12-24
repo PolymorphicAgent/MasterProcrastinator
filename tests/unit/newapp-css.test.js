@@ -2707,7 +2707,14 @@ function editorCssProblems(css) {
     for (const d of decls) if (!`; ${body}`.includes(`; ${d};`)) out.push(`${selector} lacks ${d}`);
   };
   const columns = 'grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr))';
-  need('.theme-editor, .theme-name', ['display: grid', 'min-width: 0']);
+  // a long unbroken theme name stays inside the panel: the one column takes no width from its content, and the hint lines wrap anywhere
+  need('.theme-editor, .theme-name', ['display: grid', 'min-width: 0', 'grid-template-columns: minmax(0, 1fr)']);
+  need('.theme-editor .hint-line', ['overflow-wrap: anywhere']);
+  // a blocked Save or Import looks disabled, as every control that is disabled with a reason
+  const blocked = '.theme-editor button[aria-disabled="true"]';
+  need(blocked, ['opacity: .5', 'cursor: not-allowed', 'filter: none']);
+  const forced = rulesOf(mediaBlocks(css, '(forced-colors: active)').join(' ')).filter((r) => squash(r.selector) === blocked).map((r) => squash(r.body)).join(' ');
+  for (const d of ['color: GrayText', 'border-color: GrayText']) if (!`; ${forced}`.includes(`; ${d};`)) out.push(`forced-colors: ${blocked} lacks ${d}`);
   need('.egroups', ['display: grid', columns]);
   need('.egrp', ['min-width: 0', 'background: color-mix(in oklab, var(--surface-2) 50%, transparent)']);
   need('.egrp.fx', ['grid-column: 1 / -1', columns]);
@@ -2763,6 +2770,10 @@ describe('the theme editor judge, on planted sheets (it can fail)', () => {
       [swap('  box-shadow: var(--card-shadow);\n  font-size: 13px;', '  font-size: 13px;'), '.pvc lacks box-shadow: var(--card-shadow)'],
       [swap('  background: var(--bg);\n  color: var(--text);', '  background: var(--surface);\n  color: var(--text);'), '.pv lacks background: var(--bg)'],
       [swap('.pvc a {', '.pvc em {'), '.pvc a has no rule'],
+      [swap('  grid-template-columns: minmax(0, 1fr);\n  gap: 14px;', '  gap: 14px;'), '.theme-editor, .theme-name lacks grid-template-columns: minmax(0, 1fr)'],
+      [swap('.theme-editor .hint-line {\n  overflow-wrap: anywhere;', '.theme-editor .hint-line {\n  overflow-wrap: normal;'), '.theme-editor .hint-line lacks overflow-wrap: anywhere'],
+      [swap('.theme-editor button[aria-disabled="true"] {\n  opacity: .5;', '.theme-editor button[aria-disabled="true"] {\n  opacity: 1;'), '.theme-editor button[aria-disabled="true"] lacks opacity: .5'],
+      [swap('    color: GrayText;\n    border-color: GrayText;', '    border-color: GrayText;'), 'forced-colors: .theme-editor button[aria-disabled="true"] lacks color: GrayText'],
       [`${good}\n.egrp { min-width: 240px; }`, 'a fixed width in .egrp'],
       [`${good}\n.pv .x { width: 600px; }`, 'a fixed width in .pv .x'],
     ];

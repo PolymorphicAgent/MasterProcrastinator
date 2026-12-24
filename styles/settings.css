@@ -245,12 +245,24 @@ h3.sec-title {
 }
 
 /* The theme editor (v1.6.0, item 9; F3's `.editor`, `.egrp`, `.ecol`, `.pv`; ui/settings/theme-editor.js). The boxes go side by side where 200 px fit, so
-   one column at 320 px, and nothing in it has a width the panel can't hold. The color inputs are task.css'. */
+   one column at 320 px, and nothing in it has a width the panel can't hold: the one grid column takes no width from its content, so a theme's name (any
+   string, one long word too) wraps in the hint lines. A blocked Save or Import looks disabled. The color inputs are task.css'. */
 .theme-editor,
 .theme-name {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
+}
+
+.theme-editor .hint-line {
+  overflow-wrap: anywhere;
+}
+
+.theme-editor button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
 }
 
 .egroups {
@@ -592,6 +604,11 @@ h3.sec-title {
 
   .shp-svg:focus-visible {
     outline-color: Highlight;
+  }
+
+  .theme-editor button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
   }
 }
 
