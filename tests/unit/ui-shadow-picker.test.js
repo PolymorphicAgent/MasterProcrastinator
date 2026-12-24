@@ -112,6 +112,7 @@ describe('the circle', () => {
   test('a mistake of the caller is a TypeError that names it', () => {
     const { doc } = createFakeUiDom();
     const good = { label: 'Shadow direction', onMove() {} };
+    delete doc.createElementNS; // the shared fake has one since the theme editor mounts the picker
     assert.throws(() => createShadowPicker(doc, good), /createShadowPicker: doc/, 'a document without createElementNS');
     doc.createElementNS = (ns, tag) => doc.createElement(tag);
     assert.throws(() => createShadowPicker(doc, null), /createShadowPicker: options/);
