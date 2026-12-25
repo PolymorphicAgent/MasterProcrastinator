@@ -28,6 +28,9 @@
 // one task go by (the code that waited for the same work runs first: an export then opens its question, a save shows its toast), and then looks and reloads
 // in one step, without an await. Work again, a dialog, or a toast that has an Undo or an error in it: it waits for the end of that and starts over.
 //
+// A run nobody pressed for in this tab (`taken()`) stops instead of reloading over an undismissed `foreign` notice ("An older tab replaced your tasks"):
+// the notice and its one-click Restore are in the page's memory only. The ordinary prompt stands there then; a press reloads.
+//
 // Any `<dialog>` in the page counts, open or not (dialogs.js closes a busy one for a moment and opens it again). It gets the words "Update ready" as its last
 // line, since the prompt is under its backdrop. The dialogs that were there at a press (Settings, for About's Reload) don't count until they are used: a
 // key, a pointer or a change inside one after the press, About's Reload aside, makes it one like any other, until Reload is pressed in it again.
@@ -158,6 +161,8 @@ export function createUpdatePrompt(doc, options) {
   let running = null;
   /** Another build was taken while it ran. */
   let owed = false;
+  /** Nobody has pressed Reload in this tab: the running safe path is `taken()`'s alone. */
+  let unasked = false;
   /** The dialogs there at a press, unused since: the safe path does not wait for them. */
   let exempt = new Set();
   /** Looks again at what the safe path waits for (a dialog, a toast), or null. */
@@ -311,6 +316,17 @@ export function createUpdatePrompt(doc, options) {
     return dialogs.length > 0;
   };
   const toastHolds = () => doc.querySelector(HELD_TOAST) !== null;
+  /** A reload would lose this notice, and the user here may not have seen it. */
+  const noticeHolds = () => unasked && store.state().notices.some((n) => n.kind === 'foreign');
+
+  /** A safe path that ends without a reload, in a tab nobody pressed in: the prompt as for any waiting build. */
+  function standBy() {
+    writeNotes([]); // closing a dialog no longer reloads
+    owed = false; // a take during the wait is this one
+    say(UPDATE_WORDS.available, true);
+    setStatus('');
+    return 'held';
+  }
 
   /** Resolves once `holds()` is false, or after `ms`: looked at now, whenever something comes or goes in the page, and when `recheck` is called. */
   const until = (holds, ms = Infinity) => new Promise((resolve) => {
@@ -360,6 +376,7 @@ export function createUpdatePrompt(doc, options) {
       await nextTask();
       // No await from here to the reload: what is looked at is what is reloaded over.
       if (pendingWork() !== undefined) continue;
+      if (noticeHolds()) return standBy();
       if (dialogsHold()) {
         await until(dialogsHold);
         continue;
@@ -410,6 +427,7 @@ export function createUpdatePrompt(doc, options) {
   };
 
   function reload() {
+    unasked = false;
     if (running !== null) {
       exemptAll(); // pressed again, in Settings' About: that dialog is no reason to stay
       recheck?.();
@@ -426,6 +444,7 @@ export function createUpdatePrompt(doc, options) {
       reloadPage();
       return Promise.resolve('reloading');
     }
+    unasked = false;
     exempt = new Set();
     exemptAll();
     return go(pressedInNotice);
@@ -437,6 +456,7 @@ export function createUpdatePrompt(doc, options) {
       owed = true;
       return;
     }
+    unasked = true;
     exempt = new Set(); // nobody pressed anything
     go(walk);
   }

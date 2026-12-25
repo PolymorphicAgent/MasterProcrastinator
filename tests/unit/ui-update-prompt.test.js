@@ -127,9 +127,11 @@ function fakeStore(log = []) {
   const waiters = [];
   const store = {
     outdated: false,
+    /** The notices' kinds, as the store's `state().notices` holds them. */
+    notices: [],
     idleCalls: [],
     markOutdated() { log.push('mark'); store.outdated = true; },
-    state: () => ({ outdated: store.outdated }),
+    state: () => ({ outdated: store.outdated, notices: store.notices.map((kind) => ({ id: kind, kind })) }),
     pending: () => Object.fromEntries(['save', 'import', 'restore', 'export', 'background'].map((k) => [k, pending.get(k) ?? 0])),
     busy(kind) {
       pending.set(kind, (pending.get(kind) ?? 0) + 1);
@@ -1028,6 +1030,88 @@ describe('taken(): another build was taken for this tab', () => {
     assert.deepEqual(s.reloads, []);
     assert.equal(s.text(), UPDATE_WORDS.offline);
     assert.equal(s.buttons().length, 2);
+  });
+});
+
+// Review D22-1: the live-path 'foreign' notice (and its one-click Restore) is in the page's memory only, so a reload nobody pressed for would lose it unseen.
+describe('an undismissed "older tab replaced your tasks" notice', () => {
+  const reloaded = async (s) => {
+    await settle();
+    return s.reloads.length;
+  };
+  const held = (s) => {
+    assert.equal(s.text(), UPDATE_WORDS.available);
+    assert.equal(s.prompt.status(), '');
+    assert.equal(s.buttons().length, 2, 'Reload and Later');
+  };
+
+  test('taken(): no reload, the ordinary prompt; a press then reloads', async () => {
+    const s = setup();
+    s.store.notices = ['foreign'];
+    s.prompt.taken();
+    assert.equal(await reloaded(s), 0);
+    held(s);
+    assert.equal(s.store.outdated, true);
+    s.prompt.reload();
+    assert.equal(await reloaded(s), 1);
+  });
+
+  test('without it, or with another notice only, taken() reloads', async () => {
+    for (const notices of [[], ['write-failed', 'backup-failed']]) {
+      const s = setup();
+      s.store.notices = notices;
+      s.prompt.taken();
+      assert.equal(await reloaded(s), 1, notices.join());
+    }
+  });
+
+  test('one that arrives during the wait counts too', async () => {
+    const s = setup();
+    const end = s.store.busy('save');
+    s.prompt.taken();
+    await settle();
+    s.store.notices = ['foreign'];
+    s.prompt.taken(); // remembered: no second run over the same notice
+    end();
+    assert.equal(await reloaded(s), 0);
+    held(s);
+    assert.deepEqual(s.steps, [UPDATE_WORDS.waiting, '']);
+  });
+
+  test('over a dialog it does not say that closing it reloads', async () => {
+    const s = setup();
+    s.store.notices = ['foreign'];
+    s.openDialog();
+    s.prompt.taken();
+    assert.equal(await reloaded(s), 0);
+    assert.deepEqual(s.notes(), []);
+    held(s);
+  });
+
+  test('a press is never held by it: pressed, pressed during a taken() wait, and a take during a press that fails', async () => {
+    const pressed = setup();
+    pressed.store.notices = ['foreign'];
+    pressed.prompt.reload();
+    assert.equal(await reloaded(pressed), 1);
+
+    const joined = setup();
+    const end = joined.store.busy('save');
+    joined.prompt.taken();
+    await settle();
+    joined.store.notices = ['foreign'];
+    joined.prompt.reload();
+    end();
+    assert.equal(await reloaded(joined), 1);
+
+    const failed = setup({ served: true });
+    failed.store.notices = ['foreign'];
+    let go;
+    failed.worker.answer = new Promise((resolve) => { go = resolve; });
+    failed.prompt.reload();
+    await settle();
+    failed.prompt.taken();
+    go('failed');
+    assert.equal(await reloaded(failed), 1);
   });
 });
 
