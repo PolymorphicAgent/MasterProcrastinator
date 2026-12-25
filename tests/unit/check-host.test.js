@@ -7,20 +7,32 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import zlib from 'node:zlib';
 import {
   ORIGIN_IDS, PUBLIC_IDS, ToolError, buildPrivateProbes, diagnoseBytes, expectedCacheControl, judgeCsp, judgeHsts, loadRepoModules, main,
   parseArgs, probesFromHtml, runChecks, show, urlPathOf,
 } from '../../tools/check-host.mjs';
+import { parseBlock, renderBlock } from '../../server/lib/swblock.mjs';
+import { stampedRepo } from '../helpers/deploy.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
 const mods = await loadRepoModules(REPO_ROOT);
+// v1.7.1: the canned world serves a stamped copy of the repository and is judged against it (`precache` refuses the placeholder of
+// an unstamped sw.js, and no test compares hashes with the committed tree).
+const SITE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-checkhost-unit-'));
+const STAMPED = stampedRepo(path.join(SITE_DIR, 'repo')).root;
+after(() => fs.rmSync(SITE_DIR, { recursive: true, force: true }));
 const FILES = mods.allowlist.listSiteFiles(REPO_ROOT);
 const disk = (file) => fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')));
 
-/** What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw. */
-function world({ change = (req, res) => res, switched = true } = {}) {
+/**
+ * What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw.
+ * Changes on purpose in v1.7.1: /sw.js is the repository's own sw.js; a `repo` without one (withoutWorker) gets the tombstone.
+ */
+function world({ change = (req, res) => res, switched = true, repo = STAMPED } = {}) {
+  const files = repo === STAMPED ? FILES : mods.allowlist.listSiteFiles(repo);
+  const read = (file) => fs.readFileSync(path.join(repo, ...file.split('/')));
   const sec = mods.headers.securityHeaders({ production: true });
   const lower = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
   const answer = (status, body, mime, cache, extra = {}) => ({
@@ -33,7 +45,7 @@ function world({ change = (req, res) => res, switched = true } = {}) {
     calls.push(req);
     const p = req.path.split('?')[0];
     let res;
-    const file = p === '/' ? 'index.html' : p === '/v1/' ? 'v1/index.html' : FILES.find((f) => urlPathOf(f) === p);
+    const file = p === '/' ? 'index.html' : p === '/v1/' ? 'v1/index.html' : files.find((f) => urlPathOf(f) === p);
     if (req.base.startsWith('http://') && !req.base.includes('127.0.0.1')) {
       res = { status: 301, body: Buffer.alloc(0), headers: { location: `https://${new URL(req.base).hostname}${req.path}` } };
     } else if (switched && p === '/next.html') {
@@ -44,11 +56,11 @@ function world({ change = (req, res) => res, switched = true } = {}) {
       // v1.3.9: a missing file under /v1/ is the server's /v1/ page, under the classic policy.
       const mime = 'text/html; charset=utf-8';
       res = answer(404, mods.v1page.V1_PAGE, mime, mods.headers.CACHE_DEFAULT, mods.headers.cspHeaders('v1/index.html', mime));
-    } else if (p === '/sw.js') res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
+    } else if (p === '/sw.js' && !file) res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
     else if (p === '/api/health') res = answer(200, '{"ok":true,"reminders":"off"}', 'application/json; charset=utf-8', mods.headers.CACHE_API);
     else if (file) {
       const mime = mods.mime.mimeFor(file);
-      res = answer(200, disk(file), mime, expectedCacheControl(file, mods.headers), mods.headers.cspHeaders(file, mime));
+      res = answer(200, read(file), mime, expectedCacheControl(file, mods.headers), mods.headers.cspHeaders(file, mime));
     } else res = answer(404, 'Not found\n', 'text/plain; charset=utf-8', mods.headers.CACHE_DEFAULT);
     if (res.status === 200 && p !== '/api/health') {
       // ETag, 304 and gzip as the server does them, so the origin-only checks pass in the canned world too.
@@ -66,13 +78,26 @@ function world({ change = (req, res) => res, switched = true } = {}) {
   return transport;
 }
 
+/** Run `fn(repo)` with a copy of the repository that has no sw.js (a rollback's checkout): the server answers its tombstone. */
+async function withoutWorker(fn) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-nosw-'));
+  try {
+    fs.cpSync(path.join(REPO_ROOT, 'server'), path.join(tmp, 'server'), { recursive: true });
+    for (const f of FILES.filter((x) => x !== 'sw.js')) fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }), fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
+    return await fn(tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 const run = (transport, mode = 'origin', base = mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test') =>
-  runChecks({ mode, base, repo: REPO_ROOT, transport, modules: mods });
+  runChecks({ mode, base, repo: STAMPED, transport, modules: mods });
 const runSwitch = (transport, mode = 'origin', modules = mods) =>
-  runChecks({ mode, base: mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test', repo: REPO_ROOT, transport, modules, ids: ['switch-over'] });
+  runChecks({ mode, base: mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test', repo: STAMPED, transport, modules, ids: ['switch-over'] });
 const byId = (results, id) => results.find((r) => r.id === id);
 const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id);
 const setHeader = (res, name, value) => ({ ...res, headers: { ...res.headers, [name]: value } });
+const onPath = (wanted, fn) => (req, res) => (req.path === wanted ? fn(res) : res);
 const dropHeader = (res, name) => {
   const { [name]: _gone, ...headers } = res.headers;
   return { ...res, headers };
@@ -272,7 +297,7 @@ describe('each check on canned responses', () => {
 
   test('a check that reads nothing fails: a world that answers 404 to everything fails every file check', async () => {
     const r = await run(world({ change: (req, res) => ({ ...res, status: 404 }) }));
-    for (const id of ['content-type', 'csp', 'bytes', 'sw-js', 'health']) assert.equal(byId(r, id).ok, false, id);
+    for (const id of ['content-type', 'csp', 'bytes', 'sw-js', 'precache', 'health']) assert.equal(byId(r, id).ok, false, id);
   });
 
   test('both CSP headers fail with the Page Shield text; Report-Only alone fails with the CSP_MODE text; an extra directive fails', async () => {
@@ -339,8 +364,9 @@ describe('each check on canned responses', () => {
     assert.match(b.detail, /Cloudflare Web Analytics' beacon is taken out of \/ and \/index\.html/);
     const origin = await run(world({ change: inject(BEACON) }), 'origin');
     assert.ok(failing(origin).includes('bytes'), 'the origin never injects it, so there it is a failure (gzip fails too: the canned injection skips the gzipped body)');
+    // Changes on purpose in v1.7.1: `precache` judges the same page (asked with ?b=), so what `bytes` refuses, it refuses.
     for (const other of ['<script src="https://example.test/beacon.min.js"></script>', '<script>x()</script>', BEACON.replace('static.cloudflareinsights.com', 'static.cloudflareinsights.com.evil.test')]) {
-      assert.deepEqual(failing(await run(world({ change: inject(other) }), 'public')), ['bytes'], other);
+      assert.deepEqual(failing(await run(world({ change: inject(other) }), 'public')), ['precache', 'bytes'], other);
     }
     // the edge's line break with the tag (the live hostname at the cutover: one byte more than the file without it), on either side
     for (const spelled of [`${BEACON}\n`, `\n${BEACON}`, `${BEACON}\r\n`]) {
@@ -349,9 +375,9 @@ describe('each check on canned responses', () => {
       assert.equal(byId(r, 'bytes').warn, true);
     }
     // but never two line breaks, nor a line break that isn't next to the tag
-    assert.deepEqual(failing(await run(world({ change: inject(`\n${BEACON}\n`) }), 'public')), ['bytes']);
+    assert.deepEqual(failing(await run(world({ change: inject(`\n${BEACON}\n`) }), 'public')), ['precache', 'bytes']);
     const both = await run(world({ change: inject(`${BEACON}<script>x()</script>`) }), 'public');
-    assert.deepEqual(failing(both), ['bytes'], 'the beacon is taken out, the other script still fails');
+    assert.deepEqual(failing(both), ['precache', 'bytes'], 'the beacon is taken out, the other script still fails');
     assert.equal(byId(await run(world(), 'public'), 'bytes').warn, undefined, 'no beacon, no warning');
   });
 
@@ -377,7 +403,7 @@ describe('each check on canned responses', () => {
     assert.match(byId(r, 'security-headers').detail, /X-MP-Root present \(a --dev server\)/);
     for (const flags of [[], ['--json']]) {
       const lines = [];
-      const code = await main(['--origin', 'http://127.0.0.1:9', '--repo', REPO_ROOT, ...flags], { transport, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+      const code = await main(['--origin', 'http://127.0.0.1:9', '--repo', STAMPED, ...flags], { transport, out: (l) => lines.push(l), err: (l) => lines.push(l) });
       assert.equal(code, 1);
       const text = lines.join('\n');
       assert.ok(!text.includes('planted-root-xyz') && !text.includes(encodeURIComponent(planted)), text);
@@ -453,25 +479,20 @@ describe('each check on canned responses', () => {
     assert.deepEqual(failing(await run(probe)), ['private-paths']);
   });
 
+  // Changes on purpose in v1.7.1: the repository has a sw.js, so the tombstone's cases run on a copy without one.
   test('sw-js: wrong type, a CSP, another body; and a repository sw.js is what it must serve', async () => {
-    const wrongBody = await run(world({ change: (req, res) => (req.path === '/sw.js' ? { ...res, body: Buffer.from('//x') } : res) }));
-    assert.deepEqual(failing(wrongBody), ['sw-js']);
-    const withCsp = await run(world({ change: (req, res) => (req.path === '/sw.js' ? setHeader(res, 'content-security-policy', mods.headers.CLASSIC_CSP) : res) }));
-    assert.deepEqual(failing(withCsp), ['sw-js']);
-    const wrongType = await run(world({ change: (req, res) => (req.path === '/sw.js' ? setHeader(res, 'content-type', 'text/plain') : res) }));
-    assert.deepEqual(failing(wrongType), ['sw-js']);
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-sw-'));
-    try {
-      fs.cpSync(path.join(REPO_ROOT, 'server'), path.join(tmp, 'server'), { recursive: true });
-      for (const f of FILES) fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }), fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
-      fs.writeFileSync(path.join(tmp, 'sw.js'), '// a real worker\n');
-      const real = await runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: world() });
-      assert.equal(byId(real, 'sw-js').ok, false, 'the tombstone is served but the repository has its own sw.js');
-      const t2 = world({ change: (req, res) => (req.path === '/sw.js' ? { ...res, body: Buffer.from('// a real worker\n') } : res) });
-      assert.equal(byId(await runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: t2 }), 'sw-js').ok, true);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    await withoutWorker(async (tmp) => {
+      const check = (change) => runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: world({ repo: tmp, change }) });
+      const onWorker = (fn) => (req, res) => (req.path === '/sw.js' ? fn(res) : res);
+      assert.deepEqual(failing(await check()), [], 'the tombstone, for a repository without a sw.js');
+      assert.deepEqual(failing(await check(onWorker((res) => ({ ...res, body: Buffer.from('//x') })))), ['sw-js']);
+      assert.deepEqual(failing(await check(onWorker((res) => setHeader(res, 'content-security-policy', mods.headers.CLASSIC_CSP)))), ['sw-js']);
+      assert.deepEqual(failing(await check(onWorker((res) => setHeader(res, 'content-type', 'text/plain')))), ['sw-js']);
+    });
+    // the repository's own: the tombstone is not it
+    const tombstone = onPath('/sw.js', (res) => ({ ...res, body: Buffer.from(mods.tombstone.TOMBSTONE_JS) }));
+    assert.equal(byId(await run(world({ change: tombstone })), 'sw-js').ok, false, 'the tombstone is served but the repository has its own sw.js');
+    assert.equal(byId(await run(world()), 'sw-js').ok, true);
   });
 
   test('health: misconfigured by name, an unexpected value, ok false, not JSON, a bad status', async () => {
@@ -518,7 +539,8 @@ describe('each check on canned responses', () => {
     assert.ok(asked.some((p) => /^\/v1\/js\/globals\.js\?v=/.test(p)), 'a probe with its query');
     assert.ok(asked.some((p) => /^\/v1\/vendor\/.*\.js\?v=/.test(p)));
     const added = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'cache-control', 'no-cache, s-maxage=60') : res) }), 'public');
-    assert.deepEqual(failing(added).sort(), ['cache-as-delivered', 'cache-control']);
+    // Changes on purpose in v1.7.1: / is one of the three paths of `edge-cache`, which wants exactly no-cache.
+    assert.deepEqual(failing(added).sort(), ['cache-as-delivered', 'cache-control', 'edge-cache']);
     assert.match(byId(added, 'cache-as-delivered').detail, /added max-age or s-maxage/);
   });
 
@@ -690,16 +712,201 @@ describe('main', () => {
     assert.equal(await main(['--origin'], { err: (l) => err.push(l) }), 2);
     assert.equal(await main([], { err: () => {} }), 2);
     const out = [];
-    assert.equal(await main(['--origin', 'http://127.0.0.1:9', '--repo', REPO_ROOT, '--json'], { transport: world(), out: (l) => out.push(l) }), 0);
+    assert.equal(await main(['--origin', 'http://127.0.0.1:9', '--repo', STAMPED, '--json'], { transport: world(), out: (l) => out.push(l) }), 0);
     const parsed = JSON.parse(out.join('\n'));
     assert.deepEqual(parsed.map((r) => r.id), [...ORIGIN_IDS]);
     assert.ok(parsed.every((r) => typeof r.ok === 'boolean' && typeof r.detail === 'string'));
   });
   test('one line per check in the text form: "ok|FAIL|warn <id> <detail>" and a summary', async () => {
     const out = [];
-    await main(['--public', 'https://203.0.113.9', '--repo', REPO_ROOT], { transport: world(), out: (l) => out.push(l) });
+    await main(['--public', 'https://203.0.113.9', '--repo', STAMPED], { transport: world(), out: (l) => out.push(l) });
     assert.match(out[0], /^warn public-host /);
     assert.ok(out.slice(1, -1).every((l) => /^(ok|FAIL) [a-z-]+ /.test(l)));
-    assert.match(out.at(-1), /^check-host public https:\/\/203\.0\.113\.9: 13 checks, 0 failed, 1 warnings$/);
+    assert.match(out.at(-1), /^check-host public https:\/\/203\.0\.113\.9: 15 checks, 0 failed, 1 warnings$/);
+  });
+});
+
+// v1.7.1 (item 7): `precache`, the worker's install judged from outside, on canned responses.
+describe('precache', () => {
+  const SW = fs.readFileSync(path.join(STAMPED, 'sw.js'), 'utf8');
+  const BLOCK = parseBlock(SW);
+  const { precache: LIST } = BLOCK;
+  /** The stamped sw.js with `list` in place of its block's (null: the placeholder). */
+  const swWith = (list) => `${SW.slice(0, BLOCK.start)}${renderBlock(list)}${SW.slice(BLOCK.end)}`;
+  const serve = (text) => onPath('/sw.js', (res) => ({ ...res, body: Buffer.from(text) }));
+  const only = async (change = (req, res) => res, mode = 'origin', repo = STAMPED) => {
+    const transport = world({ change, repo });
+    const [r, ...more] = await runChecks({ mode, base: mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test', repo, transport, modules: mods, ids: ['precache'] });
+    assert.deepEqual(more, []);
+    // runChecks always ends with security-headers, which asks for / and a missing path: not precache's requests.
+    return { ...r, calls: transport.calls.map((c) => c.path).filter((p) => p !== '/' && p !== '/mp-check-host-404') };
+  };
+  const asked = (file) => `${urlPathOf(file)}?b=${LIST.build}`;
+  const changeEntry = (url, fn) => ({ ...LIST, files: LIST.files.map((e) => (e.url === url ? fn(e) : e)) });
+
+  test('a stamped server: ok, and every file of the list is asked for as the worker asks, ?b=<build>', async () => {
+    assert.ok(LIST.files.length > 100, 'the stamped copy has a real list');
+    for (const mode of ['origin', 'public']) {
+      const r = await only(undefined, mode);
+      assert.equal(r.ok, true, r.detail);
+      assert.equal(r.warn, undefined);
+      assert.equal(r.detail, `/sw.js lists the ${LIST.files.length} files of build ${LIST.build}, and each is delivered with its sha256`);
+      assert.deepEqual([...r.calls].sort(), ['/sw.js', ...mods.allowlist.precacheFiles(STAMPED).map(asked)].sort());
+    }
+  });
+
+  test('the placeholder, an empty list, a script that does not compile, a lost marker, a 404 and a failed request each fail', async () => {
+    const cases = [
+      [serve(swWith(null)), /the precache block is the placeholder \(not stamped\)/],
+      [serve(swWith({ ...LIST, files: [] })), /the precache list is empty/],
+      [serve(`${SW}\n}\n`), /does not compile as a classic script/],
+      [serve(SW.replace('// </mp-precache>', '//')), /markers are missing or repeated/],
+      [serve(SW.replace('var PRECACHE = {', 'var PRECACHE = window.x || {')), /not in its format/],
+      [onPath('/sw.js', (res) => ({ ...res, status: 404 })), /\/sw\.js: status 404/],
+      [(req, res) => { if (req.path === '/sw.js') throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); return res; }, /\/sw\.js: request failed \(ECONNRESET\)/],
+    ];
+    for (const [change, detail] of cases) {
+      const r = await only(change);
+      assert.equal(r.ok, false, String(detail));
+      assert.match(r.detail, detail);
+    }
+  });
+
+  test('a mixed list: one file other than its sha256, only for the request with ?b=, fails precache and nothing else', async () => {
+    const mixed = onPath(asked('ABOUT.md'), (res) => ({ ...res, body: Buffer.concat([res.body, Buffer.from('one line more\n')]) }));
+    const all = await run(world({ change: mixed }));
+    assert.deepEqual(failing(all), ['precache']);
+    assert.equal(byId(all, 'precache').detail, `1 of ${LIST.files.length} failed: ABOUT.md: not the bytes of the list's sha256`);
+    const gone = await only(onPath(asked('ABOUT.md'), (res) => ({ ...res, status: 503 })));
+    assert.match(gone.detail, /ABOUT\.md: status 503/);
+    const dead = await only((req, res) => { if (req.path === asked('src/main.js')) throw Object.assign(new Error('x'), { code: 'ETIMEDOUT' }); return res; });
+    assert.equal(dead.ok, false);
+    assert.match(dead.detail, /src\/main\.js: request failed \(ETIMEDOUT\)/);
+    const stale = await only(serve(swWith(changeEntry('styles/base.css', (e) => ({ ...e, sha256: '0'.repeat(64) })))));
+    assert.match(stale.detail, /styles\/base\.css: not the bytes of the list's sha256/);
+  });
+
+  test('the list\'s URL set is the repository\'s precacheFiles: a file less, a file more (never asked for) and a file twice each fail', async () => {
+    const less = await only(serve(swWith({ ...LIST, files: LIST.files.filter((e) => e.url !== 'ABOUT.md') })));
+    assert.equal(less.ok, false);
+    assert.match(less.detail, /the list lacks 1 of the repository's files, the first ABOUT\.md/);
+    const more = await only(serve(swWith({ ...LIST, files: [...LIST.files, { url: 'package.json', sha256: '0'.repeat(64) }] })));
+    assert.equal(more.ok, false);
+    assert.match(more.detail, /the list has 1 more than the repository ships/);
+    assert.ok(!more.calls.some((p) => p.includes('package.json')), 'a path only the server names is not asked for');
+    assert.ok(!more.detail.includes('package.json'), 'nor printed');
+    const twice = await only(serve(swWith({ ...LIST, files: [...LIST.files, LIST.files[0]] })));
+    assert.equal(twice.ok, false);
+    assert.match(twice.detail, /the list names a file twice/);
+  });
+
+  test('a beaconed page: forgiven with a warning in public mode, in each spelling, for index.html alone; a failure in origin mode', async () => {
+    const BEACON = '<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v1" data-cf-beacon=\'{"token":"0123abcd"}\'></script>';
+    const inject = (file, tag) => onPath(asked(file), (res) => ({ ...res, body: Buffer.from(res.body.toString('latin1').replace('</body>', `${tag}</body>`), 'latin1') }));
+    for (const tag of [BEACON, `${BEACON}\n`, `\n${BEACON}`]) {
+      const r = await only(inject('index.html', tag), 'public');
+      assert.equal(r.ok, true, r.detail);
+      assert.equal(r.warn, true, 'a warning, never a plain pass');
+      assert.match(r.detail, /once Cloudflare Web Analytics' beacon is taken out of index\.html/);
+    }
+    const origin = await only(inject('index.html', BEACON));
+    assert.equal(origin.ok, false);
+    assert.match(origin.detail, /index\.html: not the bytes/);
+    for (const tag of [`\n${BEACON}\n`, `${BEACON} `, '<script>x()</script>']) {
+      assert.equal((await only(inject('index.html', tag), 'public')).ok, false, JSON.stringify(tag.slice(-12)));
+    }
+    const other = await only(inject('v1/index.html', BEACON), 'public');
+    assert.equal(other.ok, true, 'v1/ is not in the list');
+    const harness = await only(onPath(asked('ABOUT.md'), (res) => ({ ...res, body: Buffer.concat([res.body, Buffer.from(BEACON)]) })), 'public');
+    assert.equal(harness.ok, false, 'the tag in another file is not forgiven');
+  });
+
+  test('a repository without a sw.js (a rollback\'s checkout): ok, and nothing is asked', async () => {
+    await withoutWorker(async (tmp) => {
+      const r = await only(undefined, 'origin', tmp);
+      assert.equal(r.ok, true);
+      assert.equal(r.detail, 'the repository has no sw.js: nothing to check');
+      assert.ok(!r.calls.some((p) => p.includes('?b=')), 'no file of a list is asked for');
+    });
+  });
+});
+
+// v1.7.1 (item 7): `edge-cache`, --public only.
+describe('edge-cache', () => {
+  const PATHS = ['/sw.js', '/version.json', '/'];
+  const only = async (change = (req, res) => res) => {
+    const transport = world({ change });
+    const [r, ...more] = await runChecks({ mode: 'public', base: 'https://fake.test', repo: STAMPED, transport, modules: mods, ids: ['edge-cache'] });
+    assert.deepEqual(more, []);
+    return { ...r, asked: transport.calls };
+  };
+  const status = (value, where = PATHS) => (req, res) => (where.includes(req.path) ? setHeader(res, 'cf-cache-status', value) : res);
+
+  test('it is a --public check only', () => {
+    assert.ok(PUBLIC_IDS.includes('edge-cache') && !ORIGIN_IDS.includes('edge-cache'));
+    assert.equal(ORIGIN_IDS.length, 13);
+    assert.equal(PUBLIC_IDS.length, 14);
+  });
+
+  test('the three paths are asked twice each, at their own URL with nothing added, past the run\'s memo', async () => {
+    const r = await only();
+    assert.equal(r.ok, true, r.detail);
+    assert.equal(r.warn, undefined);
+    // the first is the public run's look at /; what follows the seven is security-headers', which runChecks always ends with
+    assert.deepEqual(r.asked.slice(0, 7).map((c) => c.path), ['/', '/sw.js', '/sw.js', '/version.json', '/version.json', '/', '/']);
+    for (const c of r.asked) assert.deepEqual(Object.keys(c.headers).sort(), ['accept-encoding', 'user-agent']);
+    // in a whole run, where the other checks have asked for these paths already, they are asked again
+    const t = world();
+    await run(t, 'public');
+    for (const p of PATHS) assert.ok(t.calls.filter((c) => c.path === p && c.base === 'https://fake.test' && !c.headers['if-none-match']).length >= 2, p);
+  });
+
+  // One row for each group of cf-cache-status.
+  test('HIT, STALE and UPDATING fail; MISS, EXPIRED and REVALIDATED warn and name the Cache Rule; BYPASS, DYNAMIC and no header pass; another value warns', async () => {
+    for (const p of PATHS) {
+      for (const value of ['HIT', 'STALE', 'UPDATING', 'hit']) {
+        const r = await only(status(value, [p]));
+        assert.equal(r.ok, false, `${p} ${value}`);
+        assert.ok(r.detail.includes(`${p}: cf-cache-status is ${value.toUpperCase()}: the edge answered from its copy`), r.detail);
+        assert.match(r.detail, /the Cache Rule that bypasses the edge cache/);
+      }
+      for (const value of ['MISS', 'EXPIRED', 'REVALIDATED']) {
+        const r = await only(status(value, [p]));
+        assert.equal(r.ok, true, `${p} ${value}`);
+        assert.equal(r.warn, true, `${p} ${value}`);
+        assert.equal(r.detail, `the edge stores ${p} (${value}): the Cache Rule that bypasses the edge cache for HTML, sw.js and version.json does not match it`);
+      }
+      for (const value of ['BYPASS', 'DYNAMIC']) {
+        const r = await only(status(value, [p]));
+        assert.equal(r.ok, true, `${p} ${value}`);
+        assert.equal(r.warn, undefined, `${p} ${value}`);
+      }
+      const odd = await only(status('NONE', [p]));
+      assert.equal(odd.warn, true);
+      assert.match(odd.detail, /an unknown cf-cache-status for .*\(NONE\)/);
+    }
+  });
+
+  test('the second answer is judged too: a MISS and then a HIT fails', async () => {
+    let n = 0;
+    const r = await only((req, res) => (req.path === '/version.json' ? setHeader(res, 'cf-cache-status', (n += 1) === 1 ? 'MISS' : 'HIT') : res));
+    assert.equal(n, 2);
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /\/version\.json: cf-cache-status is HIT/);
+  });
+
+  test('a Cache-Control that is not no-cache, a missing one, a status that is not 200 and a failed request each fail', async () => {
+    for (const p of PATHS) {
+      const added = await only(onPath(p, (res) => setHeader(res, 'cache-control', 'no-cache, max-age=14400')));
+      assert.equal(added.ok, false, p);
+      assert.ok(added.detail.includes(`${p}: Cache-Control is no-cache, max-age=14400, expected no-cache`), added.detail);
+      const none = await only(onPath(p, (res) => dropHeader(res, 'cache-control')));
+      assert.ok(none.detail.includes(`${p}: Cache-Control is missing`), none.detail);
+      const gone = await only(onPath(p, (res) => ({ ...res, status: 404 })));
+      assert.ok(gone.detail.includes(`${p}: status 404`), gone.detail);
+      const dead = await only((req, res) => { if (req.path === p) throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); return res; });
+      assert.equal(dead.ok, false, p);
+      assert.ok(dead.detail.includes(`${p}: request failed (ECONNRESET)`), dead.detail);
+    }
   });
 });

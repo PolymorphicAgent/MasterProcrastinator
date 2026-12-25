@@ -72,6 +72,8 @@
 //             `?q=${q}` pass, `/${p}`, `https${rest}` and `version${v}.json` fail. Any other first argument (an identifier, a call, a template that
 //             starts with `${`) fails. No `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource` or `importScripts` anywhere in src/. Accepted
 //             limit: a literal that is later rewritten through a variable passes; review catches that.
+//   worker    (v1.7.1, item 4) `serviceWorker`, `caches` and `BroadcastChannel` appear, in comment-stripped src/, only in src/net/worker.js: one module knows
+//             the service worker and its caches, and it asks nothing of storage.
 //   static    no dynamic import in src/ (`/\bimport\s*\(/` on comment-stripped text, so `import ('./x.js')` fails; `import.meta` passes). Where a static import
 //   imports   may point is v1.3.1's tests/unit/newapp-imports.test.js.
 //   batch     no file of src/ but db.js and adapters.js has a `.batch(` call: every multi-record write of the preview database is db.js's.
@@ -683,6 +685,8 @@ const PREVIEW_FILES = [
   'src/theme/color.js',
   // v1.7.0: the update check and its prompt
   'src/net/updates.js', 'src/ui/update-prompt.js',
+  // v1.7.1: the page's side of the service worker
+  'src/net/worker.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1682,9 +1686,10 @@ describe('html sinks, eval and new Function (v1.3.1, item 12)', () => {
 });
 
 describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at most two files (v1.3.1, item 12)', () => {
-  test('the real tree: exactly one file creates a policy, mp-md, in src/ui/project-md.js (mp-sw arrives with v1.7.1)', () => {
+  // Changes on purpose in v1.7.1 (item 4): src/net/worker.js creates the second policy.
+  test('the real tree: mp-md in src/ui/project-md.js and mp-sw in src/net/worker.js, no other', () => {
     assert.deepEqual(policyProblems(readSources()), []);
-    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0).map(([f, t]) => [f, policyCalls(t)]), [['src/ui/project-md.js', ['mp-md']]]);
+    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0).map(([f, t]) => [f, policyCalls(t)]), [['src/net/worker.js', ['mp-sw']], ['src/ui/project-md.js', ['mp-md']]]);
   });
 
   test('planted sources pass: mp-md in one file and mp-sw in another, a comment, and a longer name', () => {
@@ -1711,9 +1716,27 @@ describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at mo
   });
 });
 
+describe('worker: the service worker, its caches and its channel in one file (v1.7.1, item 4)', () => {
+  const workerUses = (sources) => Object.entries(sources)
+    .flatMap(([file, text]) => [...new Set(stripComments(text).match(/\b(?:serviceWorker|caches|BroadcastChannel)\b/g) ?? [])].map((word) => [file, word]))
+    .filter(([file]) => file !== 'src/net/worker.js');
+
+  test('the real tree: only src/net/worker.js names them, and it names all three', () => {
+    const sources = readSources();
+    assert.deepEqual(workerUses(sources), []);
+    for (const word of ['serviceWorker', 'caches', 'BroadcastChannel']) assert.match(stripComments(sources['src/net/worker.js']), new RegExp(`\\b${word}\\b`));
+  });
+
+  test('planted: each word in another file is found; a comment and a longer name are not', () => {
+    for (const text of ['navigator.serviceWorker.ready;', "caches.delete('x');", "new BroadcastChannel('x');"]) assert.equal(workerUses({ 'src/ui/a.js': text }).length, 1, text);
+    assert.deepEqual(workerUses({ 'src/ui/a.js': '// caches\nconst blobcaches = 1; /* serviceWorker */', 'src/net/worker.js': 'caches.keys();' }), []);
+  });
+});
+
 describe('fetch: a string or template literal with a same-origin path; no other network API (v1.3.1, item 12)', () => {
   // Changes on purpose in v1.7.0 (item 3): the update check is the second caller, with one request.
-  test('the real tree: fetch is called only in src/net/updates.js once and src/ui/project-md.js twice, with a same-origin literal each; no other network API', () => {
+  // Changes on purpose in v1.7.1 (item 4): the worker's side is the third: `/sw.js` (before an update, and with a `version.json` that is gone) and `/`.
+  test('the real tree: fetch is called only in src/net/updates.js once, src/net/worker.js three times and src/ui/project-md.js twice, with a same-origin literal each; no other network API', () => {
     const sources = readSources();
     assert.deepEqual(fetchProblems(sources), []);
     assert.deepEqual(networkUses(sources), []);
@@ -1721,7 +1744,7 @@ describe('fetch: a string or template literal with a same-origin path; no other 
       .map(([f, t]) => [f, (stripComments(t).match(/\bfetch\s*\(/g) || []).length])
       .filter(([, n]) => n > 0)
       .sort();
-    assert.deepEqual(callers, [['src/net/updates.js', 1], ['src/ui/project-md.js', 2]]);
+    assert.deepEqual(callers, [['src/net/updates.js', 1], ['src/net/worker.js', 3], ['src/ui/project-md.js', 2]]);
   });
 
   test('planted sources fail: a scheme, a protocol-relative start, an identifier, a call and a template that starts with ${', () => {

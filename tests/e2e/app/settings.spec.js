@@ -24,7 +24,6 @@ import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
-import { build } from '../../../src/version.js';
 import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
 import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
@@ -434,7 +433,7 @@ test('S6. a failed About fetch: the panel says so and nothing throws', async ({ 
   const about = dialog.locator('#settings-panel-about .about');
   await expect(about.locator('.hint-line').filter({ hasText: ABOUT_FAILED_TEXT })).toHaveText(ABOUT_FAILED_TEXT);
   await expect(about.locator('.pill')).toBeVisible();
-  await expect(about.locator('.about-head .hint-line').filter({ hasText: `Build ${build}` })).toBeVisible();
+  await expect(about.locator('.about-head .hint-line').filter({ hasText: `Build ${stampOf().build}` })).toBeVisible();
   await expect(about.locator('.about-update .hint-line')).toHaveText(/^Up to date\. Last check: .+\.$/);
   await expect(about.locator('.about-update button')).toBeHidden();
   await expect(about.getByRole('heading', { name: 'Classic version' })).toBeVisible();

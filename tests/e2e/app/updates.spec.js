@@ -16,8 +16,9 @@
 //   UP5   no outdated gate in `recomputeProtected` (the Delete of a backup unprotects its file); no gate in `processDueDeletes` or `dailyStep`
 //   UP5b  the same, and classic then deletes the file
 //   UP6   no scroll padding; no footer room (with the offline sentence too); the toast doesn't hide the prompt; no focus move under a toast, or after a dialog from the prompt closes over one; the prompt moves into an open dialog; ✕ doesn't give the focus back
-//   UP7   `store.idle` not awaited
-//   UP7b  no look for a dialog after the wait; no offline refusal
+//   UP7   `store.idle` not awaited (v1.7.1: for the background work, which holds the save here)
+//   UP7c  the user's work not waited for
+//   UP7b  the dialog not waited for after the save; no offline refusal
 //   UP8   the About head built only when the texts load; an `offline` verdict counted as a failure; the toast shown over another one
 //   UP8b  About placed only once its texts have settled
 //   UP9   `look()` with no 60 s limit; no `look()` in `lookAgain`
@@ -669,6 +670,7 @@ test('UP7. Reload waits for a save held on a slow IndexedDB, and the change is t
   await expect(prompt(page).getByRole('button')).toHaveCount(0);
   expect(await sameDocument(page), 'no navigation before the save ends').toBe(true);
   expect(navigations).toEqual([]);
+  await page.mouse.move(0, 0); // v1.7.1: the save's Undo toast holds the reload while it shows, and it comes where the pointer rests: hovered it would stay 30 s
 
   await Promise.all([page.waitForEvent('load'), releaseHeld(page)]);
   expect(await waitBooted(page)).toBe('ready');
@@ -676,10 +678,49 @@ test('UP7. Reload waits for a save held on a slow IndexedDB, and the change is t
   expect(navigations).toHaveLength(1);
 });
 
-test('UP7b. Reload does not reload over a dialog opened while it waited, nor while the device is offline', async ({ page, context }, testInfo) => {
+// v1.7.1 (item 5): UP7's held copy is background work, which the reload waits for by itself; here the save alone is pending.
+test('UP7c. Reload waits for a save that waits for another tab\'s lock, with no other work running', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await serveVersion(context, 'other');
+  await seedList(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  const other = await context.newPage(); // a page of the origin that holds the lock, as a slow tab would
+  await other.goto(CLASSIC_URL);
+  await page.clock.install();
+  await openReady(page);
+  await other.evaluate(() => new Promise((held) => {
+    navigator.locks.request('mp.tasks', () => new Promise((release) => {
+      window.__release = release;
+      held();
+    }));
+  }));
+  await checkbox(page, 'Bravo').click();
+  await expect.poll(() => pendingSaves(page)).toBe(1);
+  await page.evaluate(() => { window.__sameDocument = true; });
+  await reloadButton(page).click();
+  await expect(promptText(page)).toHaveText(UPDATE_WORDS.waiting);
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(5_000);
+  expect(await pendingSaves(page)).toBe(1);
+  expect(await sameDocument(page), 'the save holds the reload').toBe(true);
+
+  await Promise.all([page.waitForEvent('load'), other.evaluate(() => window.__release())]);
+  expect(await waitBooted(page)).toBe('ready');
+  expect((await completedOf(page)).Bravo).toBe(true);
+});
+
+// Changes on purpose in v1.7.1 (item 5): a dialog no longer ends the Reload; the page reloads when it closes. (No worker here: every project but `sw` blocks them.)
+test('UP7b. Reload reloads over no dialog opened while it waited, but when it closes, nor while the device is offline', async ({ page, context }, testInfo) => {
   desktopOnly(testInfo);
   await openWithSaveHeld(page, context);
   const navigations = navigationsOf(page);
+
+  // offline: no navigation, and it says so
+  await context.setOffline(true);
+  await reloadButton(page).click();
+  await expect(promptText(page)).toHaveText(UPDATE_WORDS.offline);
+  await expect(prompt(page).getByRole('button')).toHaveCount(2);
+  await context.setOffline(false);
+
   await reloadButton(page).click();
   await expect(promptText(page)).toHaveText(UPDATE_WORDS.waiting);
   await page.keyboard.press('n');
@@ -687,33 +728,18 @@ test('UP7b. Reload does not reload over a dialog opened while it waited, nor whi
   await expect(dialog).toBeVisible();
   const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
   await title.fill('typed meanwhile');
+  await expect(dialog.locator('.update-note'), 'not while the save runs').toHaveCount(0);
 
   await releaseHeld(page);
   await expect.poll(async () => (await completedOf(page)).Bravo, 'the save ends').toBe(true);
-  await expect.poll(() => promptText(page).textContent()).toBe(UPDATE_WORDS.available);
-  expect(await sameDocument(page), 'the page was not reloaded over the dialog').toBe(true);
-  expect(navigations).toEqual([]);
+  await page.clock.runFor(35_000); // past what background work and the save's toast may hold
+  await expect(dialog.locator('.update-note')).toHaveText(UPDATE_WORDS.note);
   await expect(dialog).toBeVisible();
   await expect(title).toHaveValue('typed meanwhile');
-
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await page.mouse.move(0, 0); // the pointer rests where the toast comes, and a hovered toast stays
-  await page.clock.runFor(7000); // the save's toast goes
-  await expect(prompt(page)).toBeVisible();
-  await expect(prompt(page).getByRole('button')).toHaveCount(2);
-
-  // offline: no navigation, and it says so
-  await context.setOffline(true);
-  await reloadButton(page).click();
-  await expect(promptText(page)).toHaveText(UPDATE_WORDS.offline);
-  await expect(prompt(page).getByRole('button')).toHaveCount(2);
-  expect(await sameDocument(page)).toBe(true);
+  expect(await sameDocument(page), 'the page was not reloaded over the dialog').toBe(true);
   expect(navigations).toEqual([]);
 
-  // online again it reloads
-  await context.setOffline(false);
-  await Promise.all([page.waitForEvent('load'), reloadButton(page).click()]);
+  await Promise.all([page.waitForEvent('load'), page.keyboard.press('Escape')]);
   expect(await waitBooted(page)).toBe('ready');
   expect(navigations).toHaveLength(1);
 });

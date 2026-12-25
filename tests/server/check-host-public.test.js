@@ -6,18 +6,27 @@
 // Changes on purpose at the switch-over (v1.3.9, item 7(d)): the `switch-over` check also fetches the /v1/ page (a missing file under /v1/), which is an
 // HTML page with the server's own Cache-Control and CSP, so an edge that rewrites every HTML answer, adds a max-age to it or changes its policy also fails
 // `switch-over`: the cases below list it beside the check they were written for.
+//
+// Changes on purpose in v1.7.1: the upstream serves a stamped copy of the repository (tests/helpers/deploy.js' stampedRepo), which --repo
+// names too; an edge that rewrites index.html fails `precache` beside `bytes`, and one that touches /'s Cache-Control `edge-cache`.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { PUBLIC_IDS, httpTransport, main, runChecks } from '../../tools/check-host.mjs';
-import { REPO_ROOT, startServer } from '../helpers/mpserver.js';
+import { stampedRepo } from '../helpers/deploy.js';
+import { startServer } from '../helpers/mpserver.js';
 import { isVersionedVendorPath } from '../../server/lib/headers.mjs';
 
 const HOST = 'fake.test';
-const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'switch-over'];
+const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'precache', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'edge-cache', 'switch-over'];
 
 let upstream;
+let tmp;
+let REPO;
 let proxy;
 let redirector;
 let mode = { edge: (res) => res, redirect: (path) => ({ status: 301, headers: { Location: `https://${HOST}${path}` } }) };
@@ -46,7 +55,9 @@ function forward(req, res) {
 }
 
 before(async () => {
-  upstream = { ...(await startServer({ dev: false })) };
+  tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-checkhost-public-')));
+  REPO = stampedRepo(path.join(tmp, 'repo'));
+  upstream = { ...(await startServer({ dev: false, script: REPO.script })) };
   proxy = await listen(forward);
   redirector = await listen((req, res) => {
     const out = mode.redirect(req.url);
@@ -58,6 +69,7 @@ after(async () => {
   proxy.server.close();
   redirector.server.close();
   await upstream.stop();
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 /** The transport of these tests: the real node:http one, with the two fake origins mapped to the two local servers. */
@@ -71,7 +83,7 @@ const transport = async (req) => {
 const defaults = { ...mode };
 async function runWith(edge, redirect) {
   mode = { edge: edge ?? defaults.edge, redirect: redirect ?? defaults.redirect };
-  return runChecks({ mode: 'public', base: `https://${HOST}`, repo: REPO_ROOT, transport });
+  return runChecks({ mode: 'public', base: `https://${HOST}`, repo: REPO.root, transport });
 }
 const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id).sort();
 const detail = (results, id) => results.find((r) => r.id === id).detail;
@@ -88,7 +100,7 @@ describe('check-host --public through a proxy that plays Cloudflare', () => {
     await assert.rejects(() => transport({ base: 'https://example.org', path: '/', headers: {} }), { code: 'ENOTFOUND' });
   });
 
-  test('a clean passthrough with edge noise (cf-ray, server: cloudflare, a weak ETag) fails nothing, in exactly the public id list', async () => {
+  test('a clean passthrough with edge noise (cf-ray, server: cloudflare, a weak ETag) fails nothing, in exactly the public id list (14 ids)', async () => {
     const results = await runWith((res) =>
       ({ ...res, headers: { ...res.headers, 'cf-ray': '8a1b2c3d4e5f-AMS', server: 'cloudflare', etag: `W/${res.headers.etag}`, 'cf-cache-status': 'DYNAMIC' } }));
     assert.deepEqual(results.map((r) => r.id), EXPECTED_IDS);
@@ -100,22 +112,23 @@ describe('check-host --public through a proxy that plays Cloudflare', () => {
   test('main prints the lines and exits 0 for a clean passthrough', async () => {
     mode = { edge: defaults.edge, redirect: defaults.redirect };
     const lines = [];
-    assert.equal(await main(['--public', `https://${HOST}`, '--repo', REPO_ROOT], { transport, out: (l) => lines.push(l) }), 0);
-    assert.match(lines.at(-1), /: 12 checks, 0 failed, 0 warnings$/);
+    assert.equal(await main(['--public', `https://${HOST}`, '--repo', REPO.root], { transport, out: (l) => lines.push(l) }), 0);
+    assert.match(lines.at(-1), /: 14 checks, 0 failed, 0 warnings$/);
   });
 
-  test('an injected <script> or <style> in the HTML: bytes, as "injected markup", and the /v1/ page of switch-over', async () => {
+  test('an injected <script> or <style> in the HTML: bytes, as "injected markup", precache, and the /v1/ page of switch-over', async () => {
     for (const tag of ['<script>window.x=1</script>', '<style>body{}</style>']) {
       const results = await runWith((res) => (isHtml(res) ? { ...res, body: Buffer.from(res.body.toString('utf8').replace('</head>', `${tag}</head>`)) } : res));
-      assert.deepEqual(failing(results), ['bytes', 'switch-over'], tag);
+      assert.deepEqual(failing(results), ['bytes', 'precache', 'switch-over'], tag);
       assert.match(detail(results, 'bytes'), /injected markup/);
       assert.match(detail(results, 'switch-over'), /\/v1\/mp-check-host-missing/, 'the /v1/ page is no longer the server\'s');
     }
   });
 
-  test(', max-age=14400 appended to the Cache-Control of CSS, JS and HTML: cache-control, cache-as-delivered and switch-over (the vendor file stays immutable)', async () => {
+  test(', max-age=14400 appended to the Cache-Control of CSS, JS and HTML: cache-control, cache-as-delivered, edge-cache (the page) and switch-over (the vendor file stays immutable)', async () => {
     const results = await runWith((res) => (isStatic(res) && unversioned(res) ? withHeader(res, 'cache-control', `${res.headers['cache-control']}, max-age=14400`) : res));
-    assert.deepEqual(failing(results), ['cache-as-delivered', 'cache-control', 'switch-over']);
+    assert.deepEqual(failing(results), ['cache-as-delivered', 'cache-control', 'edge-cache', 'switch-over']);
+    assert.match(detail(results, 'edge-cache'), /^\/: Cache-Control is no-cache, max-age=14400, expected no-cache/);
     assert.match(detail(results, 'switch-over'), /\/v1\/mp-check-host-missing: Cache-Control is no-cache, max-age=14400/);
     assert.match(detail(results, 'cache-as-delivered'), /added max-age or s-maxage/);
     assert.match(detail(results, 'cache-control'), /added max-age or s-maxage/);
@@ -189,6 +202,29 @@ describe('check-host --public through a proxy that plays Cloudflare', () => {
     assert.match(detail(results, 'csp'), /Page Shield/);
     assert.match(detail(results, 'switch-over'), /Page Shield/);
     assert.ok(!detail(results, 'csp').includes('csp-reporting'));
+  });
+
+  test('an edge that answers sw.js from its copy: only edge-cache; one that stores it: a warning of edge-cache alone', async () => {
+    const cf = (value) => (res) => (res.path === '/sw.js' ? withHeader(res, 'cf-cache-status', value) : res);
+    const hit = await runWith(cf('HIT'));
+    assert.deepEqual(failing(hit), ['edge-cache']);
+    assert.match(detail(hit, 'edge-cache'), /\/sw\.js: cf-cache-status is HIT/);
+    const miss = await runWith(cf('MISS'));
+    assert.deepEqual(failing(miss), []);
+    assert.deepEqual(miss.filter((r) => r.warn).map((r) => r.id), ['edge-cache']);
+  });
+
+  test('Cloudflare\'s beacon in the pages, as the edge adds it: bytes, precache and switch-over warn, nothing fails', async () => {
+    const BEACON = '<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v1" data-cf-beacon=\'{"token":"0123abcd"}\'></script>\n';
+    const results = await runWith((res) => (isHtml(res) ? { ...res, body: Buffer.from(res.body.toString('latin1').replace('</body>', `${BEACON}</body>`), 'latin1') } : res));
+    assert.deepEqual(failing(results), []);
+    assert.deepEqual(results.filter((r) => r.warn).map((r) => r.id), ['precache', 'bytes', 'switch-over']);
+  });
+
+  test('a file of the precache list changed by the edge only for the worker\'s request (?b=): only precache', async () => {
+    const results = await runWith((res) => (res.path.startsWith('/ABOUT.md?b=') ? { ...res, body: Buffer.concat([res.body, Buffer.from(' ')]) } : res));
+    assert.deepEqual(failing(results), ['precache']);
+    assert.match(detail(results, 'precache'), /ABOUT\.md: not the bytes of the list's sha256/);
   });
 
   test('a private path answered 200 by the edge (a rule serving a file): only private-paths', async () => {

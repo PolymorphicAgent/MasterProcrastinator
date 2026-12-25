@@ -15,6 +15,9 @@
 // whose Host header is localhost, 127.0.0.1 or [::1] with the server's own port (DNS rebinding). Without --dev none of
 // those features exist.
 //
+// With --dev, sw.js, version.json and src/version.js are served as a stamp of the files on disk would write them (lib/live.mjs),
+// when tools/stamp.mjs is beside this server's folder; the start lines then name the build.
+//
 // An optional module, server/routes/reminders.mjs (v1.8), is mounted before the server listens if the file exists, found
 // from this file's own location (lib/modules.mjs). SIGTERM and SIGINT shut down in order (lib/lifecycle.mjs) and print
 // "mp-server: stopped". --new-key hands the rest of the command line to server/lib/keys.mjs (v1.8) and starts no server.
@@ -28,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from './lib/cli.mjs';
 import { createMpServer } from './lib/create-server.mjs';
 import { isLoopbackAddress } from './lib/devguard.mjs';
+import { createLive } from './lib/live.mjs';
 import { installShutdown } from './lib/lifecycle.mjs';
 import { errorLabel } from './lib/log.mjs';
 import { loadReminders } from './lib/modules.mjs';
@@ -81,9 +85,11 @@ async function main() {
     return fail(message, code);
   };
 
+  const live = opts.dev ? await createLive(root) : null;
+
   let mp;
   try {
-    mp = createMpServer({ root, dev: opts.dev, host: opts.host, cspMode: opts.cspMode, reminders: mounted });
+    mp = createMpServer({ root, dev: opts.dev, host: opts.host, cspMode: opts.cspMode, reminders: mounted, live });
   } catch (err) {
     return failAndClose(err.message);
   }
@@ -103,6 +109,8 @@ async function main() {
     }
     console.log(`mp-server (${opts.dev ? 'dev' : 'production'} mode)`);
     console.log(`root: ${mp.root}`);
+    const stamped = live?.current();
+    if (stamped) console.log(`build: ${stamped.build}`);
     console.log(`port: ${port}`);
     console.log(`url: http://${address.includes(':') ? `[${address}]` : address}:${port}/`);
     if (opts.dev) console.log('dev-only features on: X-MP-Root header, tests/harness/, /__dev/ref/<name>/, /__dev/fault');

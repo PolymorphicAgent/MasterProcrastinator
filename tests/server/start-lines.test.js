@@ -9,7 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { copyServer, request, runServer, startServer } from '../helpers/mpserver.js';
+import { REPO_ROOT, copyServer, request, runServer, startServer } from '../helpers/mpserver.js';
 
 /** Every wait for a child mp-server in this file is at least 30 s (another suite on this machine can stall a start for seconds). */
 const run = (options) => runServer({ timeout: 30_000, ...options });
@@ -90,6 +90,37 @@ describe('the start lines', () => {
         'dev-only features on: X-MP-Root header, tests/harness/, /__dev/ref/<name>/, /__dev/fault',
         '',
       ]);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  // v1.7.1: a dev server that serves the live stamped files (tools/stamp.mjs beside its server/ folder) names their build.
+  test('dev over the repository, which is live: a build: line after root:, the build version.json is served with', async () => {
+    const srv = await startServer({ dev: true });
+    try {
+      await srv.until(/^dev-only features on: .*\n/m, 30_000);
+      const { build } = JSON.parse((await request(srv, '/version.json')).text);
+      assert.match(build, /^[0-9a-f]{16}$/);
+      assert.deepEqual(lines(srv.output()), [
+        'mp-server (dev mode)',
+        `root: ${REPO_ROOT}`,
+        `build: ${build}`,
+        `port: ${srv.port}`,
+        `url: http://127.0.0.1:${srv.port}/`,
+        'dev-only features on: X-MP-Root header, tests/harness/, /__dev/ref/<name>/, /__dev/fault',
+        '',
+      ]);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('production over the repository prints the four lines and no build', async () => {
+    const srv = await startServer({ dev: false });
+    try {
+      await srv.until(/^url: .*\n/m, 30_000);
+      assert.deepEqual(lines(srv.output()), ['mp-server (production mode)', `root: ${REPO_ROOT}`, `port: ${srv.port}`, `url: http://127.0.0.1:${srv.port}/`, '']);
     } finally {
       await srv.stop();
     }

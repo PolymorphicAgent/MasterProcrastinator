@@ -118,16 +118,16 @@ body.selecting .app-footer {
   padding-bottom: calc(var(--bulk-room, 112px) + 88px);
 }
 
-/* The offline sentence takes the prompt to three lines on a phone (101.5 px): 24 px more while it shows. */
-:root:has(#update-prompt.is-offline:not(:empty)) {
+/* The offline sentence and the one of a failed download take the prompt to three lines on a phone (101.5 px): 24 px more while one shows. */
+:root:has(#update-prompt.is-long:not(:empty)) {
   scroll-padding-bottom: calc(var(--bulk-room, 0px) + 136px);
 }
 
-:root:has(#update-prompt.is-offline:not(:empty)) .app-footer {
+:root:has(#update-prompt.is-long:not(:empty)) .app-footer {
   padding-bottom: 136px;
 }
 
-:root:has(#update-prompt.is-offline:not(:empty)) body.selecting .app-footer {
+:root:has(#update-prompt.is-long:not(:empty)) body.selecting .app-footer {
   padding-bottom: calc(var(--bulk-room, 112px) + 112px);
 }
 

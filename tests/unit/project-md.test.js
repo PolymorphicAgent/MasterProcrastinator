@@ -153,17 +153,34 @@ describe('the project\'s own files', () => {
     assert.match(read('version-readmes', '1.6.md'), /Nothing stored changes/);
   });
 
-  test('the 1.7 notes render their three sections under the dialog\'s offset (v1.7.0)', () => {
+  // Changes on purpose in v1.7.1: a fourth section, "Offline".
+  test('the 1.7 notes render their four sections under the dialog\'s offset (v1.7.0)', () => {
     const notes17 = projectMarkdownToHTML(read('version-readmes', '1.7.md'), { headingOffset: 2 });
     assert.match(notes17, /^<h3>Version 1\.7<\/h3>/);
-    for (const heading of ['A new version', 'The last check', 'Installing']) assert.ok(notes17.includes(`<h4>${heading}</h4>`), heading);
+    for (const heading of ['A new version', 'Offline', 'The last check', 'Installing']) assert.ok(notes17.includes(`<h4>${heading}</h4>`), heading);
     assert.match(read('version-readmes', '1.7.md'), /An app installed from Safari starts empty: export your tasks first, then import them in it\./);
+  });
+
+  // v1.7.1 (the service worker, brief item 8): a refresh no longer brings a new build, and both texts say so in the same words; an
+  // installed app is told to open once while connected; a Reload reaches every tab, and one with a dialog waits.
+  test('ABOUT and the 1.7 notes say what changed with the worker: every tab reloads, a refresh brings nothing new, and it opens offline', () => {
+    for (const name of [['ABOUT.md'], ['version-readmes', '1.7.md']]) {
+      const text = read(...name);
+      const what = name.join('/');
+      assert.ok(text.includes('Refreshing the page no longer brings the new version: press Reload, or close every tab of the site and open it again.'), what);
+      assert.ok(text.includes('every open tab of the site'), what);
+      assert.ok(text.includes('**Update ready — reloads when you close this**'), what);
+      assert.match(text, /After one visit, the app opens without a connection/, what);
+      assert.match(text, /An installed app too: open it once while connected\./, what);
+      assert.doesNotMatch(text, /doesn't reload over a dialog|while your device is offline|\*\*Reload\*\* takes it/, what);
+    }
   });
 
   // The privacy promise (v1.7.0, the brief's item 9; SEC-9): the same words in ABOUT (the About tab and the first visit) and in README. Whitespace is folded, so a
   // rewrap is no change. v1.8.2 and v1.9.1 change it on purpose.
   const PROMISE = 'Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. '
-    + 'A check asks for one small file and sends nothing of yours. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
+    + 'A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app\'s own files, so it opens without a connection, and downloads a new copy when there is a new version. '
+    + 'The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
   const folded = (text) => text.replace(/\s+/g, ' ');
 
   /** What stands under a file's "Privacy" heading, up to the next section. */

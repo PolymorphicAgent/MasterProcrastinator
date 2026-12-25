@@ -86,6 +86,21 @@ dialog.mp-dialog::backdrop {
   font-size: 12px;
 }
 
+/* v1.7.1 (item 5): "Update ready", put last in a dialog that a reload waits for (src/ui/update-prompt.js). In the flow, not fixed: it stays as long as the
+   dialog does and would cover Save on a phone. Only the buttons move up. */
+.update-note {
+  flex: none;
+  margin: 0;
+  padding: 0 24px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.update-note:empty {
+  padding: 0;
+}
+
 .menu {
   position: fixed;
   z-index: 400;

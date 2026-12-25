@@ -1,0 +1,329 @@
+// Master Procrastinator: the service worker (v1.7.1). It keeps one whole, checked build of the app's own files, so the app opens
+// without a connection, and it serves that build until a newer one is taken. A classic script.
+//
+// Hand-written but for the block between the two marker lines, which tools/stamp.mjs writes (server/lib/swblock.mjs is its
+// format). No importScripts, no storage but caches, no clients.claim(), no log, no timer, and nothing is cached at run time.
+'use strict';
+
+// <mp-precache>
+var PRECACHE = {"version":"1.7.1","build":"5f7139eba8bded13","cache":"mp-1.7.1-5f7139eba8bded13","files":[
+{"url":"ABOUT.md","sha256":"149b540763a32f98dd72c05b87a3ef46dd1e9b7f80df3ffe00edd3e461be5d76"},
+{"url":"img/apple-touch-icon.png","sha256":"5af4ed3a7e4b1dcfe0052fed2d7032d08cfadbd7f8f5f4227640b72467a972de"},
+{"url":"img/circle.png","sha256":"ef9bdd3ad7c662a25f61bcaf794a412546b9ff063a4a326b79540daefd37dafd"},
+{"url":"img/discord.svg","sha256":"4a41f8ece214084a24d739160d4986eee02aca6159ce1db46339599b7c198310"},
+{"url":"img/email.svg","sha256":"824006579d4b4bd78eb325eec01e84978a6feaf0860878b3de71aa25d5435b7e"},
+{"url":"img/favicon.ico","sha256":"40c7ac6720622a115ece98079ff7c93a7017d4d401892b2365c4d457a2a8217b"},
+{"url":"img/icon-192.png","sha256":"5cb324cebc551616124227dadc06dd3ce87837f0467ee3f056c5e016f16c4025"},
+{"url":"img/icon-512.png","sha256":"fe1212202e181680adcda9e38e754438689c0ceda1d6744f210272358d79ce72"},
+{"url":"img/icon-maskable-512.png","sha256":"1a1198853062594c9b9ed829efe7661cb0dd629eabda96c4f6fd4ee96ddd007f"},
+{"url":"img/logo-140.png","sha256":"ed71b1fa512a95c27f8def56a2e164ce7ed0df0de2565374217a46fe700d0704"},
+{"url":"img/logo-280.png","sha256":"d90932b8cb132b14e1fbba94237c8a8fd92ea9db1122db2ff3f0872b05608a90"},
+{"url":"img/placeholder.png","sha256":"5cf8f27f5cf9555b89cf12a2e280bb7bf8ff5469cc25c6cd8e4b78b1c40370d1"},
+{"url":"img/youtube.svg","sha256":"6913ecaa46113941befd01bd983ac129de0f5fad9a114c8ba0b3a8547518156d"},
+{"url":"index.html","sha256":"7e25c6b4f3121c77912988eb525924b949fd33795b3bde809a0f294a0166b9c5"},
+{"url":"manifest.webmanifest","sha256":"af5aeab1b1ebb9b3cd08f0f74302cf3d63a10e0d6223ca7e4db0c213a81ae9e4"},
+{"url":"src/boot/classic.js","sha256":"909601b72e7685bff0c1ac09b43c9dc654de3a048d767ac5c828b3e5f66e549d"},
+{"url":"src/core/adapters.js","sha256":"322b583c724e757fae8d24eefee519f1faa6806c5c2a5d89af65508ad546d366"},
+{"url":"src/core/backups.js","sha256":"0c99c3ddf5801eed47107bcc5dde3c82cc3d009c78d1589e1ae11e676f781ba2"},
+{"url":"src/core/blobs.js","sha256":"3d4a8483622cba824d31998936324d6f74f8e564a1b9753add1871014c6ed0a8"},
+{"url":"src/core/bus.js","sha256":"796569f2ee97ff5e3e5e77c2e4f33b9e43da1144b6dfc2ea4b5c0aab6897b8ee"},
+{"url":"src/core/db.js","sha256":"b71f65212227e31f830881a2996d930830864787cd20907c930170d3ebe471de"},
+{"url":"src/core/ids.js","sha256":"5c8dec79c89f323b1ef02492070591ecb08686776dbd5adb8c93f7212ee2541c"},
+{"url":"src/core/inline.js","sha256":"817d333437cd24b9d6814f4431faf34ca87027d23b48c161bbc8c97d7fc799dc"},
+{"url":"src/core/io.js","sha256":"d9fb3a92457d576460925b2968602be46972cb39d3d862432886ebbd6618bbec"},
+{"url":"src/core/markdown.js","sha256":"a2fdb8b5a2056e0df2ab96789e295ba485af58b91a335ac4ccfd0d97baaccdc0"},
+{"url":"src/core/migrate.js","sha256":"cb3e88ecbd61abac4f063abdab87f7718f077cd703e364a7e2370527c08c1c08"},
+{"url":"src/core/preview.js","sha256":"69985a9e9c262833d208d637e080f765748bc5d704512639dde00dd4d3660734"},
+{"url":"src/core/previewcopy.js","sha256":"4fb9c16944d662bc99b357e764bc60c5df714f2c12ad65db00de114670db7209"},
+{"url":"src/core/refs.js","sha256":"b7a2caff7e7c0f43103696d4873f6962a408ba5403183f68575bdf98ea300fa9"},
+{"url":"src/core/schema.js","sha256":"0776fb3ed8a406e0a7428af5567e0eb5e97b21fc9d6ed297656748d0ac69c7c9"},
+{"url":"src/core/semver.js","sha256":"16223c7399071b19c1dc3da8976ea96955b5fb995bbc7b1e84aea41ff6599809"},
+{"url":"src/core/storage.js","sha256":"e2a9a7105af6dbb484f351edbd28e8adb72092a7b35b78f28a5c30b910945599"},
+{"url":"src/core/store.js","sha256":"2ee83435b4cda82150587e1894659d3b2e78751f6321e7e8bfcd997192f6783b"},
+{"url":"src/core/tasksave.js","sha256":"e1c9329cee28c704beeff99f684c01af6c594e9201319ed77370bd697b5aa8a2"},
+{"url":"src/core/themeschema.js","sha256":"2fc3d3e926e1f034f85bf1fe0e51eac58afa9198369713aeeeb51b8c2f2f8e92"},
+{"url":"src/core/tiles.js","sha256":"452f15adc7f44f1e9a8e33adfd4dc158dfae2df23b5e54b0d866c2bb757f4020"},
+{"url":"src/core/time.js","sha256":"62b03ba98296d9690563deab51897724a5d4fdf5236ce991659ea994d7982f86"},
+{"url":"src/core/undo.js","sha256":"7e3fc71e710ea56c62dfbf7a4c1b30ca50ca579096c112559c98d6abaa68c8d1"},
+{"url":"src/core/whatsnew.js","sha256":"5e868ef809cc750d8a0a41252eae9129a189e7b811f043fa515c9f320afd7ebe"},
+{"url":"src/fx/control.js","sha256":"ad6c504c9cc026b812804ed7e662fc2274ee413c4686fc4c51a3936e6bd9c97d"},
+{"url":"src/fx/particles.js","sha256":"c4791c10e0f9ac826a40b7c2c9a015f891576b42d4e0fd5c7abf17ccac177c86"},
+{"url":"src/main.js","sha256":"429c4d923a49d74c87a7951a60c40cbf2e60b5f891dd4bfe853ee51d3a0603de"},
+{"url":"src/net/updates.js","sha256":"03d1198f4da0fa3f309c311ef98ccab69dcb0d4ccf69547ce14e1c255d8d1067"},
+{"url":"src/net/worker.js","sha256":"83f62780f65577d383bbb8729267974f35cd320cd85abde1351eace0271be650"},
+{"url":"src/theme/color.js","sha256":"fcdf30e504f1bd2ae865f2c898b6bdb82ab2e43071fcda619b30987d06181526"},
+{"url":"src/theme/draft.js","sha256":"ee623dc8be6e5751bcd1859866dc9505c8ea21a26280c6dd4d0eda31a567fd03"},
+{"url":"src/theme/engine.js","sha256":"c608c93a6d4e054ddfb967209a0e1718edc3f2dbe4f7325e1bb760d094ac2058"},
+{"url":"src/theme/forcedark.js","sha256":"c5d04e06b0abc3b05148f176651f1fa8b4896948c0adf9725a88653b72907dac"},
+{"url":"src/theme/library.js","sha256":"bf3d65961265d1ffc9405998b70b2d07341af39f2c90970bfe19f4fdbb0a9b26"},
+{"url":"src/theme/presets.js","sha256":"7a8ef0117187a052355feedadde786884a9c489588340151848e878e24a54937"},
+{"url":"src/theme/usercolor.js","sha256":"3abdbe25f9df95d971f9062e31758027b940bc0ed1f4aaa08dc2899bf1a39c61"},
+{"url":"src/ui/actions.js","sha256":"24f95f04ef60a10e3fb68a40935deacefd24969f3fa5fb1b9f94d2b1a97ccab9"},
+{"url":"src/ui/calendar/model.js","sha256":"01b70bce6a97465def415776c8918cf195d937f4cbca30e84665ee1ac9fd199f"},
+{"url":"src/ui/calendar/month.js","sha256":"a19e96ffd6f933338f8f14e737e7f26b56863edf9962d0c695a8d64219321876"},
+{"url":"src/ui/calendar/week.js","sha256":"c845666147208104a2f90829b8f4d02395d7e5f9ccb851447cdd542831a37b1e"},
+{"url":"src/ui/card.js","sha256":"787bb30a1e15a2660584ecb88185ae7193dee5d55a16534d907193d38a158f05"},
+{"url":"src/ui/data-model.js","sha256":"f8887ef73d8cbbaceb70e1375c674feac24cc2f02625afa7de4966f9bbe1704d"},
+{"url":"src/ui/dialog-date.js","sha256":"68847682c2b87772e1bc16ef38b83b8e54d468b88fb5e8b197c8e23d55e5e717"},
+{"url":"src/ui/dialog-task.js","sha256":"10e699add664a37c2f61b52afea8d4191388a292cc98e9c409e4b1d57f7175d7"},
+{"url":"src/ui/dialogs.js","sha256":"90c76264c69301e3ac735c31b32b41f63da9d4e66f0c4e03ec9d4024a0b41e73"},
+{"url":"src/ui/download.js","sha256":"c3de1f538ab6b814fefcf116ac72e8c03edd053b76580992cac83b02785f2074"},
+{"url":"src/ui/exporter.js","sha256":"95cbac91ad1288cb9257f7304ce7a28e5ed9105df720354ad0898ad487450707"},
+{"url":"src/ui/firstload.js","sha256":"2fce6eed132bf724602355876cac380c0771605cd63fe18c2bac001af1926256"},
+{"url":"src/ui/foreign.js","sha256":"b39ea92b9bd6e44ee734db78a61a57e1a3f326b47ccdc372f73d61667e11bc11"},
+{"url":"src/ui/header.js","sha256":"bd3402f5aba9d10284e17d645f2c9bcf9dbcae8acb32c1a44605551f04e831d0"},
+{"url":"src/ui/import.js","sha256":"6a0be50d3bdf80dc61ebe558e6de824877b65153e0fb0752defbc3e8f785e336"},
+{"url":"src/ui/keyboard.js","sha256":"6281607fb8f97355d68dab43b0ab7b2094e4ec9bd6e6a92ce8fbf0bdd1e26205"},
+{"url":"src/ui/list-model.js","sha256":"e1ef2a5f3ea4ab1c032fca7a4bb63649ce8f44547c6916871c54345170f2e3f9"},
+{"url":"src/ui/list.js","sha256":"6e53e63ab1d7c5ec9730d7a0144047b721046d7881a17d16935e9fe093c79f31"},
+{"url":"src/ui/md-dom.js","sha256":"1730da712384b4ddc7350e7b9d4e85fa90e29841151d269d77b4563b6360cf76"},
+{"url":"src/ui/menus.js","sha256":"744e77a6571bf9375a5104484e93cca17ef36953ba2e2f97c0209e2659f45b7a"},
+{"url":"src/ui/notices.js","sha256":"a1e2da85d4eadfacffc023013d9d9828b1b4fb12815655d31ceeabc8f3a05555"},
+{"url":"src/ui/pointer-drag.js","sha256":"2679a5000db7847e138b555ca2407de8025562841083f2211d151575752b742c"},
+{"url":"src/ui/preview-banner.js","sha256":"902fd3de28f6dc76c47c00b217a424a9948793aad26e64b6132b5f4535733123"},
+{"url":"src/ui/progress.js","sha256":"4b8c082bc24a010504d01720178a6cc687b3d87f48de1207823888eaf40eccfc"},
+{"url":"src/ui/project-md.js","sha256":"79e4db303ba5ccc1514476bdc97640cf56be2831ff620a34b5152a7e88c24689"},
+{"url":"src/ui/rail-model.js","sha256":"c2f543379372eee43af0ba7f8b9e7fcc835097ecbe952beb9cf53be42ae25e9f"},
+{"url":"src/ui/rail.js","sha256":"26d0a3cc59463c792fd1d4188fe0ab8db3c7ef4f2bd5e239fd88a12b1edba4a8"},
+{"url":"src/ui/raster.js","sha256":"dcd7b0106b93f685a14d67749de15827db8ddd8963a1469825d178b7efeb8bb6"},
+{"url":"src/ui/searchbar.js","sha256":"68faab3068bfea8a8281590f1b78a92116ecf0bdf28f1c744320ae4d4fbf8d5b"},
+{"url":"src/ui/select-mode.js","sha256":"fa24e5ac4ec8e7a5de4bfc29e06f8c3fa107ff33d7af7ecc14a25e0b778a725d"},
+{"url":"src/ui/select.js","sha256":"dbb1ecae18f0554858c77797f7e3493b3d5d0e63479c6fc15afc864d4fda5c9f"},
+{"url":"src/ui/settings/about.js","sha256":"b448d78d439cacadd47cd09d717b8faf11cbbd0a6c600ca56ac9333d1fef60d5"},
+{"url":"src/ui/settings/appearance.js","sha256":"8b5ed8e89defa575cbe90ade7d5e715d7006d03afe5ba5b30fc00bcad03d6966"},
+{"url":"src/ui/settings/data.js","sha256":"ee050f56c32b91cf9f12d340558ca693ad6ca83ea3841e0734fb1b1f759011d8"},
+{"url":"src/ui/settings/dialog.js","sha256":"b70801bdb0088797f696f30d8ee6786533f2c3825a6bf325019066a17612e956"},
+{"url":"src/ui/settings/particles.js","sha256":"bf70cfe01948be9e8e23211f5f1e82b0e681c7dbf5df147ccd0fdfd750be22a8"},
+{"url":"src/ui/settings/shadow-picker.js","sha256":"d74998ed5b5b828b58f75b8c96de4b0c385084215f3837df025e6eb70906d27d"},
+{"url":"src/ui/settings/theme-editor.js","sha256":"b494d08cdb8c8bad3906e034a2b3a53458d77b1688920f70ca674a3856049817"},
+{"url":"src/ui/settings/theme-model.js","sha256":"6912b3b8d88a9632dd6f19481a3b4ea3cefb63b040525b399e8101b9d47cb86a"},
+{"url":"src/ui/shell.js","sha256":"5a11a80538841f44652c33b0e31737e288234b2def02fd3d375edddd48847380"},
+{"url":"src/ui/sort.js","sha256":"c868dd9b6f801154b7d34e297739c8af6d740b3bb487c61bcb31a898cff10791"},
+{"url":"src/ui/tabs.js","sha256":"f1c3fdf9d7d488767344b7a98e56c63e7a3a15ad16aa4c1f3e87e9085172fd64"},
+{"url":"src/ui/task-model.js","sha256":"8a08272181684db8c099edb94d9b590f735cb5bb04d8d2f0f3c53047d83ec9b7"},
+{"url":"src/ui/tile-model.js","sha256":"6a97accc37b896e2f5ed04231c43e94ae5f22fa051528c244655ba62ccd0bb05"},
+{"url":"src/ui/tiles.js","sha256":"3fc5123c1119da45544b2d2d535363e7a8fdd63a6b8ed5d0e2f2d71da0574f0e"},
+{"url":"src/ui/toasts.js","sha256":"2c8154f7d731b99920e2295844522a9b84246406c85cdaf46bdf55f88b3293f5"},
+{"url":"src/ui/toolbar.js","sha256":"247b59d761bc266253d825f0256fd9c78b6986e382046e71f5c6871663f63cbc"},
+{"url":"src/ui/update-prompt.js","sha256":"1fc2d36e964bf53fb1ac6c30174e397f6ba686f4f2b66527dea452ddfe54cf36"},
+{"url":"src/ui/view.js","sha256":"763a9a4ad535e3b32231250d76e5d0f113582749d6683372da83a3bcfd1ff3bb"},
+{"url":"src/version.js","sha256":"9c0ebe228b34d4c038550931ebd935d4c545a6394f9b22494feb6ed99888fd96"},
+{"url":"styles/base.css","sha256":"bae6a57913d7e49cb448757316e2eb2d298e451f6c7649ce1e72566e7b68b307"},
+{"url":"styles/calendar.css","sha256":"5703b420366a4a8dd6578118c07d3fddd45bcacf2bbccb267761ec2d830ca700"},
+{"url":"styles/data.css","sha256":"c6867285ea509468710b331dbc3fd4bbcfb61f81400af2b1b98c18d28e426dd1"},
+{"url":"styles/forms.css","sha256":"5fe61eff2f23cf9b6cbae7b16e2de97e4e9880cfb0f43d19dfb8011a4fd52c29"},
+{"url":"styles/header.css","sha256":"7fe04ebd6621415291a144f4909108216e9cd81e99c9a579447416c530547857"},
+{"url":"styles/layout.css","sha256":"87024d3e85581259652abdd5a8a5cdc94d04bd94daaf63ac434ed8ef0762a83e"},
+{"url":"styles/list.css","sha256":"29908627c56f6ed3e827a9253340b23d9b0e09fdc4b1e6a4cd86caefbfb86616"},
+{"url":"styles/overlays.css","sha256":"8b0adb8b2a0ad730e0735e9370866bd0d3981ee1df2bcec439d45797476c25cf"},
+{"url":"styles/preview.css","sha256":"0a5d5c62d29e3fecc2a54c616889ea9129b648c8fe22c6eea2eb3d1695cc7391"},
+{"url":"styles/rail.css","sha256":"c84fd3133a792a649e74c26a647d5231b0010ecf0c34f25deee8137448158e7c"},
+{"url":"styles/settings.css","sha256":"7c45aa2080bef1588f25dd52813abf879446cc6602eefb6a96821fa6d4fe23b3"},
+{"url":"styles/task.css","sha256":"418f049366e020cb8e9fe8bd0d3dfe3b273d43435aaef0eeadc52d2bed3b135f"},
+{"url":"styles/tokens.css","sha256":"3a5e2cdcbac4a2ab4ad4022dfb4f82651890979aa47b70e0fad647c4fb8e274f"},
+{"url":"vendor/@fontsource/inter/5.3.0/LICENSE","sha256":"3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-400-normal.woff2","sha256":"f0bb586459ce8f09b238285040f17e3e9e9538b2c5a7aae0775194e33c36c3c3"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-600-normal.woff2","sha256":"6c2a37f82a676bcd441b735e4e2cda4edb8873a059ab9c362a84f0711f257041"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-800-normal.woff2","sha256":"e84cb164b47aaad63db12da876c341c59f78b6b25f9069dcdea3c1f8ca8b8f9b"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-ext-400-normal.woff2","sha256":"ef572f9187a8be018d9d9c2c6b77c1f6cb2af4199f02fc16c292ea10ab25a2cc"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-ext-600-normal.woff2","sha256":"509fca9c59564f9a846fa69bc647f9b050fc11abf1c9f6f3da71fb2d5ed425bd"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-ext-800-normal.woff2","sha256":"5c3f504d068a53469514175401cb3fe4d210231f44df0ef15d3da5f32d9ff445"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-greek-400-normal.woff2","sha256":"c15ddd00a9927b56f5c655a41f976f79bd848a20cce91fc14227751872a1cc27"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-greek-600-normal.woff2","sha256":"9c5a897f9d9fcfe60d90631d766ae62b4bf1edd76633fa7a4b2f8c87e036789b"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-greek-800-normal.woff2","sha256":"18a6a4a8e29310db74c01b9d85b30e708e0b1fd8d9a2d01a259b82fe4d112422"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-greek-ext-400-normal.woff2","sha256":"eadedd9e13c2582430a9fb1519eb86152fdabb483a6f66d90f8d8a52e977a1b7"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-greek-ext-600-normal.woff2","sha256":"399f94d75aa73403e40e2353e8c0cc75c38f7362a6ca263b3b02d9723157ffe5"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-greek-ext-800-normal.woff2","sha256":"33bc91a610e159df66b874231f4c8f0037ac947fdd1b270cc60a7ee658a2c21f"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2","sha256":"8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2","sha256":"f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-latin-800-normal.woff2","sha256":"a7d0a50f15d389cad679238466bdb5fc9787aa0715719064ce25abaff042820d"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-latin-ext-400-normal.woff2","sha256":"6744a7f509ebc6ab220a6cd4ea77e898adf014f03d88dcda5d45d8a9feefb4e9"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-latin-ext-600-normal.woff2","sha256":"e4bdf67b0cd15ca9e184509275be95db942195d3cc2b17f6a0452f2adf75d0bf"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-latin-ext-800-normal.woff2","sha256":"eade55593308b9e4916dd7f47826929ce3e40cad85a2b338d56e5fd1e7bf8e5e"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-vietnamese-400-normal.woff2","sha256":"547ad9fdaeb0ae43487f4b8a02e47c36553c0c0cb73c8aa98f93b7b615f6b55d"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-vietnamese-600-normal.woff2","sha256":"1aeb94ae9db052a4a2fe6f3046f928cff1fdbd7abdf870a9a01c13cae6faeba5"},
+{"url":"vendor/@fontsource/inter/5.3.0/files/inter-vietnamese-800-normal.woff2","sha256":"37852ffd38e1064bd06a0b95aed12cbb4f248c6f0b5ffcf9c1a4ffc40500b22c"},
+{"url":"vendor/@fontsource/share-tech-mono/5.3.0/LICENSE","sha256":"9909bc951ab73dcf212a1675aab327ffafa853c2b8e8d11a066b1bcc57afeefb"},
+{"url":"vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2","sha256":"41e6b9f297f7d9a2df2aaa274092f76d2f72711a15ca455f7f4f4f92caf16b72"},
+{"url":"vendor/MANIFEST.json","sha256":"203f97894577cbfcc1cca2cf73c976652aa3018496df78f67255b249909246ae"},
+{"url":"vendor/fonts/2026-12-05/fonts.css","sha256":"30c8d5a71c2a03ff26618b632dea623b6d444d1a5f2322a1fb68d381ab43a319"},
+{"url":"vendor/marked/15.0.12/LICENSE.md","sha256":"8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"},
+{"url":"vendor/marked/15.0.12/lib/marked.esm.js","sha256":"29e25cdf1a06075c90e9885af06ddd23fb22a5424ed23a61dda986c73a8af641"},
+{"url":"vendor/marked/15.0.12/marked.min.js","sha256":"3e7e7d7feb3e5d58cb6c804f68ab5c24cc7e5eb6270fd6e5cbb9124739217d0c"},
+{"url":"vendor/three/0.149.0/LICENSE","sha256":"852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d"},
+{"url":"vendor/three/0.149.0/build/three.min.js","sha256":"8a5f7249903b54d30f79f708699d2fed2d6a1d0741a4cd41377d1f01bb5a2271"},
+{"url":"vendor/three/0.149.0/build/three.module.js","sha256":"450d60513f2a2148c9648d89418c5507908455458b191747be2492262791693c"},
+{"url":"version-readmes/1.1.md","sha256":"f499398cf8b83074ef6e38b59c3689cf6a30fca5a01e9aaecb8b7592cba0ab60"},
+{"url":"version-readmes/1.3.md","sha256":"9684962aee93ce8abfc3c3a38c3bdd44607e37339bf2e979cf7a1abb61fc273c"},
+{"url":"version-readmes/1.4.md","sha256":"777a9cccf7f5b9fe35bf0b3c520efb2b99928f5da9ae1a51c9f89ffc0e46e9fa"},
+{"url":"version-readmes/1.5.md","sha256":"18b7d0816c7707ddb424865bde8c8e7573b3ade31950c6aeda526c3874b9bd66"},
+{"url":"version-readmes/1.6.md","sha256":"144080b1183a66bec68d88a2198df9539627082a506cb6f7ae8798dc84ffb51e"},
+{"url":"version-readmes/1.7.md","sha256":"38fd1ad7652866d46aa271d58f83c5161644d2c8e1dbbe452a862259e8ef8fb8"},
+{"url":"version-readmes/2.0.md","sha256":"cee3a0a3b01eb609e467b1bcc06c7ef2b64ca183323c868bf65645fe82ab07eb"}
+]};
+// </mp-precache>
+
+// A hash of the headers the server sends the app (server/lib/headers.mjs). The kept page keeps the headers of its install and
+// `build` covers no server file, so a changed policy changes this line, which changes `build`, which reaches every browser.
+// tests/unit/sw.test.js fails until it is updated.
+var HEADERS = '4c1f96d63cb2e3a8';
+
+// The channel on which a new worker says it is active, to every tab, controlled or not.
+var CHANNEL = 'mp-update';
+
+// The headers kept with a file. Content-Encoding and Content-Length are not true of the stored bytes, and a Report-Only policy
+// is never kept: CSP_MODE and the edge's settings are not in `build`, so it would outlast its cause.
+var KEPT_HEADERS = ['Content-Type', 'Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'Cross-Origin-Opener-Policy', 'Permissions-Policy'];
+
+// Cloudflare's Web Analytics beacon, which the edge injects into HTML, in its three spellings (server/lib/swblock.mjs has the
+// same; the unit test compares them).
+var BEACON = String.raw`<script\b[^>]*\ssrc=(["'])https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js[^"']*\1[^>]*>\s*<\/script>`;
+var BEACON_FORMS = [BEACON, BEACON + '\\r?\\n', '\\r?\\n' + BEACON];
+
+// True once a page asked this worker to take over: an older tab reloads only for a build somebody asked for.
+var asked = false;
+
+// The paths of the block's list, made at the first request.
+var paths = null;
+
+function hex(buffer) {
+  return Array.prototype.map.call(new Uint8Array(buffer), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
+}
+
+function digest(bytes) {
+  return self.crypto.subtle.digest('SHA-256', bytes).then(hex);
+}
+
+function at(url) {
+  return new URL(url, self.location.href).href;
+}
+
+// The form of `bytes` without the beacon whose hash is `want`, or null. What is stored is then byte for byte the stamped file.
+function withoutBeacon(bytes, want) {
+  // Not latin1: in a browser that is windows-1252 and changes bytes. A file that isn't UTF-8 rejects.
+  var text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  return BEACON_FORMS.reduce(function (done, form) {
+    return done.then(function (found) {
+      if (found) return found;
+      var out = new TextEncoder().encode(text.replace(new RegExp(form, 'g'), ''));
+      return digest(out).then(function (got) { return got === want ? out : null; });
+    });
+  }, Promise.resolve(null));
+}
+
+// The bytes to keep for `entry`: what was delivered, if its hash is the list's; for index.html alone, also what is left of it
+// without the beacon. Anything else rejects.
+function checked(entry, bytes) {
+  return digest(bytes).then(function (got) {
+    if (got === entry.sha256) return bytes;
+    var bad = new Error('a file of the build does not match its hash');
+    if (entry.url !== 'index.html') throw bad;
+    return withoutBeacon(bytes, entry.sha256).then(function (found) {
+      if (!found) throw bad;
+      return found;
+    });
+  });
+}
+
+function download(entry) {
+  // The query keeps the request from any cache on the way; the block's own build, so an edge can't answer with another one.
+  return fetch(at(entry.url) + '?b=' + PRECACHE.build, { cache: 'reload', credentials: 'omit', redirect: 'error' }).then(function (response) {
+    if (!response.ok || response.type !== 'basic') throw new Error('a file of the build was not delivered');
+    var headers = new Headers();
+    KEPT_HEADERS.forEach(function (name) {
+      var value = response.headers.get(name);
+      if (value !== null) headers.set(name, value);
+    });
+    // The page is kept only with an enforced policy, or the policy would be off for as long as the page is kept.
+    if (entry.url === 'index.html' && !headers.has('Content-Security-Policy')) throw new Error('the page came without its policy');
+    return response.arrayBuffer().then(function (buffer) {
+      return checked(entry, new Uint8Array(buffer));
+    }).then(function (bytes) {
+      return { url: entry.url, bytes: bytes, headers: headers };
+    });
+  });
+}
+
+// Everything is fetched and checked in memory before anything is stored. A failed install never empties a cache it did not
+// make: after a rollback the name can be the active worker's own.
+function install() {
+  if (!PRECACHE) return Promise.reject(new Error('this sw.js was never stamped'));
+  var name = PRECACHE.cache;
+  return Promise.all(PRECACHE.files.map(download)).then(function (files) {
+    return self.caches.has(name).then(function (had) {
+      return self.caches.open(name).then(function (cache) {
+        return Promise.allSettled(files.map(function (file) {
+          return Promise.resolve().then(function () {
+            return cache.put(at(file.url), new Response(file.bytes, { status: 200, headers: file.headers }));
+          });
+        })).then(function (results) {
+          var failed = results.find(function (r) { return r.status === 'rejected'; });
+          if (!failed) return undefined;
+          if (had) throw failed.reason;
+          return self.caches.delete(name).then(function () { throw failed.reason; });
+        });
+      });
+    });
+  });
+}
+
+// Every other mp- cache goes, unless a newer worker is installing or waiting: one of them could be its own, and the next
+// activation clears it.
+function clearOld() {
+  return self.caches.keys().then(function (names) {
+    if (self.registration.installing || self.registration.waiting) return undefined;
+    var old = names.filter(function (name) { return name.indexOf('mp-') === 0 && name !== PRECACHE.cache; });
+    return Promise.all(old.map(function (name) { return self.caches.delete(name); }));
+  });
+}
+
+function announce() {
+  if (typeof BroadcastChannel !== 'function') return;
+  var channel = new BroadcastChannel(CHANNEL);
+  channel.postMessage({ type: 'mp-activated', build: PRECACHE.build, asked: asked });
+  channel.close();
+}
+
+self.addEventListener('install', function (event) {
+  event.waitUntil(install());
+});
+
+self.addEventListener('activate', function (event) {
+  if (!PRECACHE) return;
+  // A cache that can't be deleted now is deleted at a later activation; the tabs are told either way.
+  event.waitUntil(clearOld().catch(function () {}).then(announce));
+});
+
+self.addEventListener('message', function (event) {
+  var data = event.data;
+  if (!data) return;
+  if (data.type === 'mp-skip-waiting') {
+    // Frozen: v1.7.2's src/boot/classic.js posts it.
+    asked = true;
+    event.waitUntil(self.skipWaiting());
+  } else if (data.type === 'mp-build' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ type: 'mp-build', build: PRECACHE ? PRECACHE.build : null });
+  }
+});
+
+// A request left alone gets no respondWith: the browser does what it would without a worker.
+self.addEventListener('fetch', function (event) {
+  var request = event.request;
+  if (!PRECACHE || request.method !== 'GET') return;
+  var url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  var path = url.pathname;
+  // Network only: the version check, the worker itself, the API and classic.
+  if (path === '/version.json' || path === '/sw.js' || path === '/v1' || path.indexOf('/v1/') === 0 || path.indexOf('/api/') === 0) return;
+  if (request.mode === 'navigate') {
+    if (path === '/') path = '/index.html';
+  } else if (url.search !== '') {
+    return;
+  }
+  if (!paths) paths = new Set(PRECACHE.files.map(function (file) { return new URL(file.url, self.location.href).pathname; }));
+  if (!paths.has(path)) return;
+  // caches.match and not caches.open: after a retire nothing may make the cache again.
+  event.respondWith(self.caches.match(url.origin + path, { cacheName: PRECACHE.cache }).catch(function () {}).then(function (hit) {
+    return hit || fetch(request);
+  }));
+});

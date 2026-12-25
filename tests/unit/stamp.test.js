@@ -8,8 +8,13 @@ import path from 'node:path';
 import {
   STAMPED, PLACEHOLDER_BUILD, TEXT_EXTENSIONS, shippedFiles, computeBuild, renderStamp, stampedFiles, readStamp, stamp, checkStamp, UsageError,
 } from '../../tools/stamp.mjs';
-import { listSiteFiles } from '../../server/lib/allowlist.mjs';
-import { makeFixture, fixtureFiles, writeFiles, STAMP_CLI } from '../helpers/stamp-fixture.js';
+import { listSiteFiles, precacheFiles } from '../../server/lib/allowlist.mjs';
+import { PLACEHOLDER_BLOCK, findBlock, parseBlock } from '../../server/lib/swblock.mjs';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
+import { makeFixture, fixtureFiles, workerFiles, writeFiles, STAMP_CLI } from '../helpers/stamp-fixture.js';
+import { stampedRepo, writeSite } from '../helpers/deploy.js';
+import { REPO_ROOT } from '../helpers/mpserver.js';
 
 /** Run `fn(fx)` with a fresh fixture, and remove it after. */
 async function withFixture(options, fn) {
@@ -165,7 +170,8 @@ describe('stamp(): the rules of section 2.7', () => {
       assert.equal(r.version, '1.3.1');
       assert.equal(r.build, computeBuild(fx.dir));
       assert.notEqual(r.build, PLACEHOLDER_BUILD);
-      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: r.build });
+      // Changes on purpose in v1.7.1: readStamp also tells killSW.
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: r.build, killSW: false });
       assert.equal(fx.read('src/version.js').toString(), stampedFiles(fx.dir, '1.3.1')['src/version.js']);
       assert.equal(fx.read('version.json').toString(), stampedFiles(fx.dir, '1.3.1')['version.json']);
       // an edited main.js is a changed build again
@@ -173,7 +179,7 @@ describe('stamp(): the rules of section 2.7', () => {
       const r2 = await stamp(fx.dir, '1.3.2');
       assert.equal(r2.status, 'written');
       assert.notEqual(r2.build, r.build);
-      assert.deepEqual(readStamp(fx.dir), { version: '1.3.2', build: r2.build });
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.2', build: r2.build, killSW: false });
     });
   });
 
@@ -197,7 +203,7 @@ describe('stamp(): the rules of section 2.7', () => {
       const r = await stamp(fx.dir, '2.0.0', { release: true });
       assert.equal(r.status, 'written');
       assert.equal(r.build, first.build, 'the build did not change');
-      assert.deepEqual(readStamp(fx.dir), { version: '2.0.0', build: first.build });
+      assert.deepEqual(readStamp(fx.dir), { version: '2.0.0', build: first.build, killSW: false });
     });
   });
 
@@ -262,6 +268,50 @@ describe('stamp(): the rules of section 2.7', () => {
   });
 });
 
+describe('--kill-sw (v1.7.1)', () => {
+  test('renderStamp puts one line in version.json and none in src/version.js', () => {
+    const r = renderStamp({ version: '1.3.1', build: 'abcdef0123456789', killSW: true });
+    assert.equal(r['version.json'], '{\n  "version": "1.3.1",\n  "build": "abcdef0123456789",\n  "killSW": true\n}\n');
+    assert.equal(r['src/version.js'], renderStamp({ version: '1.3.1', build: 'abcdef0123456789' })['src/version.js']);
+  });
+
+  test('a stamp with it writes the line over an unchanged build (the version stays), and the next stamp without it takes it out', async () => {
+    await withFixture({}, async (fx) => {
+      const first = await stamp(fx.dir, '1.3.1');
+      const on = await stamp(fx.dir, '1.3.2', { killSW: true });
+      assert.deepEqual(on, { status: 'written', version: '1.3.1', build: first.build });
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: first.build, killSW: true });
+      assert.deepEqual(checkStamp(fx.dir), { ok: true, problems: [] });
+      assert.deepEqual(await stamp(fx.dir, '1.3.2', { killSW: true }), { status: 'unchanged', version: '1.3.1', build: first.build });
+      const off = await stamp(fx.dir, '1.3.2');
+      assert.equal(off.status, 'written');
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: first.build, killSW: false });
+    });
+  });
+
+  test('readStamp takes the line only as the stamp writes it, and only in version.json', async () => {
+    await withFixture({}, async (fx) => {
+      await stamp(fx.dir, '1.3.1', { killSW: true });
+      const json = fx.read('version.json').toString();
+      for (const bad of [json.replace('true', 'false'), json.replace('true', '"true"'), json.replace(',\n  "killSW": true', ',\n  "killsw": true')]) {
+        fx.write('version.json', bad);
+        assert.match(readStamp(fx.dir).problem, /version\.json is not in the stamp's format/, bad);
+      }
+    });
+  });
+
+  test('the command line takes it with a version and refuses it with --check', async () => {
+    await withFixture({}, async (fx) => {
+      const w = await fx.cli(['1.3.1', '--kill-sw']);
+      assert.equal(w.code, 0, w.stderr);
+      assert.ok(fx.read('version.json').toString().includes('"killSW": true'));
+      const bad = await fx.cli(['--check', '--kill-sw']);
+      assert.equal(bad.code, 2, bad.stderr);
+      assert.match(bad.stderr, /--check takes no --kill-sw/);
+    });
+  });
+});
+
 describe('checkStamp()', () => {
   test('the placeholder fails, by name', async () => {
     await withFixture({}, (fx) => {
@@ -319,7 +369,7 @@ describe('checkStamp()', () => {
 
   test('readStamp tells a problem for a missing file and never reads a stale module cache', async () => {
     await withFixture({}, async (fx) => {
-      assert.deepEqual(readStamp(fx.dir), { version: '0.0.0', build: PLACEHOLDER_BUILD });
+      assert.deepEqual(readStamp(fx.dir), { version: '0.0.0', build: PLACEHOLDER_BUILD, killSW: false });
       await stamp(fx.dir, '1.3.1');
       assert.equal(readStamp(fx.dir).version, '1.3.1', 'the same process sees what was written');
       fs.rmSync(path.join(fx.dir, 'src', 'version.js'));
@@ -551,6 +601,267 @@ describe('the command line', () => {
       const text = lines.join('\n');
       assert.ok(!text.includes(fx.base), 'the temporary folder is not named');
       assert.doesNotMatch(text, /export const|<title>/);
+    });
+  });
+});
+
+// v1.7.1: the block of sw.js. The fixture has a sw.js (workerFiles): LF text files, a file under v1/.
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const withWorker = (fn, options = {}) => withFixture({ files: workerFiles(), ...options }, fn);
+const blockOf = (fx) => parseBlock(fx.read('sw.js').toString()).precache;
+const setBlock = (fx, block) => {
+  const text = fx.read('sw.js').toString();
+  const found = findBlock(text);
+  fx.write('sw.js', text.slice(0, found.start) + block + text.slice(found.end));
+};
+const hashOf = (files, url) => JSON.parse(/var PRECACHE = ([\s\S]*);\n\/\/ <\/mp-precache>/.exec(files['sw.js'])[1]).files.find((f) => f.url === url).sha256;
+
+describe('the block of sw.js (v1.7.1)', () => {
+  test('stampedFiles gives three texts, and two for a root without sw.js', async () => {
+    await withWorker((fx) => assert.deepEqual(Object.keys(stampedFiles(fx.dir, '1.3.1')), ['src/version.js', 'version.json', 'sw.js']));
+    await withFixture({}, (fx) => assert.deepEqual(Object.keys(stampedFiles(fx.dir, '1.3.1')), ['src/version.js', 'version.json']));
+  });
+
+  test('a stamp writes the version, the build, the cache name and a sha256 of every kept file: not sw.js, version.json or v1/', async () => {
+    await withWorker(async (fx) => {
+      const r = await stamp(fx.dir, '1.3.1');
+      assert.equal(r.status, 'written');
+      const block = blockOf(fx);
+      assert.deepEqual([block.version, block.build, block.cache], ['1.3.1', r.build, `mp-1.3.1-${r.build}`]);
+      assert.deepEqual(block.files.map((f) => f.url), precacheFiles(fx.dir));
+      assert.deepEqual(block.files.map((f) => f.url), ['img/a.png', 'index.html', 'src/a.js', 'src/main.js', 'src/version.js', 'styles/a.css']);
+      for (const f of block.files) assert.equal(f.sha256, sha(fx.read(f.url)), f.url);
+      assert.deepEqual(checkStamp(fx.dir), { ok: true, problems: [] });
+      // one file a line, and the rest of sw.js as it was
+      assert.ok(fx.read('sw.js').toString().includes('\n{"url":"src/a.js","sha256":"'));
+      const found = findBlock(fx.read('sw.js').toString());
+      assert.equal(fx.read('sw.js').toString().slice(found.end), "\nself.addEventListener('fetch', function () {});\n");
+    });
+  });
+
+  test("src/version.js's sha256 is of the new text, not of the file on disk", async () => {
+    await withWorker((fx) => {
+      const files = stampedFiles(fx.dir, '1.3.1');
+      assert.notEqual(files['src/version.js'], fx.read('src/version.js').toString(), 'the disk holds the placeholder');
+      assert.equal(hashOf(files, 'src/version.js'), sha(files['src/version.js']));
+    });
+  });
+
+  test('a change in the block leaves build; one outside it, in sw.js, changes it', async () => {
+    await withWorker((fx) => {
+      const before = computeBuild(fx.dir);
+      setBlock(fx, '// <mp-precache>\nvar PRECACHE = {"anything":1};\n// </mp-precache>');
+      assert.equal(computeBuild(fx.dir), before);
+      fx.write('sw.js', fx.read('sw.js').toString().replace("'fetch'", "'install'"));
+      assert.notEqual(computeBuild(fx.dir), before);
+    });
+  });
+
+  test('a stale block with the same build is written again (there would be no other way out), and the version stays', async () => {
+    await withWorker(async (fx) => {
+      const first = await stamp(fx.dir, '1.3.1');
+      const good = fx.read('sw.js');
+      setBlock(fx, PLACEHOLDER_BLOCK);
+      const again = await stamp(fx.dir, '1.3.2');
+      assert.deepEqual(again, { status: 'written', version: '1.3.1', build: first.build });
+      assert.deepEqual(fx.read('sw.js'), good);
+      assert.equal((await stamp(fx.dir, '1.3.2')).status, 'unchanged');
+    });
+  });
+
+  test('--release rewrites the block: its version and cache name, over an unchanged build', async () => {
+    await withWorker(async (fx) => {
+      const first = await stamp(fx.dir, '1.9.0');
+      const r = await stamp(fx.dir, '2.0.0', { release: true });
+      assert.equal(r.status, 'written');
+      assert.equal(blockOf(fx).cache, `mp-2.0.0-${first.build}`);
+      assert.equal(hashOf({ 'sw.js': fx.read('sw.js').toString() }, 'src/version.js'), sha(fx.read('src/version.js')));
+    });
+  });
+
+  test('a CR gives another sha256 (the hashes are of the raw bytes)', async () => {
+    await withWorker((fx) => {
+      const lf = hashOf(stampedFiles(fx.dir, '1.3.1'), 'src/a.js');
+      fx.write('src/a.js', fx.read('src/a.js').toString().replaceAll('\n', '\r\n'));
+      const crlf = stampedFiles(fx.dir, '1.3.1');
+      assert.notEqual(hashOf(crlf, 'src/a.js'), lf);
+      assert.equal(hashOf(crlf, 'src/a.js'), sha(fx.read('src/a.js')));
+    });
+  });
+
+  test('a text file with CR LF is refused by stamp() and is a problem of checkStamp(), each naming the first; never by stampedFiles', async () => {
+    await withWorker(async (fx) => {
+      fx.write('styles/a.css', 'body {\r\n}\r\n');
+      fx.write('src/a.js', 'export const a = 1;\r\n');
+      const before = fx.read('sw.js');
+      const r = await stamp(fx.dir, '1.3.1');
+      assert.equal(r.status, 'refused');
+      assert.match(r.reason, /^src\/a\.js holds CR LF/);
+      assert.deepEqual(fx.read('sw.js'), before);
+      assert.equal(readStamp(fx.dir).build, PLACEHOLDER_BUILD);
+      assert.match(checkStamp(fx.dir).problems.join('\n'), /src\/a\.js holds CR LF/);
+      assert.equal(Object.keys(stampedFiles(fx.dir, '1.3.1')).length, 3);
+    });
+  });
+
+  test('CR LF in sw.js itself is refused; in a file under v1/ (never kept) and in a binary file it is not', async () => {
+    await withWorker(async (fx) => {
+      fx.write('v1/index.html', '<!doctype html>\r\n');
+      assert.ok(fx.read('img/a.png').includes(Buffer.from('\r\n')));
+      assert.equal((await stamp(fx.dir, '1.3.1')).status, 'written');
+      fx.write('sw.js', fx.read('sw.js').toString().replaceAll('\n', '\r\n'));
+      assert.match((await stamp(fx.dir, '1.3.2')).reason, /^sw\.js holds CR LF/);
+    });
+  });
+
+  test('a missing or repeated marker refuses the stamp and fails the check, and nothing is written', async () => {
+    for (const source of ["'use strict';\n", `${PLACEHOLDER_BLOCK}\n${PLACEHOLDER_BLOCK}\n`]) {
+      await withWorker(async (fx) => {
+        fx.write('sw.js', source);
+        const before = bytesOf(fx);
+        const r = await stamp(fx.dir, '1.3.1');
+        assert.equal(r.status, 'refused');
+        assert.match(r.reason, /^sw\.js: the precache markers/);
+        assert.deepEqual(bytesOf(fx), before);
+        assert.throws(() => computeBuild(fx.dir), /markers/);
+        assert.match(checkStamp(fx.dir).problems.join('\n'), /markers/);
+      });
+    }
+  });
+
+  test('a shipped file name that a URL spells otherwise is refused', async () => {
+    for (const name of ['src/a b.js', 'src/a#b.js', 'src/a%20b.js', 'src/é.js']) {
+      await withWorker(async (fx) => {
+        fx.write(name, 'export {};\n');
+        const r = await stamp(fx.dir, '1.3.1');
+        assert.equal(r.status, 'refused', name);
+        assert.match(r.reason, /needs encoding/);
+        assert.match(r.reason, new RegExp(name.replace(/[.#%]/g, '\\$&')));
+      });
+    }
+  });
+
+  test('--kill-sw with a sw.js: checkStamp passes and the texts are renderStamp\'s for what readStamp reads', async () => {
+    await withWorker(async (fx) => {
+      await stamp(fx.dir, '1.3.1', { killSW: true });
+      assert.deepEqual(checkStamp(fx.dir), { ok: true, problems: [] });
+      const read = readStamp(fx.dir);
+      assert.equal(read.killSW, true);
+      for (const [file, text] of Object.entries(renderStamp(read))) assert.equal(fx.read(file).toString(), text, file);
+      assert.equal(blockOf(fx).build, read.build);
+    });
+  });
+});
+
+describe('checkStamp() and the block (v1.7.1)', () => {
+  const stampedFixture = (fn) => withWorker(async (fx) => {
+    await stamp(fx.dir, '1.3.1');
+    await fn(fx, fx.read('sw.js').toString());
+  });
+  const problemsAfter = async (change) => {
+    let problems;
+    await stampedFixture((fx, text) => {
+      change(fx, text);
+      problems = checkStamp(fx.dir).problems;
+    });
+    return problems.join('\n');
+  };
+
+  test('the placeholder, by name', async () => {
+    assert.match(await problemsAfter((fx) => setBlock(fx, PLACEHOLDER_BLOCK)), /^sw\.js: the precache block is the placeholder/);
+  });
+
+  test("a version, a build or a cache name that is not version.json's", async () => {
+    for (const change of [(t) => t.replace('"version":"1.3.1"', '"version":"1.3.0"'), (t) => t.replace(/"build":"[0-9a-f]{16}"/, '"build":"1111111111111111"'), (t) => t.replace(/"cache":"mp-[^"]*"/, '"cache":"mp-x"')]) {
+      assert.match(await problemsAfter((fx, text) => fx.write('sw.js', change(text))), /differs from version\.json's/);
+    }
+  });
+
+  test('a file missing from the list, one too many, one twice, a changed hash', async () => {
+    const line = /\{"url":"src\/a\.js","sha256":"[0-9a-f]{64}"\},\n/;
+    assert.match(await problemsAfter((fx, t) => fx.write('sw.js', t.replace(line, ''))), /does not list src\/a\.js \(1 missing\)/);
+    assert.match(await problemsAfter((fx, t) => fx.write('sw.js', t.replace(line, (m) => m.replace('src/a.js', 'src/gone.js') + m))), /lists src\/gone\.js, which is not shipped \(1 too many\)/);
+    assert.match(await problemsAfter((fx, t) => fx.write('sw.js', t.replace(line, (m) => m + m))), /lists a file twice/);
+    assert.match(await problemsAfter((fx, t) => fx.write('sw.js', t.replace(line, (m) => m.replace(/[0-9a-f]{64}/, '0'.repeat(64))))), /the sha256 of src\/a\.js is not the file's \(1 differ\)/);
+  });
+
+  test('a sw.js that does not compile, and a block that is not in its format', async () => {
+    assert.match(await problemsAfter((fx, t) => fx.write('sw.js', `${t}function (\n`)), /sw\.js does not compile/);
+    assert.match(await problemsAfter((fx) => setBlock(fx, '// <mp-precache>\nvar PRECACHE = 1 + 1;\n// </mp-precache>')), /not in its format/);
+  });
+});
+
+describe('the clean-tree check and sw.js (v1.7.1)', () => {
+  const git = (fn) => withWorker(fn, { git: true });
+
+  test('a sw.js that differs from HEAD only inside its block passes (a second stamp before the commit)', async () => {
+    await git(async (fx) => {
+      assert.equal((await fx.cli(['1.3.1'])).code, 0);
+      assert.match(fx.git(['status', '--porcelain=v1']), / sw\.js/);
+      const again = await fx.cli(['1.3.2', '--kill-sw']);
+      assert.equal(again.code, 0, again.stderr);
+      assert.match(again.stdout, /^stamp: written 1\.3\.1 /);
+    });
+  });
+
+  test('one that differs outside its block is refused, as is one without its markers', async () => {
+    for (const change of [(t) => `${t}// more\n`, () => "'use strict';\n"]) {
+      await git(async (fx) => {
+        fx.write('sw.js', change(fx.read('sw.js').toString()));
+        const r = await fx.cli(['1.3.1']);
+        assert.equal(r.code, 1, r.stdout);
+        assert.match(r.stderr, /not committed as they are on disk: sw\.js/);
+      });
+    }
+  });
+});
+
+describe('the sites of tests/helpers/deploy.js (v1.7.1)', () => {
+  const inTemp = async (fn) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-deploy-'));
+    try {
+      await fn(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // The one test that stamps what this repository ships: names a URL takes as they are, LF text files, a sw.js that compiles.
+  test("stampedRepo of this checkout passes checkStamp, holds the private files that check-host probes and lists only shipped files", async () => {
+    await inTemp((dir) => {
+      const { root, script } = stampedRepo(path.join(dir, 'repo'), { version: '9.9.9' });
+      assert.deepEqual(checkStamp(root), { ok: true, problems: [] });
+      assert.equal(readStamp(root).version, '9.9.9');
+      const { files } = parseBlock(fs.readFileSync(path.join(root, 'sw.js'), 'utf8')).precache;
+      assert.ok(files.length > 100);
+      assert.ok(!files.some((f) => /^(v1|server|tests|tools)\//.test(f.url) || f.url === 'sw.js' || f.url === 'version.json'));
+      assert.ok(fs.existsSync(script) && fs.existsSync(path.join(root, 'tools')) && fs.existsSync(path.join(root, 'tests', 'harness')));
+    });
+  });
+
+  // A tree stamped with --kill-sw: --dev serves its own killSW, so the copy check-host compares with must hold the same one.
+  test("stampedRepo takes killSW from this checkout's version.json, or from the caller", async () => {
+    await inTemp((dir) => {
+      const own = stampedRepo(path.join(dir, 'own'));
+      assert.equal(readStamp(own.root).killSW, readStamp(REPO_ROOT).killSW);
+      for (const killSW of [true, false]) {
+        assert.equal(readStamp(stampedRepo(path.join(dir, String(killSW)), { killSW }).root).killSW, killSW);
+      }
+    });
+  });
+
+  test('writeSite: a change makes another build; worker: false gives a root without sw.js; harness and killSW', async () => {
+    await inTemp((dir) => {
+      const a = writeSite(path.join(dir, 'a'), { version: '9.9.9' });
+      const b = writeSite(path.join(dir, 'b'), { version: '9.9.9', change: (root) => fs.appendFileSync(path.join(root, 'ABOUT.md'), 'more\n'), killSW: true });
+      assert.notEqual(a.build, b.build);
+      assert.deepEqual(checkStamp(b.root), { ok: true, problems: [] });
+      assert.equal(readStamp(b.root).killSW, true);
+      assert.ok(!fs.existsSync(path.join(a.root, 'tests')));
+      const c = writeSite(path.join(dir, 'c'), { worker: false, harness: true });
+      assert.ok(!fs.existsSync(path.join(c.root, 'sw.js')));
+      assert.ok(fs.existsSync(path.join(c.root, 'tests', 'harness', 'sw-page.html')));
+      assert.throws(() => writeSite(c.root), /not empty/);
     });
   });
 });

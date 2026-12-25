@@ -6,10 +6,11 @@
 // v1.7.0 (item 8): the head, the lines under it and the "Classic version" block never depend on a fetch: a failed one (the site down, the device offline,
 // just when a failed update check sends the user here) replaces only the two Markdown texts, by one line saying so. Under the head's line stand
 // `Build <16 hex>` (`build`, required) and, in real mode, the update check's line (`updateText`, not a live region), live while Settings is open, with
-// **Reload** once the tab is outdated (a press's answers, waiting and offline, are also put in a visually hidden status, for a screen reader). `updates` is { state, onChange, reload, store } (a TypeError in real mode without it; preview mode shows the build
-// only): the check's state and listener, the prompt's `reload()` and the store, whose `outdated` flag and `state` event the line follows. Pressed, Reload is
-// `aria-disabled` and the line says it waits; on 'offline' it works again with the offline sentence (until the next `different` verdict), on 'dialog' with
-// the line it had. Its subscriptions end with `signal`.
+// **Reload** once the tab is outdated. `updates` is { state, onChange, reload, status, onStatus, store } (a TypeError in real mode without it; preview mode
+// shows the build only): the check's state and listener, the prompt's `reload()` and its status text, and the store, whose `outdated` flag and `state` event
+// the line follows. v1.7.1 (item 5): while the prompt has a status (a step of a running Reload, or why it failed) the line shows that text, and a visually
+// hidden status says it too, for a screen reader. Reload works while one runs: pressed again it is no longer Settings that the running one waits for. The
+// subscriptions end with `signal`.
 //
 // v1.3.9 (the switch-over, item 12): in real mode the "Classic version" block holds "Always open classic", a switch (the Data tab's "Include
 // attachments" pattern, `label.switch` with a `role="switch"` checkbox) for the version choice, `mp.classic`. `local` (the page's local adapter) is
@@ -112,56 +113,35 @@ function buildChoiceSwitch(doc, { local, signal, toast }) {
   return { element: label, dispose };
 }
 
-/** Is `updates` what About's update line needs: { state, onChange, reload, store: { state, on } }? */
+/** Is `updates` what About's update line needs: { state, onChange, reload, status, onStatus, store: { state, on } }? */
 export function isAboutUpdates(updates) {
   const fns = (o, names) => o !== null && typeof o === 'object' && names.every((m) => typeof o[m] === 'function');
-  return fns(updates, ['state', 'onChange', 'reload']) && fns(updates.store, ['state', 'on']);
+  return fns(updates, ['state', 'onChange', 'reload', 'status', 'onStatus']) && fns(updates.store, ['state', 'on']);
 }
 
-/** The update check's line and its Reload: a `div.about-update`, redrawn at each check and at the store's `state` until `signal` aborts. */
+/** The update check's line and its Reload: a `div.about-update`, redrawn at each check, at the prompt's status and at the store's `state` until `signal` aborts. */
 function buildUpdateLine(doc, { updates, signal }) {
   const line = el(doc, 'p', 'hint-line'); // not a live region: the prompt is what is read out
   const button = el(doc, 'button', 'small', UPDATE_WORDS.reload);
   button.type = 'button';
-  // What a press of Reload answers, for a screen reader: the line is not live, and the prompt, which is, is inert under the dialog. In the page from the start.
+  // The steps of a Reload, for a screen reader: the line is not live, and the prompt, which is, is inert under the dialog. In the page from the start.
   const answer = el(doc, 'span', 'about-answer');
   answer.setAttribute('role', 'status');
-  /** null, 'waiting' (Reload is running) or 'offline' (it found the device offline). */
-  let press = null;
 
   function draw() {
     const outdated = updates.store.state().outdated === true;
-    let said = '';
-    if (press === 'waiting') said = UPDATE_WORDS.waiting;
-    else if (press === 'offline') said = UPDATE_WORDS.offline;
+    const said = updates.status();
     const text = said === '' ? updateText(updates.state(), outdated) : said;
     if (line.textContent !== text) line.textContent = text;
     if (answer.textContent !== said) answer.textContent = said; // only a change is read out
     button.hidden = !outdated;
-    if (press === 'waiting') button.setAttribute('aria-disabled', 'true'); // not `disabled`: it keeps the focus
-    else button.removeAttribute('aria-disabled');
   }
 
-  button.addEventListener('click', () => {
-    if (press === 'waiting') return;
-    press = 'waiting';
-    draw();
-    updates.reload().then((result) => {
-      if (result === 'reloading') return; // the page goes
-      press = result === 'offline' ? 'offline' : null;
-      draw();
-    });
-  });
+  button.addEventListener('click', () => { updates.reload(); });
   draw();
 
   if (signal === undefined || !signal.aborted) {
-    const offs = [
-      updates.onChange((state) => {
-        if (press === 'offline' && state.last.verdict === 'different') press = null;
-        draw();
-      }),
-      updates.store.on('state', draw),
-    ];
+    const offs = [updates.onChange(draw), updates.onStatus(draw), updates.store.on('state', draw)];
     signal?.addEventListener('abort', () => { for (const off of offs) off(); }, { once: true });
   }
 

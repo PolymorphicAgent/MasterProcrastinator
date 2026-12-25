@@ -4,7 +4,7 @@
 //   const updates = createUpdates({ build });   the running page's `build` (src/version.js)
 //   updates.check()     resolves to the verdict and never rejects; one at a time, a call during a check gets the same promise
 //   updates.look()      the focus check: nothing within LOOK_MS of the start of the last check, else check()
-//   updates.state()     { last: null | { at, verdict }, failures }
+//   updates.state()     { last: null | { at, verdict, build, killSW, gone }, failures }
 //   updates.onChange(fn)   fn(state) after each check, before its promise resolves; returns the unsubscribe
 //
 // The verdicts: `same` or `different` for a well-formed answer (status ok, a JSON object that isn't an array, `version` a string that passes `isVersion`,
@@ -12,7 +12,10 @@
 // and `failed` (everything else: rejected, timed out, not ok, not JSON, another shape). `version` and `build` never change shape (roadmap section 2.7):
 // the open tabs of every later build read them. `failures` counts `failed` in a row: `same` and `different` reset it, `offline` leaves it.
 //
-// The answer is untrusted: nothing of it is kept or shown, only the verdict. The request carries no cookie (`credentials: 'omit'`: a sibling site's
+// v1.7.1: `last` also says what the service worker's side needs (worker.js): `build` is a well-formed answer's, else null; `killSW` is true only for a
+// well-formed answer that says exactly `true`; `gone` is true only for a 404. The verdicts don't change by them.
+//
+// The answer is untrusted: nothing else of it is kept, and nothing of it is shown. The request carries no cookie (`credentials: 'omit'`: a sibling site's
 // cookie does not go along) and follows no redirect.
 
 import { createBus } from '../core/bus.js';
@@ -39,19 +42,21 @@ export function createUpdates({ build } = {}) {
 
   const state = () => Object.freeze({ last, failures });
 
-  /** One request and its verdict: never rejects, and leaves no timer. */
+  const answerOf = (verdict, extra = {}) => ({ verdict, build: null, killSW: false, gone: false, ...extra });
+
+  /** One request and what it says (a verdict and `last`'s other fields): never rejects, and leaves no timer. */
   async function ask() {
-    if (navigator.onLine === false) return 'offline';
+    if (navigator.onLine === false) return answerOf('offline');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DEADLINE_MS);
     try {
       const res = await fetch('version.json', { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal });
-      if (res.ok !== true) return 'failed';
+      if (res.ok !== true) return answerOf('failed', { gone: res.status === 404 });
       const data = await res.json();
-      if (!wellFormed(data)) return 'failed';
-      return data.build === build ? 'same' : 'different';
+      if (!wellFormed(data)) return answerOf('failed');
+      return answerOf(data.build === build ? 'same' : 'different', { build: data.build, killSW: data.killSW === true });
     } catch {
-      return 'failed';
+      return answerOf('failed');
     } finally {
       clearTimeout(timer);
     }
@@ -60,11 +65,12 @@ export function createUpdates({ build } = {}) {
   function check() {
     if (running !== null) return running;
     startedAt = Date.now();
-    running = ask().then((verdict) => {
+    running = ask().then((answer) => {
+      const { verdict } = answer;
       running = null;
       if (verdict === 'failed') failures += 1;
       else if (verdict !== 'offline') failures = 0;
-      last = Object.freeze({ at: Date.now(), verdict });
+      last = Object.freeze({ at: Date.now(), ...answer });
       bus.emit('change', state());
       return verdict;
     });

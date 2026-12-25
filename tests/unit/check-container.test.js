@@ -9,8 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import {
-  CHECK_IDS, checkResolver, judgeCaps, judgePid1, judgeUser, main, mountIsReadOnly, parseArgs, probeData, probeReadOnly,
+  CHECK_IDS, checkPrecache, checkResolver, judgeCaps, judgePid1, judgeUser, main, mountIsReadOnly, parseArgs, probeData, probeReadOnly,
 } from '../../tools/check-container.mjs';
+import { parseBlock, renderBlock } from '../../server/lib/swblock.mjs';
+import { stampedRepo } from '../helpers/deploy.js';
 import { REPO_ROOT, copyServer } from '../helpers/mpserver.js';
 
 const errno = (code) => Object.assign(new Error(`${code}: planted`), { code });
@@ -250,7 +252,7 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-real-')));
     app = path.join(base, 'app');
     data = path.join(base, 'data');
-    copyServer(app);
+    stampedRepo(app); // v1.7.1: `precache` refuses the placeholder of an unstamped sw.js
     fs.mkdirSync(data);
   });
   after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -270,7 +272,7 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     });
   const resultsOf = (stdout) => Object.fromEntries(JSON.parse(stdout).map((r) => [r.id, r]));
 
-  test('user, data and resolver are ok; read-only fails (the copy is writable); pid1 and caps are reported; nothing is left behind', async () => {
+  test('user, data, resolver and precache are ok; read-only fails (the copy is writable); pid1 and caps are reported; nothing is left behind', async () => {
     const before = gitStatus();
     const { code, stdout, stderr } = await runTool(['--app', app, '--data', data, '--json']);
     const r = resultsOf(stdout);
@@ -280,6 +282,7 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     else assert.equal(r.user.ok, true, r.user.detail);
     assert.equal(r.data.ok, true, r.data.detail);
     assert.equal(r.resolver.ok, true, r.resolver.detail);
+    assert.equal(r.precache.ok, true, r.precache.detail);
     assert.equal(r['read-only'].ok, false);
     assert.match(r['read-only'].detail, /writable/);
     for (const id of ['pid1', 'caps']) assert.equal(typeof r[id].ok, 'boolean', `${id} is reported (its value depends on the host)`);
@@ -294,7 +297,7 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     const lines = stdout.trim().split('\n');
     assert.equal(lines.length, CHECK_IDS.length + 1);
     CHECK_IDS.forEach((id, i) => assert.match(lines[i], new RegExp(`^(ok|FAIL|warn) ${id} `)));
-    assert.match(lines.at(-1), /^check-container: 6 checks, \d failed, \d notes$/);
+    assert.match(lines.at(-1), /^check-container: 7 checks, \d failed, \d notes$/);
     assert.match(lines[1], /^ok data /);
   });
 
@@ -313,6 +316,18 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     assert.equal(r.ok, true, r.detail);
     assert.deepEqual(seen.filter(([, ok]) => ok).map(([s]) => s), ['index.html', 'js/app.js'], 'only the plain files resolve');
     assert.deepEqual(seen.filter(([, ok]) => !ok).map(([s]) => s), ['dirlink/secret.txt', 'dirlink', 'filelink.txt', 'sw.js']);
+  });
+
+  test('a copy with the placeholder in its sw.js (an image built from an unstamped tree): only precache says so', async () => {
+    const plain = path.join(base, 'unstamped');
+    copyServer(plain);
+    fs.writeFileSync(path.join(plain, 'sw.js'), `${renderBlock(null)}\n`);
+    const { code, stdout } = await runTool(['--app', plain, '--data', data, '--json']);
+    const r = resultsOf(stdout);
+    assert.equal(r.precache.ok, false);
+    assert.match(r.precache.detail, /the placeholder \(not stamped\)/);
+    assert.equal(r.resolver.ok, true);
+    assert.equal(code, 1);
   });
 
   test('a resolver that follows links fails the check: the real one swapped for a function that serves anything that exists', async () => {
@@ -344,6 +359,88 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     assert.equal(r.resolver.ok, false);
     assert.match(r.resolver.detail, /cannot load server\/lib\/paths\.mjs/);
     assert.ok(!r.resolver.detail.includes(base), 'no path in the detail');
+    assert.equal(r.precache.ok, false, 'never a pass by reading nothing');
+    assert.match(r.precache.detail, /cannot load server\/lib\/allowlist\.mjs/);
+    assert.ok(!r.precache.detail.includes(base), 'no path in the detail');
     assert.equal(r.data.ok, true);
+  });
+});
+
+// v1.7.1 (item 7): the worker's list against the image's own files, on a stamped copy; each test changes one thing and puts it back.
+describe('precache', () => {
+  let base;
+  let app;
+  let original;
+  let block;
+  before(() => {
+    base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-precache-')));
+    app = path.join(base, 'app');
+    stampedRepo(app);
+    original = fs.readFileSync(path.join(app, 'sw.js'), 'utf8');
+    block = parseBlock(original);
+  });
+  after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const swWith = (list) => `${original.slice(0, block.start)}${renderBlock(list)}${original.slice(block.end)}`;
+  /** The result with `files` of the app folder changed (null: removed); everything is put back. */
+  async function judged(files) {
+    const before = Object.keys(files).map((rel) => [rel, fs.existsSync(path.join(app, rel)) ? fs.readFileSync(path.join(app, rel)) : null]);
+    const put = (rel, content) => (content === null ? fs.rmSync(path.join(app, rel), { force: true }) : fs.writeFileSync(path.join(app, rel), content));
+    try {
+      for (const [rel, content] of Object.entries(files)) put(rel, content);
+      const r = await checkPrecache({ app });
+      assert.equal(r.id, 'precache');
+      assert.ok(!r.detail.includes(base), 'no path in the detail');
+      return r;
+    } finally {
+      for (const [rel, content] of before) put(rel, content);
+    }
+  }
+
+  test('a stamped tree: ok, with the number of files and the build', async () => {
+    const r = await judged({});
+    assert.equal(r.ok, true, r.detail);
+    assert.ok(block.precache.files.length > 100, 'the stamped copy has a real list');
+    assert.equal(r.detail, `sw.js lists the ${block.precache.files.length} files of build ${block.precache.build}, each with its sha256`);
+  });
+
+  test('the placeholder, an empty list, a script that does not compile and a lost marker fail', async () => {
+    const list = block.precache;
+    for (const [text, detail] of [
+      [swWith(null), /the placeholder \(not stamped\)/],
+      [swWith({ ...list, files: [] }), /the precache list is empty/],
+      [`${original}\n}\n`, /does not compile/],
+      [original.replace('// <mp-precache>', '//'), /markers are missing or repeated/],
+    ]) {
+      const r = await judged({ 'sw.js': text });
+      assert.equal(r.ok, false, String(detail));
+      assert.match(r.detail, detail);
+    }
+  });
+
+  test('a changed file, a file the image lost, a file it has too many of, and a list with a file less, more or twice fail', async () => {
+    const list = block.precache;
+    const changed = await judged({ 'ABOUT.md': 'changed\n' });
+    assert.equal(changed.ok, false);
+    assert.match(changed.detail, /the sha256 is not the listed one for 1 of the files, the first ABOUT\.md/);
+    const lost = await judged({ 'ABOUT.md': null });
+    assert.match(lost.detail, /the list names 1 that the image doesn't ship/);
+    const added = await judged({ 'src/zz-new.js': '// new\n' });
+    assert.match(added.detail, /the list lacks 1 of the image's files, the first src\/zz-new\.js/);
+    const less = await judged({ 'sw.js': swWith({ ...list, files: list.files.slice(1) }) });
+    assert.match(less.detail, /the list lacks 1 of the image's files/);
+    const more = await judged({ 'sw.js': swWith({ ...list, files: [...list.files, { url: 'package.json', sha256: '0'.repeat(64) }] }) });
+    assert.match(more.detail, /the list names 1 that the image doesn't ship/);
+    const twice = await judged({ 'sw.js': swWith({ ...list, files: [...list.files, list.files[0]] }) });
+    assert.match(twice.detail, /the list names a file twice/);
+  });
+
+  test('no sw.js: ok, nothing to check; an app folder without server/lib fails', async () => {
+    const r = await judged({ 'sw.js': null });
+    assert.equal(r.ok, true);
+    assert.equal(r.detail, 'the app folder has no sw.js: nothing to check');
+    const nothing = await checkPrecache({ app: path.join(base, 'nothing') });
+    assert.equal(nothing.ok, false);
+    assert.match(nothing.detail, /cannot load server\/lib\/allowlist\.mjs/);
   });
 });

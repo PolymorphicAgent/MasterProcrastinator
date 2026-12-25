@@ -24,11 +24,14 @@
 //      it becomes the /v1/ page (below); `/v1` without its slash included. A POST was refused at step 5.
 //   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
 //      falls through to the static files like any other path (GET 404, POST 405).
-//   8. /sw.js: the first active fault worker (dev), else the root's own sw.js when it is a regular file whose real path is
-//      <real root>/sw.js, else the built-in tombstone (tombstone.mjs). It is a route, not an allowlist entry: sw.js joins the
-//      allowlist only in v1.7.1, and then the real file wins with no change here.
+//   8. /sw.js: a 404 while the `sw-404` fault is on (dev), else the first active fault worker (dev), else the live stamped sw.js
+//      (dev, live.mjs), else the root's own sw.js when it is a regular file whose real path is <real root>/sw.js, else the
+//      built-in tombstone (tombstone.mjs). sw.js is on the allowlist too (v1.7.1); this route answers it first. Any other
+//      spelling of it (/SW.js) is a 404, on Windows and macOS as well, whose file systems ignore case.
 //   8b. /next.html (v1.3.9): 308 to / (the query kept when printable), in both modes, whether or not the file exists.
-//   9. The static files: the first allowlist check, path resolution, the second check (on the real path), then the file.
+//   9. The static files: the first allowlist check, path resolution, the second check (on the real path), then the file. In
+//      dev the file that passed may be answered otherwise: by a fault (precache-fail, precache-mixed, beacon), or, for
+//      version.json and src/version.js, by the live stamped text.
 //
 // A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
 // tells a probe what exists.
@@ -43,13 +46,15 @@
 // at most the error's code or name (log.mjs), never a message, a URL, a header or an address; a client that left prints
 // nothing.
 
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { isAllowed } from './allowlist.mjs';
 import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
-import { createFaultState, handleFault } from './fault.mjs';
+import { MIXED_LINE, createFaultState, handleFault, hasBuildQuery, withBeacon } from './fault.mjs';
 import { CACHE_API, CACHE_DEFAULT, cspHeaders, parseCspMode, securityHeaders } from './headers.mjs';
 import { handleClientError } from './client-errors.mjs';
+import { LIVE_FILES } from './live.mjs';
 import { errorLabel, isClientGone } from './log.mjs';
 import { readState } from './modules.mjs';
 import { createRefStore } from './gitref.mjs';
@@ -115,11 +120,12 @@ export function encodeHeaderValue(value) {
  *   reminders: the optional module as mounted (modules.mjs): { state, handler, close }, { state: 'misconfigured' } when it
  *     failed to load, or null/undefined for none. Its routes (/api/reminders...) reach handler(req, res) only while its state
  *     is 'on'; /api/health reports the state. Closing it is the caller's business (lifecycle.mjs).
+ *   live: in dev only, the live stamped files (live.mjs's createLive), or null to serve the disk's.
  *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
  * With `dev` the result also holds `faults`, the in-memory state of /__dev/fault (fault.mjs), for in-process tests.
  * Throws if `dev` is set and `host` isn't a loopback address, or if `cspMode` is not one of the valid values.
  */
-export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined, reminders = null }) {
+export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined, reminders = null, live = null }) {
   const cspParsed = parseCspMode(cspModeOption);
   if (!cspParsed.ok) throw new Error(cspParsed.usage);
   const cspMode = cspParsed.mode;
@@ -137,6 +143,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
   // The /__dev/fault switches: dev only, per server, in memory.
   const faults = dev ? createFaultState() : null;
+  const liveFiles = dev ? live : null;
 
   // Every response under /api/ that the server itself sends carries CACHE_API (brief item 10).
   const apiResponses = new WeakSet();
@@ -313,6 +320,8 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
     // 8. /sw.js, exactly and case-sensitively (a trailing slash or another case is no route: step 9 says 404).
     if (segments.length === 1 && segments[0] === 'sw.js' && !trailingSlash) return serveWorker(req, res);
+    // Step 9 would find the file under another spelling where names ignore case (the allowlist does there too).
+    if (segments.length === 1 && segments[0].toLowerCase() === 'sw.js') return notFound(res, req);
 
     // 8b. /next.html (v1.3.9): the preview's old address answers 308 to the root and keeps a printable query (an old bookmark's
     // ?v2 survives). Exactly this path, case-sensitive, no trailing slash, as /sw.js: any other spelling falls to step 9 (404).
@@ -344,6 +353,15 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     // the request's own path, never only how the request spelled it (static.mjs).
     const served = path.relative(realRootNow, r.file).split(path.sep).join('/');
     try {
+      if (faults?.isOn('precache-fail') && served === 'ABOUT.md' && hasBuildQuery(query)) {
+        return text(res, req, 503, 'Service unavailable');
+      }
+      // Dev only: other bytes for the file that was allowed and found, sent as the file itself would be.
+      const body = dev ? await otherBody(served, query, r.file) : null;
+      if (body !== null) {
+        const mime = mimeFor(r.file);
+        return await files.serveBody(req, res, { body, mime, headers: cspHeaders(served, mime, { cspMode }) });
+      }
       await files.serveFile(req, res, {
         file: r.file,
         size: r.size,
@@ -359,6 +377,16 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     }
   }
 
+  /** In dev, the bytes that replace a file's (a fault's, then the live stamped text), or null for the file itself. */
+  async function otherBody(served, query, file) {
+    if (served === 'ABOUT.md' && faults.isOn('precache-mixed') && hasBuildQuery(query)) {
+      return Buffer.concat([await fs.promises.readFile(file), Buffer.from(MIXED_LINE, 'utf8')]);
+    }
+    if (served === 'index.html' && faults.isOn('beacon')) return Buffer.from(withBeacon(await fs.promises.readFile(file, 'utf8')), 'utf8');
+    if (!LIVE_FILES.includes(served)) return null;
+    return liveFiles?.current()?.files.get(served) ?? null;
+  }
+
   /** POST /__dev/fault (fault.mjs): 204, or the fixed text of 400, 403 or 405. No Access-Control-* header is ever sent. */
   async function serveFault(req, res) {
     const answer = await handleFault(req, faults);
@@ -368,15 +396,19 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   }
 
   /**
-   * GET /sw.js: in dev, the worker of the first active fault mode that has one; else the root's own sw.js, when it is a
+   * GET /sw.js: in dev, a 404 while `sw-404` is on, else the worker of the first active fault mode that has one, else the
+   * live stamped sw.js; else the root's own sw.js, when it is a
    * regular file whose real path is <real root>/sw.js (a link elsewhere, a directory or a missing file does not count), served
    * like any static file; else the built-in tombstone. Each goes through the static responder (content-hash ETag, 304, gzip
    * and Vary, no-cache). No CSP: it is not HTML.
    */
   async function serveWorker(req, res) {
     const mime = mimeFor('sw.js');
+    if (faults?.isOn('sw-404')) return notFound(res, req);
     const faultWorker = faults?.swScript() ?? null;
     if (faultWorker !== null) return files.serveBody(req, res, { body: faultWorker, mime });
+    const liveWorker = liveFiles?.current()?.files.get('sw.js') ?? null;
+    if (liveWorker !== null) return files.serveBody(req, res, { body: liveWorker, mime });
     const allow = (relPath) => (CASE_INSENSITIVE_FS ? relPath.toLowerCase() : relPath) === 'sw.js';
     try {
       const resolved = await withFsRetry(async () => {

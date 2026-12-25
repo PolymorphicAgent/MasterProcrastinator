@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { REPO_ROOT } from '../helpers/paths.js';
 import { renderStamp } from '../../tools/stamp.mjs';
 import { listSiteFiles } from '../../server/lib/allowlist.mjs';
+import { parseBlock } from '../../server/lib/swblock.mjs';
 import { isVersion } from '../../src/core/semver.js';
 
 const mod = await import(pathToFileURL(path.join(REPO_ROOT, 'src', 'version.js')).href);
@@ -25,11 +26,21 @@ test('the version is X.Y.Z and a version; the build is 16 lowercase hex digits (
   assert.match(json.build, /^[0-9a-f]{16}$/);
 });
 
+// Changes on purpose in v1.7.1: rendered with the killSW that version.json holds, so a tree stamped with --kill-sw passes.
 test("both files are byte for byte renderStamp's text for those values", () => {
-  const want = renderStamp({ version: json.version, build: json.build });
+  const want = renderStamp({ version: json.version, build: json.build, killSW: json.killSW === true });
   for (const file of Object.keys(want)) {
     assert.equal(fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')), 'utf8'), want[file], file);
   }
+});
+
+// v1.7.1: only the three values are compared, never the block's hashes, which are stale on every branch until Finalize's stamp.
+test("sw.js's block is the placeholder, or names version.json's version, build and cache name", () => {
+  const block = parseBlock(fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8'));
+  assert.equal(block.problem, undefined);
+  if (block.precache === null) return;
+  const { version, build, cache } = block.precache;
+  assert.deepEqual({ version, build, cache }, { version: json.version, build: json.build, cache: `mp-${json.version}-${json.build}` });
 });
 
 test('both files are served (listed by listSiteFiles)', () => {

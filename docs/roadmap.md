@@ -254,6 +254,14 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
       the three files byte for byte as committed.
   - **Versions are compared numerically** by one module, `src/core/semver.js` (v1.2.1), used by the stamp, What's new
     and the backups. Unit cases: 1.3.10 > 1.3.9, 1.10.0 > 1.9.4, 2.0.0 > 1.10.0.
+    - **From v1.7.1, three more rules of the stamp.**
+      - `--kill-sw` adds `"killSW": true` to `version.json` (§7 v1.7.1); the next stamp without the flag takes it out.
+        `build` doesn't change.
+      - With a `sw.js`, a text file holding CR LF is refused by the stamp and is a problem of `check:stamp`, each naming
+        the first file: the server would send other bytes from a fresh clone, and no browser could install. The
+        function that returns the three texts hashes the raw bytes and never refuses for it.
+      - `sw.js`'s hand-written part holds `HEADERS`, a hash of the new app's CSP and the production security headers.
+        A unit test fails until it matches, so a changed policy changes `build` and reaches every served browser.
   - `npm test` checks that `version.js`, `version.json` and `sw.js` agree. It also accepts `sw.js`'s fixed placeholder
     block, which only v1.7.1's Build commits and `check:stamp` always refuses, so the first real block is written by
     v1.7.1's Finalize. `npm run check:stamp` checks that `build` matches the files, and from v1.7.1 that the precache
@@ -332,6 +340,16 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
      - Only visible pages that don't answer within 10 s (an app that failed to boot) are navigated. Hidden or frozen
        pages are left alone and get the message when they resume. Pages the old worker didn't control are never
        touched.
+   - **What a rollback does in a served browser (from v1.7.1).** To a target that has its own `sw.js`, a refresh
+     never moves it: it moves when Reload is pressed or all the site's tabs were closed.
+     - A checkpoint without `sw.js` (every one before v1.7.1) moves it by itself, through the tombstone above: at the
+       running app's next check or at a refresh. Until v1.7.2 a visible tab is navigated after 10 s, even over an open
+       dialog, so save and close other tabs first.
+     - A host without `sw.js` and without `version.json` but with a page (classic 1.0 on the Oracle host) makes the
+       cached app drop its worker at its first check, without a message; the next load gets that page.
+     - A browser with "Always open classic" is sent to `/v1/` before any check runs: on the Oracle host it lands on a
+       404 and keeps its worker, and `--kill-sw` does not reach it either. Opening `/?v2` once, waiting a few seconds,
+       then `/` frees it.
    - **A release that fails to boot is rolled back**, not fixed forward. A forward fix's worker would wait behind the
      broken one; from v1.7.2 the boot watchdog activates it anyway, but rollback is the documented path.
    - Afterwards a revert sub-version brings `main` to the same state, keeping the version order (roll forward).
@@ -375,7 +393,7 @@ src/
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
   theme/  presets engine draft library color forcedark usercolor
   fx/     particles
-  net/    updates reminders feedback
+  net/    updates worker reminders feedback
 styles/   tokens.css base.css layout.css + one file per component group
 vendor/   three/0.149.0/{three.min.js,three.module.js} · marked/15.0.12/{marked.min.js,marked.esm.js}
           fonts/{share-tech-mono,inter}/5.3.0/ (woff2 + OFL) · MANIFEST.json
@@ -1325,8 +1343,10 @@ item's types, v1.2.5). File references follow §4.12.
     committed files byte for byte, with a server test that it never applies the override;
   - `/__dev/fault`, which changes server behaviour where `page.route` can't reach, e.g. behind a service worker: from
     v1.1.5 it serves a dummy worker at `/sw.js` for the tombstone test; since the switch-over (v1.3.9), `v1-missing` answers
-    every `/v1/` path as if `v1/` were absent (so it becomes the `/v1/` page); from v1.7.1 it injects network faults; and from v1.7.2 it can serve the
-    built-in tombstone in place of the real `sw.js`. It
+    every `/v1/` path as if `v1/` were absent (so it becomes the `/v1/` page); from v1.7.1 it injects network faults,
+    four rows each with a fixed target (`sw-404`: `/sw.js` is a 404; `precache-mixed`: `ABOUT.md` with one line more,
+    and `precache-fail`: `ABOUT.md` a 503, both only for a request with `b=`; `beacon`: Cloudflare's tag in `/` and
+    `/index.html`); and from v1.7.2 it can serve the built-in tombstone in place of the real `sw.js`. It
     accepts only POST with the header `X-MP-Dev: 1`, which a cross-site page can't send without a CORS preflight, and
     the server answers no preflight. Its body is `{"mode": "<name>", "on": true|false}`; it answers 204 when done,
     403 without the header, 400 for a bad body or an unknown mode and 405 for any other method. The modes are a table
@@ -2728,15 +2748,19 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
   - `manifest.webmanifest` with icons made from the logo. Without a worker it changes nothing at run time.
   - **Smaller images (S6):** the 697 KB logo becomes 140 / 280 px versions, and the 206 KB favicon a small set.
   - The manifest and the icons join the allowlist, the Dockerfile and `.dockerignore` in one commit (v1.1.5).
-- [ ] **v1.7.1 — Service worker** ★ (S2)
-  - **Status (2026-12-25 00:38 UTC):** built and reviewed on `v1.7.1-sw`: ten minor findings, no fix loop (the --kill-sw tree's tests, a tab reloaded over an older-tab notice, the waiting text, the rollback and Oracle docs, three tests); Finalize running (the findings, docs, stamp 1.7.1, test:sw-prod), then the merge.
+- [x] **v1.7.1 — Service worker** ★ (S2)
   - **`sw.js`**, registered through the `mp-sw` Trusted Types policy with `updateViaCache: 'none'`:
     - **Atomic precache.** The whole app (HTML, modules, styles, vendor, images) is precached into a cache named after
       the version and build hash (`npm run stamp`). Install fetches every file with `?b=<build>` and
       `cache: 'reload'`, and fails if any one is not ok, so a broken release never installs.
     - **Precache integrity.** Each entry carries the sha256 of the file's raw bytes as served (§2.7). Install hashes
       each body (`crypto.subtle.digest`) and fails on any mismatch, so a deploy that lands during an install never
-      leaves a cache that mixes two builds; the next update check retries.
+      leaves a cache that mixes two builds; the next update check retries. Every file is fetched and checked in memory
+      before anything is stored, and **a failed install never empties a cache it did not make**.
+    - **Cloudflare's beacon.** Only for `index.html`, and only after a mismatch, the beacon tag is taken out, and the
+      result is accepted if its sha256 is the list's. What is stored is byte for byte the stamped file.
+    - **Stored headers.** Of the policies only the enforced `Content-Security-Policy` is stored, never Report-Only, and
+      an `index.html` without an enforced policy fails the install.
     - **What is served from where.**
       - `version.json`, `/sw.js`, `/api/` and `/v1/` always go to the network and are never cached, so the app's own
         probe of `/sw.js` (below) always sees the server's answer. This list is checked first.
@@ -2744,15 +2768,24 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
         (`ignoreSearch` for `mode: 'navigate'`), and a navigation to `/` is answered with the precached `index.html`
         entry (no separate `/` entry is stored, so the precache URL set still equals `precacheFiles`). So `/?v2` is
         served from the active cache like `/`.
-      - Nothing is cached except same-origin GET responses that are `ok` and of type `basic`. A request whose URL has a
-        query is never cached at run time; install stores each `?b=<build>` response under its URL without the query.
+      - **Nothing is ever cached at run time.** Only install stores, only same-origin GET responses that are `ok` and of
+        type `basic`, each `?b=<build>` response under its URL without the query.
+    - **Registering.** A page registers only after its first well-formed `version.json` answer without `killSW`.
     - **Updates.**
       - A new worker waits until the Reload toast activates it (`skipWaiting`).
-      - On `controllerchange` every tab reloads, told through a BroadcastChannel.
+      - On `controllerchange` every tab reloads, told through a BroadcastChannel. The worker's message says `asked` only
+        when a tab asked it to take over; without it (a first registration) an older tab only shows the prompt.
       - Before reloading, a tab waits for `store.idle()`. Only background saves are capped (at most 30 s); an import,
         restore or export in progress holds the reload until it finishes or fails, and the toast says so.
+      - **The toast rule:** a toast with an action or an error toast holds the reload until it is gone, at most 30 s in
+        all.
+      - **The notice rule:** a tab nobody pressed in does not reload over an undismissed "An older tab replaced your
+        tasks" notice; it shows the ordinary prompt. While only a dialog or a toast holds a reload, the text is "Update
+        ready".
       - A tab with an open dialog shows "Update ready — reloads when you close this" instead, and reloads then (after `idle()`).
-      - Old caches are removed on activate.
+        A dialog already there at the press of Reload (Settings) doesn't count until it is used.
+      - Old caches are removed on activate, except while a newer worker is installing or waiting (the next activation
+        clears them).
       - Static imports only (§3), so a page never loads a module from another release.
   - **The live stamped files in dev mode** (§6), so branches test a consistent `sw.js`, `version.json` and
     `src/version.js` without stamping; `check:stamp`'s precache and compile checks, and `npm run test:sw-prod` (§2.7).
@@ -2762,9 +2795,13 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     `version.json` and `v1/`. The stamp, `check:stamp` and check-container use it. A unit case checks that none of the
     three is listed, and a server test that every entry is served as itself (200, not redirected).
   - The outdated-tab rule (v1.7.0) now also applies once a worker is waiting.
-  - If `version.json`'s `build` differs and a `cache: 'no-store'` fetch of `/sw.js` answers 404 (a host without the
-    tombstone), the app unregisters its worker and deletes its caches before it shows Reload. That is safe: data lives
-    in storage, never in caches.
+  - **A host without the app's update files.** If `version.json` is a 404 (`gone`) or its `build` differs, and a
+    `cache: 'no-store'` fetch of `/sw.js` answers 404 (a host without the tombstone), the app unregisters its worker and
+    deletes its caches. In the `gone` case it also looks at `/` and retires only if that is `ok`; otherwise the host is
+    down or misrouted and the kept copy stays. The prompt may show before a retire has finished; Reload waits for it.
+    That is safe: data lives in storage, never in caches.
+  - **A withdrawn build.** If the newest worker is not of the server's build, the server's build is fetched, also when
+    that build is the page's own (`same`), so a withdrawn build that waits is replaced.
   - `"killSW": true` in `version.json` is a second switch, for when the app itself still runs.
   - **"Always open classic" offline:** the redirect happens only when the browser is online. Offline, the new app loads
     with "Classic needs a connection — showing the new version".
@@ -2797,7 +2834,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     (byte for byte as committed for a stamped tree) and byte for byte as committed in production.
   - **Deploy checks:**
     - `check-host --public` also requests `/sw.js`, `/version.json` and `/` twice each, and fails if `cf-cache-status`
-      is ever HIT or `Cache-Control` isn't `no-cache`;
+      is ever HIT, STALE or UPDATING or `Cache-Control` isn't `no-cache`;
     - `check-host` (both modes) re-hashes every precache entry as delivered against the list in the served `/sw.js`,
       which also catches any edge transform of a precached file, and compiles that `/sw.js` as a classic script
       (`new vm.Script`). It fails on the placeholder block or an empty list;
@@ -3340,7 +3377,10 @@ Then the tag `v1.3`.
 **CP-3a (after v1.7.3): new features and offline.** While waiting, v1.8.0–v1.8.2 may be built. The message names
 the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
 1. Export a backup, deploy, and run `check-host --public` and check-container. They now also check that Cloudflare
-   never caches `sw.js`, `version.json` or the page, and that every precached file matches its hash in `sw.js`.
+   never caches `sw.js`, `version.json` or the page, and that every precached file matches its hash in `sw.js`. Any
+   `FAIL precache` or `FAIL edge-cache` stops here: fix the setting it names before installing the app (a `warn` for
+   Cloudflare's beacon is expected). Then open the site, wait about 30 seconds, reload, switch the network off and
+   reload: the app opens.
 2. Feel check at your usual window sizes:
    - the rail and its folded block;
    - the calendar's month and week views;
@@ -3350,7 +3390,9 @@ the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
    Also Force Dark on the phone (v1.6.1): with the phone's system theme set to light and Chrome's dark theme for web pages on, does
    Chrome darken a light theme? (Chrome's documentation says `color-scheme: only light`, which the app declares, opts a page out on
    Android; desktop Chromium's flag ignores it under a light preference, which is what v1.6.1's probe and fallback answer.)
-4. Install the app on your computer and your phone, and open it in airplane mode. Look at the icon under the
+4. Install the app on your computer and your phone. Open each installed app once while online, wait about 30 seconds
+   and close it, then open it in airplane mode (an iPhone's installed app keeps its own copy, so it needs its own first
+   visit). Look at the icon under the
    launcher's mask, the name under it and the window. On an iPhone, check that the installed app does start empty
    (v1.7.0's sentence says so); then import the exported file in it, export again, and find that file in Files. On a
    Mac, only the first check, if there is one.
@@ -3448,7 +3490,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
-| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 |
+| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 (a waiting worker marks the tab and Reload takes it, in every open tab: done) |
 | O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
@@ -3507,7 +3549,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | S1 | Persistent storage + usage readout | v1.2.5, v1.3.8 |
-| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest: done), v1.7.1, v1.7.2 (retire, watchdog) |
+| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest: done), v1.7.1 (the service worker: done), v1.7.2 (retire, watchdog) |
 | S3 | Undo toasts | v1.2.4 (undo), v1.3.2 (toasts) |
 | S4 | `completedAt`, "overdue N days" | v1.1.2 (classic stamps), v1.2.1, v1.4.1 |
 | S5 | Dated exports, merge import | v1.2.5, v1.3.8 |

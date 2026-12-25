@@ -10,6 +10,7 @@
     "test:unit": "node --test \"tests/unit/**/*.test.js\"",
     "test:server": "node --test \"tests/server/**/*.test.js\"",
     "test:e2e": "node tests/run-e2e.mjs",
+    "test:sw-prod": "node tests/run-sw-prod.mjs",
     "test:matrix": "node tests/run-matrix.mjs",
     "serve": "node server/mp-server.mjs --dev",
     "doctor": "node tools/doctor.mjs",

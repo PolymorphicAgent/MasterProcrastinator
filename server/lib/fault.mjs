@@ -12,8 +12,12 @@
 // The modes are the table FAULT_MODES; a row is { name, swScript? }. At /sw.js the server serves the swScript of the first
 // ACTIVE row that has one, in table order (create-server.mjs, step 8). v1.1.5's first row is `dummy-sw`; v1.3.9 adds
 // `v1-missing` (no worker: while it is on, a request under /v1/ is answered as a missing file, create-server.mjs, step 6b).
-// Later versions add theirs: v1.7.1's network faults add the hook point for the paths they act on, v1.7.2's row will set
-// swScript to TOMBSTONE_JS.
+// v1.7.1 adds the four rows of the service worker's tests, each with a fixed target (create-server.mjs, steps 8 and 9):
+//   sw-404          /sw.js is a 404 (it wins over a fault's worker)
+//   precache-mixed  /ABOUT.md with a query `b=` (the worker's install) has one line more
+//   precache-fail   /ABOUT.md with a query `b=` is a 503 (it wins over precache-mixed)
+//   beacon          / and /index.html carry Cloudflare's analytics tag, as the edge adds it
+// v1.7.2's row will set swScript to TOMBSTONE_JS.
 
 /**
  * The worker `dummy-sw` serves at /sw.js: it only skips waiting, and like the tombstone it never claims, so a page it
@@ -26,10 +30,32 @@ self.addEventListener('install', function () {
 });
 `;
 
+/** The line `precache-mixed` adds. */
+export const MIXED_LINE = 'A line more: the dev fault precache-mixed.\n';
+
+/** The tag `beacon` adds, in the shape of the one Cloudflare Web Analytics injects. The app's policy never lets it load. */
+export const BEACON_SAMPLE = '<script defer src="https://static.cloudflareinsights.com/beacon.min.js/vdevfault" data-cf-beacon=\'{"token":"dev-fault"}\' crossorigin="anonymous"></script>';
+
+/** An index.html with the tag and a line break before </body> (or at the end of a text without one). */
+export function withBeacon(html) {
+  const at = html.lastIndexOf('</body>');
+  const end = at === -1 ? html.length : at;
+  return `${html.slice(0, end)}${BEACON_SAMPLE}\n${html.slice(end)}`;
+}
+
+/** Does this query (without its "?") carry `b=`, as the worker's install asks? */
+export function hasBuildQuery(query) {
+  return new URLSearchParams(query).has('b');
+}
+
 /** The fault modes. Frozen; a version that adds one edits this table (and says so in its brief). */
 export const FAULT_MODES = Object.freeze([
   Object.freeze({ name: 'dummy-sw', swScript: DUMMY_SW_JS }),
   Object.freeze({ name: 'v1-missing' }),
+  Object.freeze({ name: 'sw-404' }),
+  Object.freeze({ name: 'precache-mixed' }),
+  Object.freeze({ name: 'precache-fail' }),
+  Object.freeze({ name: 'beacon' }),
 ].map((m) => Object.freeze(m)));
 
 /** The largest request body /__dev/fault reads. */

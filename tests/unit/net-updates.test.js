@@ -4,7 +4,7 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): `res.ok` not read, an array or a bad
 // `version` or `build` accepted, `version` compared as well as `build`, no `clearTimeout`, no deadline, `credentials` or `redirect` dropped, two requests
-// for two calls, `offline` sent, `offline` resetting the count, the listeners after the promise, `look()` without its minute.
+// for two calls, (v1.7.1) `killSW` read as truthy or from a malformed answer, `gone` for any failed status, `build` missing, `offline` sent, `offline` resetting the count, the listeners after the promise, `look()` without its minute.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ let online;
 let calls;
 
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
-const answer = (body, { ok = true } = {}) => ({ ok, json: async () => JSON.parse(body) });
+const answer = (body, { ok = true, status = ok ? 200 : 500 } = {}) => ({ ok, status, json: async () => JSON.parse(body) });
 /** `fetch` answers each request with `make(url, options)`. */
 const serve = (make) => {
   globalThis.fetch = async (url, options) => {
@@ -169,7 +169,7 @@ describe('state() and onChange', () => {
     assert.deepEqual(u.state(), { last: null, failures: 0 });
     mock.timers.tick(5_000);
     await u.check();
-    assert.deepEqual(u.state(), { last: { at: 1_005_000, verdict: 'same' }, failures: 0 });
+    assert.deepEqual(u.state(), { last: { at: 1_005_000, verdict: 'same', build: OWN, killSW: false, gone: false }, failures: 0 }); // v1.7.1: the last three
     assert.ok(Object.isFrozen(u.state()) && Object.isFrozen(u.state().last));
   });
 
@@ -212,6 +212,40 @@ describe('state() and onChange', () => {
 
   test('a listener is asked for by a function', () => {
     assert.throws(() => createUpdates({ build: OWN }).onChange('x'), TypeError);
+  });
+});
+
+// v1.7.1 (item 4): what the service worker's side reads. The verdicts are as they were.
+describe('last: build, killSW and gone', () => {
+  const lastOf = async (make) => {
+    serve(make);
+    const u = createUpdates({ build: OWN });
+    await u.check();
+    const { at, ...rest } = u.state().last;
+    return rest;
+  };
+  const none = { build: null, killSW: false, gone: false };
+
+  test('a well-formed answer gives its build, and `killSW` only for exactly true', async () => {
+    assert.deepEqual(await lastOf(() => answer(JSON.stringify(good(OTHER)))), { ...none, verdict: 'different', build: OTHER });
+    assert.deepEqual(await lastOf(() => answer(JSON.stringify({ ...good(), killSW: true }))), { ...none, verdict: 'same', build: OWN, killSW: true });
+    for (const killSW of [false, 1, 'true', null, {}]) {
+      assert.deepEqual(await lastOf(() => answer(JSON.stringify({ ...good(), killSW }))), { ...none, verdict: 'same', build: OWN }, JSON.stringify(killSW));
+    }
+  });
+
+  test('a malformed answer gives neither, whatever it says', async () => {
+    for (const body of [{ killSW: true }, { version: 'x', build: OTHER, killSW: true }, { version: '1.7.0', build: 'x', killSW: true }]) {
+      assert.deepEqual(await lastOf(() => answer(JSON.stringify(body))), { ...none, verdict: 'failed' });
+    }
+  });
+
+  test('`gone` is a 404 and nothing else', async () => {
+    assert.deepEqual(await lastOf(() => answer('x', { ok: false, status: 404 })), { ...none, verdict: 'failed', gone: true });
+    for (const status of [400, 403, 410, 500, 502, 503]) assert.deepEqual(await lastOf(() => answer('x', { ok: false, status })), { ...none, verdict: 'failed' }, String(status));
+    assert.deepEqual(await lastOf(() => { throw new TypeError('network'); }), { ...none, verdict: 'failed' });
+    online = false;
+    assert.deepEqual(await lastOf(() => answer('x', { ok: false, status: 404 })), { ...none, verdict: 'offline' });
   });
 });
 

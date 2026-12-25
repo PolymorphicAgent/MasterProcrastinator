@@ -15,8 +15,12 @@
 // again, and at each tick, which checks first and only then maintains. A `different` verdict goes to the update prompt's `outdated()`, the one entry that
 // marks the store and shows the prompt. Preview mode has no check and its tick is as it was.
 //
+// v1.7.1 (item 4): and has a service worker (src/net/worker.js), started at `ready` and told of every check: it is registered only after the first good one.
+// Its page is reloaded only by the prompt's safe path (src/ui/update-prompt.js), in every tab once another build was taken.
+//
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
+// v1.7.1 (item 6): one it kept here because the device is offline carries `data-mp-classic-offline`, and a toast says why.
 
 import { LOCK_PREVIEW, createAdapters, createLocalAdapter, createPreviewCopyAdapter } from './core/adapters.js';
 import { openFileStore } from './core/db.js';
@@ -31,9 +35,10 @@ import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
 import { createUpdates } from './net/updates.js';
+import { createWorker } from './net/worker.js';
 import { createUpdatePrompt } from './ui/update-prompt.js';
 import { createShell } from './ui/shell.js';
-import { showToast } from './ui/toasts.js';
+import { ACTION_TOAST_MS, showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { createThemeEngine, THEME_FORCED, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
@@ -66,6 +71,8 @@ const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
 const RESET_UNSAVED_TEXT = "Reset didn't run, and the preview's latest changes couldn't be saved. They will be lost when this tab closes.";
 const RESET_SAVED_LATER_TEXT = "Reset didn't run. The preview's latest changes are saved now. Reload to go on.";
+
+const CLASSIC_OFFLINE_TEXT = 'Classic needs a connection — showing the new version';
 
 const html = document.documentElement;
 const mode = modeOf(document.querySelector('meta[name="mp-mode"]')?.content);
@@ -172,6 +179,7 @@ const S = {
   foreign: null,
   updates: null,
   prompt: null,
+  worker: null,
 };
 
 function setBootStatus(status) {
@@ -504,7 +512,7 @@ async function start() {
   // `S.particles`, `S.data` and the blob cache `files` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach
   // Settings before it. `defaults` (v1.4.4, item 13) is General's default color and icon: the store and the list's blob cache; nothing is read for it at boot.
   // `build` and `updates` (v1.7.0, item 8) are About's build line, its update line and its Reload (null in preview mode).
-  const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, store }));
+  const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, status: S.prompt.status, onStatus: S.prompt.onStatus, store }));
   const settingsOptions = () => ({
     theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(),
   });
@@ -571,15 +579,27 @@ async function start() {
   };
   S.data = Object.freeze({ store, io: S.io, exporter: S.exporter, storage: S.storage, copy: S.copy, onClock: onClockHook });
   wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
-  S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
+  // v1.7.1 (item 5): a plain reload of a page a worker serves gives the kept build again, so the notices' Reload goes through the prompt (preview has none).
+  const reloadFromNotice = () => {
+    if (S.prompt === null) reloadPage();
+    else S.prompt.reloadFromNotice();
+  };
+  S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadFromNotice });
   S.foreign = watchForeign(document, { store, exporter: S.exporter });
   // The update check and its prompt (v1.7.0), real mode only: the one listener for a verdict, registered before the first check and before Settings can open.
   // No caller of `check()` or `look()` calls the prompt itself.
   if (mode === 'real') {
     S.updates = createUpdates({ build });
-    S.prompt = createUpdatePrompt(document, { updates: S.updates, store, reloadPage });
+    S.worker = createWorker({
+      build,
+      onOutdated: () => { if (!S.dead) S.prompt.outdated(); },
+      onTaken: () => { if (!S.dead) S.prompt.taken(); },
+    });
+    S.prompt = createUpdatePrompt(document, { updates: S.updates, store, worker: S.worker, reloadPage });
     S.updates.onChange((state) => {
-      if (!S.dead && state.last.verdict === 'different') S.prompt.outdated();
+      if (S.dead) return;
+      if (state.last.verdict === 'different') S.prompt.outdated();
+      S.worker.heard(state.last);
     });
   }
   S.list = createList(document, {
@@ -640,6 +660,7 @@ async function start() {
     menuOpen: () => document.querySelector('.menu[role="menu"]') !== null,
     live: () => !S.dead,
   });
+  if (html.hasAttribute('data-mp-classic-offline')) showToast(document, { text: CLASSIC_OFFLINE_TEXT, timeoutMs: ACTION_TOAST_MS });
   // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
   const firstLoad = runFirstLoad(document, { mode, store, local, version, previewCopy: S.copy });
 
@@ -664,11 +685,13 @@ async function start() {
 
   S.interval = setInterval(() => { tick(store, fl).catch(throwLater); }, PERIOD_MS);
   // One check now, not awaited: a browser may restore a tab from its cache, so a page just opened can be outdated, and About has a last check from the start.
+  // The worker's side is started first: it only listens until that check has answered.
+  S.worker?.start();
   S.updates?.check();
 
   const tasks = Object.freeze({ state: () => taskDialogState() });
   const copy = S.copy === null ? null : Object.freeze({ status: () => S.copy.status() });
-  const updates = S.updates === null ? null : Object.freeze({ state: S.updates.state });
+  const updates = S.updates === null ? null : Object.freeze({ state: S.updates.state, worker: () => ({ served: S.worker.served() }) });
   return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy, updates });
 }
 
