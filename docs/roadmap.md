@@ -903,6 +903,10 @@ never deletes events.
   A second known limit: a classic import that names a stored file by its bare id, and is still between its check of
   that id and its commit when the file's queue entry falls due (a slow put, or a question left open that long), loses
   the file. Classic takes no lock, so the new app can't close it.
+  A third, new with the cleanup (v1.7.3): a classic save or import that has stored its new files and waits at a
+  question ("Save your changes as a new task?", or the import's inline or marker question) names them nowhere yet, and
+  classic records carry no `addedAt`, so a look counts them as unused. If the question stays open through the look, the
+  press a day later and the 24 h after it, OK writes a task whose files are gone.
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
 - **A record is written once.** A file record is written under a fresh id and never again under an id that has
   held a record: a changed file is a new record with a new id. Classic caches a file's kind and raster per id for the
