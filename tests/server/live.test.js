@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { precacheFiles } from '../../server/lib/allowlist.mjs';
 import { LIVE_FILES, createLive } from '../../server/lib/live.mjs';
 import { parseBlock } from '../../server/lib/swblock.mjs';
@@ -242,6 +243,8 @@ describe('createLive', () => {
   });
 
   test('gives null without the tool', async () => {
-    assert.equal(await createLive(REPO_ROOT, { toolUrl: new URL('file:///mp-no-such-folder/stamp.mjs') }), null);
+    // An absolute path on every OS: a file URL without a drive letter is refused by fileURLToPath on Windows.
+    const missing = pathToFileURL(path.join(os.tmpdir(), 'mp-no-such-folder', 'stamp.mjs'));
+    assert.equal(await createLive(REPO_ROOT, { toolUrl: missing }), null);
   });
 });
