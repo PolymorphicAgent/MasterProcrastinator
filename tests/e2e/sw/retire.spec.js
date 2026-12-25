@@ -20,6 +20,7 @@
 //   R4   no `gone()`; no listener; no answer; the dialog rule left out
 //   R5   `start()` not acting on a retire that came during the load
 //   R6   no 30 s reload; no `S.dead` look after the load; no offline wait
+//   R6c  `reloadStuck` without its `S.prompt !== null` stop
 //   R7   a spent guard not looked at
 //   R8   `reloadPage()` without `S.dead`, without the blur, without `inert`, without its Ctrl+Z listener, each alone
 //   R9   no `gone()`; no notice rule
@@ -170,7 +171,8 @@ test('R1b. a retired tab deletes and backs up nothing: the 20-minute tick with a
   const backups = async () => (await realRecordIds(D)).filter((id) => id.startsWith('b_daily_'));
   expect(await backups(), "yesterday's daily alone").toHaveLength(1);
   expect(await realRecordIds(D)).toContain('f_orphan01');
-  // Its check fails from here on, so nothing but `mp-retire` can mark the tab.
+  // Its check fails from here on. The tab is marked by `mp-retire`, or by the `controllerchange` path 3 s later (D's clock runs): R1 and R4 prove the
+  // listener, this case what a marked tab does not do.
   await D.route((url) => url.pathname === '/version.json', (route) => route.fulfill({ status: 500, contentType: 'text/plain', body: 'no' }));
   await D.keyboard.press('n');
   const title = taskDialog(D).getByRole('textbox', { name: 'Title', exact: true });
@@ -180,7 +182,7 @@ test('R1b. a retired tab deletes and backs up nothing: the 20-minute tick with a
   const cdp = await context.newCDPSession(D);
   await cdp.send('ServiceWorker.enable');
   await cdp.send('ServiceWorker.updateRegistration', { scopeURL: `${swServer.url}/` });
-  // the dialog's line says that mp-retire reached the app; whether the tab is marked is what the tick below shows
+  // the dialog's line says that the app heard of the retire, by `mp-retire` or by that path; whether the tab is marked is what the tick below shows
   await expect(taskDialog(D).locator('.update-note')).toHaveText(UPDATE_WORDS.note);
 
   await D.clock.runFor(10_000); // the shadow of the load's last write is taken before the log starts
@@ -489,6 +491,19 @@ test('R6b. the same while offline: no reload at 30 s, one when the connection is
   expect(await waitBooted(L)).toBe('ready');
   expect(went.length, 'one reload').toBe(1);
   expect(await storedList(L)).toEqual(TASKS);
+});
+
+test('R6c. a load that ends before the 30 s is left to the safe path: nothing reloads at 30 s, and its first-load dialog stays', { tag: '@timing' }, async ({ page: V, context, swServer }, testInfo) => {
+  test.setTimeout(120_000);
+  const { L, release, went } = await loadingUnderRetire(V, context, swServer, testInfo.outputPath('b0'));
+  await release();
+  const welcome = L.locator('dialog.mp-welcome[open]'); // it holds the safe path
+  await expect(welcome).toBeVisible();
+  await expect(L.locator('html')).toHaveAttribute('data-mp-boot', 'ready');
+  await L.clock.runFor(30_500).catch(() => {}); // a reload would take the document's clock with it
+  await L.waitForTimeout(2_000);
+  expect(went, 'the load has its prompt: the 30 s reload is off').toEqual([]);
+  await expect(welcome).toBeVisible();
 });
 
 test('R7. a tab whose boot failed and whose one reload is spent does not answer: the tombstone navigates it after 10 s, once, to v1.3', { tag: '@timing' }, async ({ page, context, swServer }, testInfo) => {

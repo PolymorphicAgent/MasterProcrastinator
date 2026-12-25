@@ -785,6 +785,11 @@ describe('the sources (v1.7.2)', () => {
     assert.equal(before.match(/'mp-boot'/g), null);
   });
 
+  // A load that hears of the retire has no prompt to mark the store for it, and goes on once the lock is free: without this line it would back up and roll off.
+  test('main.js: onRetire marks the store before it branches on the prompt, in any phase of the load', () => {
+    assert.match(withoutComments(MAIN), /^function onRetire\(\) \{\n[^}]*?\n  S\.store\?\.markOutdated\(\);\n  if \(S\.prompt !== null\) goBack\(\);/m);
+  });
+
   test("main.js: `run()`'s catch shows the fallback again and says mp-boot-failed, after `failed()`", () => {
     assert.match(withoutComments(MAIN), /const end = failed\('unexpected', err\);\n\s*showFallback\(\);\n\s*window\.dispatchEvent\(new Event\('mp-boot-failed'\)\);\n\s*return end;/);
   });
