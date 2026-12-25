@@ -70,8 +70,8 @@ The new app (ES modules, no DOM in `src/core/`):
 - `src/core/schema.js`, `ids.js`, `bus.js`, `semver.js`: parsing and views (`isEventOver`, `isPastEvent` (the one "past" rule), `FILTER_TYPES`, `filterTypeOf`, `filterTypePatch`), ids, bus, versions. A view is never written.
 - `src/core/store.js` (`clearPastEvents`, the twin of `clearCompleted`; v1.4.2: `moveItem`'s `top`/`bottom` and `swapItems`): **the one module that writes `hw.tasks`, its seal, the marker, `mp.sealBrokenHandled` and the three group keys**,
   always under the `mp.tasks` lock.
-- `src/core/db.js`, `blobs.js`, `refs.js`, `backups.js`: the file layer. Only `db.js` puts or deletes records; only `refs.js` writes
-  `mp.pendingDeletes` and `mp.protectedFiles`.
+- `src/core/db.js`, `blobs.js`, `refs.js`, `backups.js`, `cleanup.js` (v1.7.3): the file layer. Only `db.js` puts or deletes records; only `refs.js` writes
+  `mp.pendingDeletes` and `mp.protectedFiles`; only `cleanup.js` writes `mp.cleanupCandidates` (it queues through `refs.js` and deletes nothing).
 - `src/core/migrate.js`, `inline.js`, `undo.js` (`undoSwap`): first-load steps (only `migrate.js` writes `hw.schema` and the build keys), the move of inline data, undo.
 - `src/core/io.js`, `themeschema.js`, `storage.js`: import, export, restore; theme validators; storage readout. `previewcopy.js`: the preview copy's 30 days, deletion and export (real mode only).
 - `src/core/tasksave.js`: `saveTask`, the one sequence of a task dialog's save (file puts, then one `updateItem` or `addItem`; the attempt's records kept only when written).
@@ -113,6 +113,7 @@ Detail: docs/codebase.md, Layout.
 - `sessionStorage` `mp.bootReload` (`'1'`, v1.7.2): the boot script's reload guard, one tab's flag, not user data.
 - `hw.mp_custom_themes_v1`, `hw.mp_active_theme_v1`: themes. The new app writes the active key only on a user's pick.
 - `mp.pendingDeletes` (`[{ id, notBefore }]`), `mp.protectedFiles` (`[id]`, v2 writes it): the deferred file deletion.
+- `mp.cleanupCandidates` (`{ scannedAt, bytes, ids }`, v1.7.3): the last look for unused files; v2 only, never backed up, exported or restored.
 - `mp.settings` (object), `mp.tiles` (`{ colors, icons }`): the new app's. Particle fields and `sort` are seeded from classic's `hw.particles*` and `hw.sort` until the first change (the new app never writes those).
 - `mp.sealBrokenHandled`, `mp.lockGen` (v2 only, never backed up), `hw.schema`, `mp.lastBackupBuild`, `mp.lastBackupVersion`,
   `mp.lastRollOff` (first-load keys), `mp.welcomed`, `mp.lastSeenVersion` (seen keys, only move up, per browser).
@@ -193,6 +194,7 @@ The new app:
 - **Events (v1.4.0):** "past" is derived at the draw by `isPastEvent(view, now)` and never written (no `past`/`over` field); an event is an item whose **view** says `kind === 'event'`; the list's clock reads and writes no storage; Dismiss and Restore are `updateItem(target, { completed })` with an Undo, `clearPastEvents` is the one removal by the past rule (`clearCompleted` stays tasks only); `filterType` is written only on the user's change; an event card has no checkbox. Four specs cover it: `tests/e2e/app/events-list`, `events-over`, `events-dialog` and `events-tabs`.
 - **Task dates (v1.4.1):** a task with a date and a `dueTime` is overdue from that minute (derived at the draw, never written); `reminders` are stored only until 1.8 and written only when changed, as a valid ascending list (`''`/`[]` clear); the check-off hold (`COMPLETE_HOLD_MS`) delays only the card's move, never the write; `mp.settings.showCreated` is written only on a user's change through `createCreatedControl`. Three specs cover it: `tests/e2e/app/dates-list`, `dates-dialog` and `dates-tabs`.
 - **The Data tab:** every export is the page's one `createExporter` and every download goes through `download.js` (the only Blob and object URL there; `core-greps`' data rule); every sentence is in `DATA_WORDS`; notices are drawn from `state().notices` and `groups`; a control that can't work is `aria-disabled` with its reason; Ctrl+S exports from anywhere; an import over `IMPORT_MAX_BYTES` is refused before it is read; the preview copy's lifecycle (`previewcopy.js`) is real mode only.
+- **Stored files (v1.7.3):** `cleanup.js` is the one writer of `mp.cleanupCandidates` and the one user of `listFileIds`; the press queues, only the processor deletes; both phases refuse while any holder can't be read; a new holder of file ids joins `refs.js`' `HOLDERS` and `cleanup.js`' held set; no text tells the user to delete a backup. Spec: `tests/e2e/app/data-cleanup`.
 - **WebGL in app specs:** every spec of `tests/e2e/app/` except `particles`, `settings`, `no-movement` and `matrix` has a file-level `noWebGL(context)` `beforeEach` (`app-webgl.test.js` fails otherwise).
 - Static imports in `src/` point at allowlisted, existing, same-case files. `index.html` and `src/` carry no `?v=`. `src/version.js` and `version.json` are written only by `tools/stamp.mjs`, run only by Finalize, never by hand.
 
@@ -227,7 +229,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: no browser, no server; guards, pure libs, core modules, repository hygiene |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker; `@matrix` is in neither |
-| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 38 scenes x 3 projects, 1140 PNGs; Finalize of a UI version only |
+| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 39 scenes x 3 projects, 1170 PNGs; Finalize of a UI version only |
 | `npx playwright test <files> --project=desktop --output=<dir>` | one spec in one project |
 | `npm run doctor` | machine report and the suggested `MP_WORKERS`; `-- --watch -- npm test` also reports free RAM and load failures |
 | `npm run stamp -- <X.Y.Z>`, `npm run check:stamp` | Finalize only |

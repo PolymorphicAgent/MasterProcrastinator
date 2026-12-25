@@ -11,14 +11,16 @@
 //
 // Sections, each an `h3.sec-title` (`tabindex="-1"`, so a deep link can focus it) with `.kv` rows: Storage (`#data-storage`: the usage readout with a meter,
 // the persistent-storage state with Request, always the Safari line), Export (`#data-export`: Export all tasks, the Include attachments switch), Import
-// (`#data-import`), Completed tasks (`#data-completed`: the count, Clear completed; v1.4.0: a second row, the past and dismissed events, Clear past & dismissed events), Backups (`#data-backups`: the list, lazy counts, Restore, Export, Delete) and
+// (`#data-import`), Completed tasks (`#data-completed`: the count, Clear completed; v1.4.0: a second row, the past and dismissed events, Clear past & dismissed events), Backups (`#data-backups`: the list, lazy counts, Restore, Export, Delete),
+// Stored files (`#data-files`, v1.7.3, real mode: the files that wait for deferred deletion; Find unused files, then, a day later, Delete unused files) and
 // Preview copy (`#data-copy`, real mode, only while the copy is present). A control that can't work now is disabled with its reason (`aria-disabled`, the reason as
 // `title` and as a hidden `aria-describedby` text, clicks ignored, never the `disabled` attribute, so the focus stays).
 //
 // What writes: the switch, through `store.mutateKey` (only on a change); Clear completed, through `store.clearCompleted` (targets built at the click from the
 // fresh views, leaving out a repeated id and an id-less twin: Undo could not put them back); Clear past & dismissed events, through `store.clearPastEvents`
 // (the same rule, built at the click from the fresh views and `Date.now()` with `isPastEvent`; the store checks again in its lock); Delete a backup, through `store.deleteBackup`; the import and the
-// restore, through import.js; the copy's deletion, through `copy.remove()` after the copy question. It reads the store's state, never a stored value but the
+// restore, through import.js; the copy's deletion, through `copy.remove()` after the copy question; the look for unused files and the press, through
+// `store.findUnusedFiles` and `store.deleteUnusedFiles` (after its question; the screen itself reads only `store.cleanupInfo()`). It reads the store's state, never a stored value but the
 // settings group's `includeAttachments`. Nothing here calls `setItem`, `mutateTasks` or a browser dialog, and nothing logs. A TypeError names the function and the
 // field; a TypeError out of a promise is rethrown from a timer, so the console guard sees it. One action runs at a time (`working`): a click while another runs is
 // ignored.
@@ -27,8 +29,9 @@ import { KEYS, isPastEvent, patchSettings, readVerdict, settingsView } from '../
 import { exportFileName } from '../../core/io.js';
 import { undoRemoval } from '../../core/undo.js';
 import {
-  DATA_WORDS, backupAria, backupCountText, backupLabel, backupMadeBy, backupWhen, completedRow, copyDeleteOutcome, copyExportOutcome, copyRow, deleteBackupOutcome,
-  eventsRow, exportGaps, exported, persistRequestText, persistedText, refusalText, restoreLabel, storageUsage,
+  DATA_WORDS, backupAria, backupCountText, backupLabel, backupMadeBy, backupWhen, cleanupDeleteOutcome, cleanupFindOutcome, cleanupQuestion, cleanupStopText,
+  completedRow, copyDeleteOutcome, copyExportOutcome, copyRow, deleteBackupOutcome, eventsRow, exportGaps, exported, persistRequestText, persistedText, refusalText,
+  restoreLabel, storageUsage, unusedRow, waitingRow,
 } from '../data-model.js';
 import { confirmDialog as defaultConfirm, openDialog as defaultOpen } from '../dialogs.js';
 import { saveFile } from '../download.js';
@@ -38,7 +41,7 @@ import { sizeOf } from '../task-model.js';
 import { showToast } from '../toasts.js';
 
 export const SECTION_TITLES = Object.freeze({
-  storage: 'Storage', export: 'Export', import: 'Import', completed: 'Completed tasks', backups: 'Backups', copy: DATA_WORDS.copyTitle,
+  storage: 'Storage', export: 'Export', import: 'Import', completed: 'Completed tasks', backups: 'Backups', files: 'Stored files', copy: DATA_WORDS.copyTitle,
 });
 
 const fail = (what) => new TypeError(`buildData: ${what}`);
@@ -76,6 +79,7 @@ export function buildData(doc, options) {
   if (!isObj(storage) || !['estimate', 'persisted', 'persist'].every((n) => isFn(storage[n]))) throw fail('storage must be a storage readout');
   if (copy !== null && (!isObj(copy) || !['status', 'remove', 'exportCopy'].every((n) => isFn(copy[n])))) throw fail('copy must be a preview copy or null');
   if (mode !== 'real' && mode !== 'preview') throw fail('mode must be real or preview');
+  if (mode === 'real' && !['cleanupInfo', 'findUnusedFiles', 'deleteUnusedFiles'].every((n) => isFn(store[n]))) throw fail('store must be a store');
   if (!isObj(dialogs) || !isFn(dialogs.openDialog) || !isFn(dialogs.confirmDialog)) throw fail('dialogs must have openDialog and confirmDialog');
   if (!isFn(toast)) throw fail('toast must be a function');
   if (!isFn(save)) throw fail('save must be a function');
@@ -90,7 +94,7 @@ export function buildData(doc, options) {
   const say = (text, kind = 'info', action) => toast(doc, action === undefined ? { text, kind } : { text, kind, action });
 
   let disposed = false;
-  let working = false; // a Clear completed, a backup's export, restore preview or delete or a persistent-storage request is running
+  let working = false; // a Clear completed, a backup's export, restore preview or delete, a look for unused files, its press or a persistent-storage request is running
   const gates = []; // every gated control: { el, why, reason: () => string | null }
 
   /** A control that can be disabled with a reason (menus.js' rule); `reason()` is asked at every sync. */
@@ -313,7 +317,7 @@ export function buildData(doc, options) {
   // ---------- Import (item 16) ----------
 
   const importTitle = section('import');
-  const picker = pickAndImport(doc, { io, exporter, onDone: () => { refreshBackups(); }, dialogs, toast, save });
+  const picker = pickAndImport(doc, { io, exporter, onDone: () => { refreshBackups(); refreshFiles(); }, dialogs, toast, save });
   const importBtn = button('', DATA_WORDS.importFile, () => firstOf(phaseNow(), readOnlyWhy(['first-load', 'schema-newer']), filesReason()), () => picker.open());
   const importCell = make('span');
   importCell.append(importBtn.el, importBtn.why);
@@ -563,7 +567,7 @@ export function buildData(doc, options) {
     working = true;
     syncGates();
     try {
-      await startRestore(doc, { io, exporter, id: rec.id, onDone: () => { refreshBackups(); }, dialogs, toast, save });
+      await startRestore(doc, { io, exporter, id: rec.id, onDone: () => { refreshBackups(); refreshFiles(); }, dialogs, toast, save });
     } catch (error) {
       throwLater(error);
     } finally {
@@ -599,6 +603,7 @@ export function buildData(doc, options) {
       const out = deleteBackupOutcome(res);
       if (res.status === 'deleted' || res.status === 'missing') {
         say(out.text, out.kind);
+        refreshFiles(); // the backup's files may wait for deletion now
         await refreshBackups();
         if (!disposed) backupsTitle.focus();
       } else {
@@ -607,6 +612,148 @@ export function buildData(doc, options) {
     } finally {
       working = false;
       if (!disposed) syncGates();
+    }
+  }
+
+  // ---------- Stored files (v1.7.3; real mode only) ----------
+
+  let filesTitle = null;
+  let waitingText = null;
+  let unusedText = null;
+  let findBtn = null;
+  let removeBtn = null;
+  let filesRows = [];
+  let filesInfo = null; // `store.cleanupInfo()`'s last answer
+  let filesToken = 0;
+  let looking = false;
+  let checking = false;
+  let noneFound = false; // the last look of this opening found nothing
+
+  /** Why the cleanup can't run now, or null: the store, the file store, an outdated tab, then what the last answer said (no storage read). */
+  function stopNow() {
+    const st = store.state();
+    return storeReason(st) ?? filesReason() ?? (st.outdated === true ? cleanupStopText('outdated') : null)
+      ?? cleanupStopText(filesInfo?.reason, { groups: st.groups });
+  }
+  /** Row 2 at `Date.now()`, from the last answer: its sentence and why its button is off. */
+  const unusedNow = () => unusedRow(filesInfo?.found ?? null, { now: Date.now(), stop: stopNow(), noneFound });
+
+  if (mode === 'real') {
+    filesTitle = section('files');
+    waitingText = make('span');
+    waitingText.setAttribute('data-row', 'waiting'); // a marker for the tests: these cells take no rule of their own
+    unusedText = make('span');
+    unusedText.setAttribute('data-row', 'unused');
+    findBtn = button('ghost-btn small', DATA_WORDS.findUnused, () => (looking ? DATA_WORDS.looking : stopNow()), () => lookForUnused());
+    removeBtn = button('ghost-btn small danger-btn', DATA_WORDS.deleteUnused, () => (checking ? DATA_WORDS.checking : unusedNow().reason), () => deleteUnused());
+    removeBtn.el.hidden = true;
+    const cell = make('span');
+    cell.append(findBtn.el, findBtn.why, removeBtn.el, removeBtn.why);
+    filesRows = [kv(waitingText), kv(unusedText, cell)];
+    for (const row of filesRows) row.hidden = true; // until `cleanupInfo` first answers
+    element.append(filesTitle, ...filesRows);
+  }
+
+  /** Draw both rows from the last answer: no storage read. */
+  function paintFiles() {
+    if (disposed || filesTitle === null || filesInfo === null) return;
+    const { waiting, found } = filesInfo;
+    if (found !== null) noneFound = false;
+    waitingText.textContent = waitingRow(waiting, Date.now());
+    unusedText.textContent = unusedNow().text;
+    findBtn.el.textContent = looking ? DATA_WORDS.looking : DATA_WORDS.findUnused;
+    removeBtn.el.textContent = checking ? DATA_WORDS.checking : DATA_WORDS.deleteUnused;
+    const [shown, hidden] = found === null ? [findBtn.el, removeBtn.el] : [removeBtn.el, findBtn.el];
+    const hadFocus = doc.activeElement === hidden;
+    shown.hidden = false;
+    hidden.hidden = true;
+    for (const row of filesRows) row.hidden = false;
+    if (hadFocus) filesTitle.focus(); // the pressed button goes away: the focus stays in the section
+  }
+
+  /** Ask the store again (it only reads) and draw; an older answer that comes late is dropped. */
+  async function refreshFiles() {
+    if (disposed || filesTitle === null) return;
+    const token = ++filesToken;
+    let res;
+    try {
+      res = await store.cleanupInfo();
+    } catch (error) {
+      throwLater(error);
+      return;
+    }
+    if (disposed || token !== filesToken) return;
+    filesInfo = res;
+    paintFiles();
+    syncGates();
+  }
+
+  async function lookForUnused() {
+    if (working) return;
+    working = true;
+    looking = true;
+    paintFiles();
+    syncGates();
+    try {
+      let res;
+      try {
+        res = await store.findUnusedFiles();
+      } catch (error) {
+        throwLater(error);
+        res = { status: 'failed', cause: 'unavailable' };
+      }
+      const out = cleanupFindOutcome(res, { groups: store.state().groups });
+      say(out.text, out.kind);
+      if (disposed) return;
+      noneFound = res.status === 'noop';
+      await refreshFiles();
+    } finally {
+      looking = false;
+      working = false;
+      if (!disposed) {
+        paintFiles();
+        syncGates();
+      }
+    }
+  }
+
+  async function deleteUnused() {
+    if (working) return;
+    const found = filesInfo?.found ?? null; // what the row shows: its date goes to the store
+    if (found === null) return;
+    working = true;
+    syncGates();
+    try {
+      let yes;
+      try {
+        yes = await dialogs.confirmDialog(doc, { ...cleanupQuestion(found), confirmLabel: DATA_WORDS.delete, cancelLabel: DATA_WORDS.cancel, danger: true });
+      } catch (error) {
+        throwLater(error);
+        return;
+      }
+      if (yes !== true || disposed) return;
+      checking = true;
+      paintFiles();
+      syncGates();
+      let res;
+      try {
+        res = await store.deleteUnusedFiles(found.scannedAt);
+      } catch (error) {
+        throwLater(error);
+        res = { status: 'failed', cause: 'unavailable' };
+      }
+      const out = cleanupDeleteOutcome(res, { count: found.count, readyAt: found.readyAt, groups: store.state().groups });
+      say(out.text, out.kind);
+      if (disposed) return;
+      noneFound = false;
+      await refreshFiles();
+    } finally {
+      checking = false;
+      working = false;
+      if (!disposed) {
+        paintFiles();
+        syncGates();
+      }
     }
   }
 
@@ -702,12 +849,15 @@ export function buildData(doc, options) {
     paintExport();
     attachInput.checked = storedAttachments();
     paintCompleted();
+    paintFiles();
     syncGates();
   }
   syncAll();
   unsubscribers.push(store.on('state', syncAll), store.on('change', syncAll), exporter.onChange(syncAll));
+  if (filesTitle !== null) unsubscribers.push(store.on('change', () => { refreshFiles(); }));
   if (onClock !== undefined) unsubscribers.push(onClock(syncAll)); // an event that ends with no write: the rows and gates follow isPastEvent at the new time
   refreshBackups();
+  refreshFiles();
 
   return Object.freeze({
     element,
@@ -715,6 +865,7 @@ export function buildData(doc, options) {
       if (disposed) return;
       disposed = true;
       listToken += 1;
+      filesToken += 1;
       for (const off of unsubscribers) off();
       picker.dispose();
     },

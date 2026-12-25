@@ -904,10 +904,11 @@ export async function fakeStorage(page, spec = {}) {
 /** What `fakeStorage` counted: `{ estimate, persisted, persist }` (the number of calls the page made). */
 export const storageCalls = (page) => page.evaluate(() => ({ ...window.__storageCalls }));
 
-const DATA_SECTIONS = Object.freeze(['storage', 'export', 'import', 'completed', 'backups', 'copy']);
+// Changes on purpose in v1.7.3: 'files' (the Stored files section)
+const DATA_SECTIONS = Object.freeze(['storage', 'export', 'import', 'completed', 'backups', 'files', 'copy']);
 
 /**
- * Open Settings (⚙️) on its Data tab (a click on the tab, as a user does) and, with `section` (`'storage'`, `'export'`, `'import'`, `'completed'`, `'backups'`, `'copy'`), wait
+ * Open Settings (⚙️) on its Data tab (a click on the tab, as a user does) and, with `section` (`'storage'`, `'export'`, `'import'`, `'completed'`, `'backups'`, `'files'`, `'copy'`), wait
  * for that section's heading (`#data-<section>`) to be shown. Resolves the dialog's locator.
  */
 export async function openData(page, section) {

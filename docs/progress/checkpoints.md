@@ -12,6 +12,20 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 | CP-2a | `main` at eb736a3 (v1.3.8's merge 5b4b785 and the Windows fixes; stamp 1.3.8, build 2ae9b146deecd452), on the homelab with `deploy/README.md`; no tag (`v1.3` comes at CP-2b) | 2026-12-21 | 2026-12-21 | `fix/win-src-case`, `fix/win-webkit`, `fix/win-webkit-stamp` (before the message) | Rollback: CP-1's 93d7f28, §2.9. The owner: "this looks really good, I'd call this checkpoint clear!" On the homelab: the image built, the container healthy; `check-host --origin http://127.0.0.1:8385`: 11 checks, 0 failed; `check-container`: 6 checks, 0 failed, 1 note (PID 1 is the check in a `docker compose run`; the README's exec command shows `node server/mp-server.mjs`). `check-host --public https://todo.polimorph.dev` (pasted after the sign-off): 11 checks, 0 failed, 1 warning (`bytes`: Cloudflare Web Analytics' beacon in `/`, `/index.html`, `/next.html` and `/v1/index.html`, accepted 2026-12-13); `cache-as-delivered`, the `/next.html` probe's first real run: 8 paths with the server's Cache-Control, `cf-cache-status: DYNAMIC`. |
 | CP-2b | `main` at b3c67ee (site files as the switch-over's merge 870db17; stamp 1.3.9, build 97bfa05cfd375592), on the homelab with `deploy/README.md`; tag `v1.3` on the sign-off merge | 2026-12-21 | 2026-12-21 | none | Rollback: CP-2a's eb736a3, §2.9 and `deploy/README.md`, "Back to classic". Deployed 6 days before the 14-day point (2026-12-27) by the owner's choice: no one else uses the site (`docs/decisions.md`). The owner: "I checked things in my browser, and they are looking good. Everything's deployed, so I'm signing off". On the homelab: the image built, the container started. `check-host --public https://todo.polimorph.dev`: 12 checks, 0 failed, 2 warnings: `bytes` (Cloudflare Web Analytics' beacon in `/`, `/index.html` and `/v1/index.html`, accepted 2026-12-13) and `switch-over`, its first real run (`/next.html` a 308 to `/` with the query kept, `no-cache`, no CSP; a missing file under `/v1/` a 404 with the server's `/v1/` page, `no-cache` and the classic CSP, once the beacon is taken out of that page: the same accepted warning); `cache-as-delivered`: 8 paths, `cf-cache-status: DYNAMIC`. |
 
+## Before CP-3a
+
+### The CP-3a candidate (roadmap §8)
+
+- **2026-12-25:** v1.7.3 (Storage tools) is done in its Finalize (branch `v1.7.3-storage`; stamp 1.7.3), and its merge is the
+  **CP-3a candidate** (build `67697c6ac5dbd632`). Finalize's checks: unit 6959, server 540, e2e 4922 passed and 380 skipped
+  with 3 load failures that pass alone, the timing pass 87 passed and 2 skipped, the matrix 1170 PNGs, `test:sw-prod` ok
+  (`docs/progress/v1.7.3.md`). Before the message: one `npm test` on the Windows side of the merged commit (§2.4 step 5).
+- **Rollback: the tag `v1.3`** (08806ed, CP-2b's commit), read with the Rollback section of `main`'s `deploy/README.md`;
+  then refresh once any page that didn't start.
+- **Step 5 (Stored files), the owner's late result:** not yet reported. The sign-off does not wait for it. Record here, for each
+  browser, the count and the size found (or the row's sentence when the button is off), and whether icons, attachments, saved
+  icons, the default icon and a backup's Restore preview were fine after the files were deleted.
+
 ## Before CP-2b (signed off 2026-12-21, row above)
 
 ### The CP-2b candidate (roadmap §8)

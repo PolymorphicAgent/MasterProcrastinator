@@ -5,16 +5,22 @@
 // version (a constant) instead of the record's `app`; `causes[0]` assumed (the inline notice names the first cause only, or crashes on an empty list); the
 // "A copy from ..." sentence shown when `backupId` is null; an unknown reason rendered as a success (`written`); an `app` shown without `isVersion`; a
 // settings field outside the map shown by its name; a file name uncut; `exportedAt` shown without the ISO check; positions uncapped.
+// v1.7.3 (Stored files): the date left in when `after` is null; `It goes` for several; a past `after` shown as a date; a stop without its own sentence; `tiles`
+// or `settings` in one form only; the wait not replaced by a stop; a `noop` sentence that ignores `kept` or `gone`; the singular forms dropped.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
+import { CLEANUP_REFUSALS, CLEANUP_STOPS } from '../../src/core/cleanup.js';
 import { KEYS } from '../../src/core/schema.js';
+import { readOnlyText } from '../../src/ui/list-model.js';
 import {
-  DATA_WORDS, FILES_QUESTION, backupAria, backupCountText, backupLabel, backupMadeBy, backupWhen, causeText, completedRow, copyDeleteOutcome, copyExportOutcome, copyRow,
+  DATA_WORDS, FILES_QUESTION, backupAria, backupCountText, backupLabel, backupMadeBy, backupWhen, causeText, cleanupDeleteOutcome, cleanupFindOutcome, cleanupQuestion,
+  cleanupStopText, completedRow, copyDeleteOutcome, copyExportOutcome, copyRow,
   countOf, cutName, deleteBackupOutcome, eventsRow, exportFailed, exportGaps, exported, foreignAnswerOutcome, foreignQuestion, groupName, groupNoticeView, importGates, importGroups,
   importOutcome, importSummary, importTitle, indexList, inlineCauseText, nameList, noticeView, persistRequestText, persistedText, reasonText, refusalText, resetOutcome,
-  resetQuestion, restoreGates, restoreGroups, restoreLabel, restoreOutcome, restoreSummary, settingsChange, shownApp, storageUsage, undoOutcome, welcomeCopyText,
+  resetQuestion, restoreGates, restoreGroups, restoreLabel, restoreOutcome, restoreSummary, settingsChange, shownApp, storageUsage, undoOutcome, unusedRow,
+  waitingRow, welcomeCopyText,
 } from '../../src/ui/data-model.js';
 
 const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -1044,5 +1050,150 @@ describe('storage, completed tasks, the preview copy', () => {
       assert.equal(copyDeleteOutcome(r).kind, 'error');
       assert.equal(copyExportOutcome(r).kind, 'error');
     }
+  });
+});
+
+describe('Stored files (v1.7.3)', () => {
+  const NOW = at(2026, 12, 25, 14, 5);
+  const LATER = at(2026, 12, 26, 14, 5);
+  const MB = 1024 * 1024;
+  const found = (over = {}) => ({ count: 12, bytes: 4.2 * MB, scannedAt: NOW, readyAt: LATER, ...over });
+  const waiting = (over = {}) => ({ count: 1, bytes: 1.2 * MB, after: LATER, ...over });
+  const INTRO = 'Unused files: files left behind by older versions, that no task, saved tile, default icon or backup uses.';
+  const WAIT = 'You can delete them after Dec 26, 2026, 14:05.';
+
+  test('row 1: none, one, several, and what can\'t be checked', () => {
+    assert.equal(waitingRow({ count: 0, bytes: 0, after: null }, NOW), 'Files waiting to be deleted: 0');
+    assert.equal(waitingRow(null, NOW), "Files waiting to be deleted: can't be checked right now.");
+    assert.equal(waitingRow(waiting(), NOW), 'Files waiting to be deleted: 1 (1.2 MB). It goes after Dec 26, 2026, 14:05, unless something uses it again.');
+    assert.equal(waitingRow(waiting({ count: 3 }), NOW),
+      'Files waiting to be deleted: 3 (1.2 MB). The last of them goes after Dec 26, 2026, 14:05, unless something uses them again.');
+    assert.equal(waitingRow(waiting({ count: 1234 }), NOW).startsWith('Files waiting to be deleted: 1,234 (1.2 MB). '), true);
+  });
+
+  test('row 1: a time that has passed says at the next check; no time, no date sentence; no size when it could not be read', () => {
+    assert.equal(waitingRow(waiting({ after: NOW }), NOW), 'Files waiting to be deleted: 1 (1.2 MB). It goes at the next check, unless something uses it again.');
+    assert.equal(waitingRow(waiting({ count: 2, after: NOW - 1 }), NOW), 'Files waiting to be deleted: 2 (1.2 MB). They go at the next check, unless something uses them again.');
+    assert.equal(waitingRow(waiting({ after: NOW + 1 }), NOW).includes('next check'), false);
+    assert.equal(waitingRow(waiting({ after: null }), NOW), 'Files waiting to be deleted: 1 (1.2 MB).');
+    assert.equal(waitingRow(waiting({ count: 3, after: null }), NOW), 'Files waiting to be deleted: 3 (1.2 MB).');
+    assert.equal(waitingRow(waiting({ bytes: null, after: null }), NOW), 'Files waiting to be deleted: 1.');
+    assert.equal(waitingRow(waiting({ count: 2, bytes: null }), NOW), 'Files waiting to be deleted: 2. The last of them goes after Dec 26, 2026, 14:05, unless something uses them again.');
+    assert.equal(waitingRow(waiting({ after: 9e15 }), NOW), 'Files waiting to be deleted: 1 (1.2 MB).');
+    assert.throws(() => waitingRow(waiting()), /^TypeError: waitingRow: /);
+  });
+
+  test('row 2: no look, none found, a look under a day old and one a day old', () => {
+    assert.deepEqual(unusedRow(null, { now: NOW }), { text: INTRO, reason: null });
+    assert.deepEqual(unusedRow(null, { now: NOW, noneFound: true }), { text: 'No unused files.', reason: null });
+    const young = 'Unused files: 12 (4.2 MB), found Dec 25, 2026, 14:05.';
+    assert.deepEqual(unusedRow(found(), { now: NOW }), { text: `${young} ${WAIT}`, reason: WAIT });
+    assert.deepEqual(unusedRow(found(), { now: LATER - 1 }), { text: `${young} ${WAIT}`, reason: WAIT });
+    assert.deepEqual(unusedRow(found(), { now: LATER }), { text: young, reason: null });
+    assert.deepEqual(unusedRow(found({ count: 1 }), { now: NOW }), {
+      text: 'Unused files: 1 (4.2 MB), found Dec 25, 2026, 14:05. You can delete it after Dec 26, 2026, 14:05.', reason: 'You can delete it after Dec 26, 2026, 14:05.',
+    });
+    assert.deepEqual(unusedRow(found(), { now: NOW, noneFound: true }).text, `${young} ${WAIT}`, 'a look wins over an earlier "none"');
+    assert.throws(() => unusedRow(null, {}), /^TypeError: unusedRow: /);
+  });
+
+  test('row 2: a stop stands at the end of the text, is the button\'s reason, and takes the place of the date', () => {
+    const stop = cleanupStopText('marker');
+    assert.deepEqual(unusedRow(null, { now: NOW, stop }), { text: `${INTRO} ${stop}`, reason: stop });
+    assert.deepEqual(unusedRow(null, { now: NOW, stop, noneFound: true }), { text: `No unused files. ${stop}`, reason: stop });
+    for (const now of [NOW, LATER]) {
+      assert.deepEqual(unusedRow(found(), { now, stop }), { text: `Unused files: 12 (4.2 MB), found Dec 25, 2026, 14:05. ${stop}`, reason: stop });
+    }
+  });
+
+  const ALL = [...CLEANUP_STOPS, ...CLEANUP_REFUSALS];
+  const detail = { groups: {}, count: 2, readyAt: LATER };
+  const SENTENCES = {
+    outdated: 'This tab runs an older version of the app. Reload it first.',
+    files: DATA_WORDS.filesDown,
+    backups: "A backup can't be read right now, so nothing is cleaned up: it may use some of these files. A reload may help.",
+    tasks: "Your saved tasks can't be read, so no file can be called unused.",
+    'no-list': 'There is no saved task list in this browser, so no file can be called unused.',
+    seal: 'An older tab just changed your tasks. Reload the page.',
+    marker: 'An older tab changed your tasks less than a day ago. Try again tomorrow.',
+    protected: "The list of files in use can't be read. Reload the page.",
+    tiles: "One of your saved icons can't be read, so no file can be called unused.",
+    settings: "Your default icon can't be read. Choose another, or None, in Settings › General.",
+    changed: 'Another tab changed this list of files. Look at it again.',
+    'too-early': WAIT,
+  };
+
+  test('every stop and every refusal has its own sentence: never the generic one, a raw reason or a key; the backups one never says delete', () => {
+    assert.deepEqual(Object.keys(SENTENCES).sort(), [...ALL].sort(), 'the table is about the core\'s own lists');
+    const texts = ALL.map((reason) => cleanupStopText(reason, detail));
+    assert.equal(new Set(texts).size, ALL.length, 'no two alike');
+    ALL.forEach((reason, i) => {
+      assert.equal(texts[i], SENTENCES[reason], reason);
+      assert.doesNotMatch(texts[i], /^Nothing was changed\./, reason);
+      assert.doesNotMatch(texts[i], /hw\.|mp\./, reason);
+      if (reason.includes('-')) assert.equal(texts[i].includes(reason), false, reason);
+      assert.notEqual(texts[i], reason);
+    });
+    assert.doesNotMatch(cleanupStopText('backups'), /delete/i);
+    assert.equal(cleanupStopText('files'), "File storage isn't available right now, so files actions can't be used.");
+    for (const other of ['read-only', 'zzz', undefined, null, '__proto__']) assert.equal(cleanupStopText(other, detail), null, String(other));
+  });
+
+  test('tiles and settings: the whole key malformed has a notice to point to; one bad entry has not', () => {
+    const groups = { [KEYS.tiles]: 'malformed', [KEYS.settings]: 'malformed' };
+    assert.equal(cleanupStopText('tiles', { groups }), "Your saved tiles can't be read. Reset them from the notice above the list.");
+    assert.equal(cleanupStopText('settings', { groups }), "Your saved settings can't be read. Reset them from the notice above the list.");
+    assert.equal(cleanupStopText('tiles', { groups: { [KEYS.settings]: 'malformed' } }), SENTENCES.tiles);
+    assert.equal(cleanupStopText('settings', { groups: { [KEYS.tiles]: 'malformed' } }), SENTENCES.settings);
+    assert.equal(cleanupStopText('tiles'), SENTENCES.tiles);
+    assert.equal(cleanupStopText('too-early', { count: 1, readyAt: LATER }), 'You can delete it after Dec 26, 2026, 14:05.');
+    assert.equal(cleanupStopText('too-early'), 'You can delete them a day after they were found.');
+  });
+
+  test('the question, singular and plural', () => {
+    assert.deepEqual(cleanupQuestion(found()), {
+      title: 'Delete 12 unused files?',
+      text: "When they were found (Dec 25, 2026, 14:05), nothing in the app used these files (4.2 MB). Each one is checked again now. Those still unused are kept for 24 more hours, then deleted if nothing uses them. This can't be undone.",
+    });
+    assert.deepEqual(cleanupQuestion(found({ count: 1, bytes: 1.2 * MB })), {
+      title: 'Delete 1 unused file?',
+      text: "When it was found (Dec 25, 2026, 14:05), nothing in the app used this file (1.2 MB). It is checked again now. If it is still unused, it is kept for 24 more hours, then deleted if nothing uses it. This can't be undone.",
+    });
+    assert.throws(() => cleanupQuestion(null), /^TypeError: cleanupQuestion: /);
+  });
+
+  test('the look\'s toast', () => {
+    assert.deepEqual(cleanupFindOutcome({ status: 'written', count: 12, bytes: 4.2 * MB, scannedAt: NOW }), { text: 'Found 12 unused files (4.2 MB).', kind: 'info' });
+    assert.deepEqual(cleanupFindOutcome({ status: 'written', count: 1, bytes: 0, scannedAt: NOW }), { text: 'Found 1 unused file (0 B).', kind: 'info' });
+    assert.deepEqual(cleanupFindOutcome({ status: 'noop', count: 0 }), { text: 'No unused files.', kind: 'info' });
+    for (const reason of CLEANUP_STOPS) assert.deepEqual(cleanupFindOutcome({ status: 'refused', reason }, detail), { text: SENTENCES[reason], kind: 'error' }, reason);
+    assert.deepEqual(cleanupFindOutcome({ status: 'refused', reason: 'read-only', why: 'schema-newer' }), { text: readOnlyText('schema-newer'), kind: 'error' });
+    assert.deepEqual(cleanupFindOutcome({ status: 'failed', cause: 'full' }), { text: 'Nothing was changed: storage is full.', kind: 'error' });
+    assert.deepEqual(cleanupFindOutcome({ status: 'failed', cause: 'lock-wait' }), { text: 'Nothing was changed: another tab of the app is busy.', kind: 'error' });
+    assert.throws(() => cleanupFindOutcome(null), /^TypeError: cleanupFindOutcome: /);
+  });
+
+  test('the press\'s toast when files were queued: each count only when not 0, singular and plural', () => {
+    const out = (queued, kept, gone) => cleanupDeleteOutcome({ status: 'written', queued, kept, gone, after: LATER });
+    assert.deepEqual(out(12, 0, 0), { text: '12 files will be deleted after Dec 26, 2026, 14:05.', kind: 'info' });
+    assert.equal(out(1, 1, 0).text, '1 file will be deleted after Dec 26, 2026, 14:05. 1 is in use again and stays.');
+    assert.equal(out(1, 0, 1).text, '1 file will be deleted after Dec 26, 2026, 14:05. 1 is gone or was waiting already.');
+    assert.equal(out(12, 2, 2).text, '12 files will be deleted after Dec 26, 2026, 14:05. 2 are in use again and stay. 2 are gone or were waiting already.');
+  });
+
+  test('the press\'s toast when nothing was queued, a change, too early, a stop and a failure', () => {
+    const noop = (kept, gone) => cleanupDeleteOutcome({ status: 'noop', kept, gone }).text;
+    assert.equal(noop(2, 0), 'Nothing to delete: those files are in use again.');
+    assert.equal(noop(0, 2), 'Nothing to delete: those files are gone or already waiting to be deleted.');
+    assert.equal(noop(1, 1), 'Nothing to delete: those files are in use again, gone or already waiting to be deleted.');
+    assert.equal(noop(1, 0), 'Nothing to delete: that file is in use again.');
+    assert.equal(noop(0, 1), 'Nothing to delete: that file is gone or already waiting to be deleted.');
+    assert.equal(cleanupDeleteOutcome({ status: 'noop', kept: 2, gone: 0 }).kind, 'info');
+    assert.deepEqual(cleanupDeleteOutcome({ status: 'refused', reason: 'changed' }), { text: SENTENCES.changed, kind: 'error' });
+    assert.deepEqual(cleanupDeleteOutcome({ status: 'refused', reason: 'too-early' }, { count: 2, readyAt: LATER }), { text: WAIT, kind: 'error' });
+    for (const reason of CLEANUP_STOPS) assert.equal(cleanupDeleteOutcome({ status: 'refused', reason }, detail).text, SENTENCES[reason], reason);
+    assert.equal(cleanupDeleteOutcome({ status: 'refused', reason: 'foreign-pending' }).text, 'Answer the question about the older tab first.');
+    assert.deepEqual(cleanupDeleteOutcome({ status: 'failed', cause: 'timeout' }), { text: "Nothing was changed: storage didn't respond.", kind: 'error' });
+    assert.throws(() => cleanupDeleteOutcome(null), /^TypeError: cleanupDeleteOutcome: /);
   });
 });

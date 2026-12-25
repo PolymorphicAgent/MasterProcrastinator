@@ -7,7 +7,8 @@
 //     operations `addItem`, `duplicateItem`, `updateItem`, `rescheduleItem` (v1.5.2: one date), `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top` and `bottom`), `swapItems` (v1.4.2), `clearCompleted`, `clearPastEvents`, `updateItems`, `moveItems`, `removeItems` (v1.4.3: the bulk actions, one write each), `mutateKey`, `resetGroup`, `run`,
 //     `resolveForeign`), `itemJSON` (v1.3.7: a read, the JSON of the shown list's entry at an index), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
-//     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
+//     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once);
+//     and, from v1.7.3, `findUnusedFiles`, `deleteUnusedFiles` and `cleanupInfo` (cleanup.js' look, press and state: the stored files nothing uses).
 //   - The load (§4.4 "Nothing writes before the load has finished", §4.9 "Order on load", B23): `hw.tasks` is read before IndexedDB is
 //     opened (5 s), then, in one `mp.tasks` hold, the v1.2.4 hooks, the marker turned into one `foreign` backup, the seal's checks, the
 //     `shadow`, the migration hook. A failed or slow open never empties the shown list.
@@ -46,6 +47,7 @@
 import { OPEN_TIMEOUT_MS, ReadOnlyError, StaleReadError, isHeld, sealOf, withTasksLock } from './adapters.js';
 import { copyBackup, createBackup, deleteBackup as deleteBackupIn, listBackups } from './backups.js';
 import { createBus } from './bus.js';
+import { cleanupInfo as readCleanupInfo, findUnused, queueUnused } from './cleanup.js';
 import { openFileStore } from './db.js';
 import { isFileId, newTaskId } from './ids.js';
 import { casPatch, jobFileIds } from './inline.js';
@@ -2619,7 +2621,12 @@ export function createStore(options) {
    */
   async function deleteBackupOp(id) {
     if (typeof id !== 'string' || !id.startsWith('b_')) throw fail('deleteBackup', 'id must be a b_ key');
-    return pipeline('save', { tasksWrite: false, needsFiles: true, backupDelete: true }, async (held) => {
+    return filesPipeline({ tasksWrite: false, needsFiles: true, backupDelete: true }, (held) => deleteBackupIn(held, env(), id));
+  }
+
+  /** The pipeline of the calls that lead to a file's deletion: `work(held)` runs after a second look at `hw.schema`, and its result gets a `ctx`. */
+  async function filesPipeline(gateOptions, work) {
+    return pipeline('save', gateOptions, async (held) => {
       if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx: {} };
       // D31 (§4.5, §4.9): a newer `hw.schema` stored after the load refuses too: read again here, in the lock, in one synchronous step.
       const schema = schemaNewerNow();
@@ -2630,13 +2637,32 @@ export function createStore(options) {
       if (schema === 'failed') return { status: 'failed', cause: 'unavailable', ctx: {} };
       let res;
       try {
-        res = await deleteBackupIn(held, env(), id);
+        res = await work(held);
       } catch (err) {
         if (err instanceof ReadOnlyError) throw err;
         return { status: 'failed', cause: causeOf(err), error: err, ctx: {} };
       }
       return { ...res, ctx: {} };
     });
+  }
+
+  /**
+   * The look and the press of "Clean up unused files" (v1.7.3, cleanup.js): `findUnusedFiles` records the stored files nothing uses,
+   * `deleteUnusedFiles(scannedAt)` queues those of the look with that date for deletion 24 h later. Results as `findUnused` and `queueUnused`
+   * give them, with a `ctx`, or the pipeline's. A store that is read-only, waits for an old-tab answer or has no file store refuses both.
+   */
+  async function findUnusedFiles() {
+    return filesPipeline({ tasksWrite: true, needsFiles: true }, (held) => findUnused(held, env()));
+  }
+
+  async function deleteUnusedFiles(scannedAt) {
+    if (!Number.isSafeInteger(scannedAt)) throw fail('deleteUnusedFiles', 'scannedAt must be a safe integer');
+    return filesPipeline({ tasksWrite: true, needsFiles: true }, (held) => queueUnused(held, env(), { scannedAt }));
+  }
+
+  /** The files that wait for deletion and the recorded look (cleanup.js' `cleanupInfo`): no lock, it only reads, and it never rejects for storage. */
+  async function cleanupInfo() {
+    return readCleanupInfo(env());
   }
 
   /** The `daily` check's failure on the tick (§4.9: a persistent notice, shown once per load): `{ kind: 'prerelease' | 'daily', cause }`. */
@@ -3242,6 +3268,9 @@ export function createStore(options) {
     listBackups: listBackupsOp,
     deleteBackup: deleteBackupOp,
     noteBackupFailure,
+    findUnusedFiles,
+    deleteUnusedFiles,
+    cleanupInfo,
     markOutdated,
     track,
     pending: pendingCounts,

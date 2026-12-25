@@ -39,6 +39,7 @@ Your tasks stay in this browser. The app checks this site for updates: when you 
 
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
+- Its **Stored files** section shows the files that wait to be deleted. **Find unused files** finds what older versions left behind; a day later **Delete unused files** asks, and those still unused go 24 hours after that, for good.
 - It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly. An app installed from Safari starts empty: export your tasks first, then import them in it.
 
 ## Updates

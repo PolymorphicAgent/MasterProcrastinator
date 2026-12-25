@@ -89,6 +89,7 @@ export const KEYS = Object.freeze({
   tiles: 'mp.tiles',
   pendingDeletes: 'mp.pendingDeletes',
   protectedFiles: 'mp.protectedFiles',
+  cleanupCandidates: 'mp.cleanupCandidates',
   schema: 'hw.schema',
   classic: 'mp.classic',
   sealBrokenHandled: 'mp.sealBrokenHandled',

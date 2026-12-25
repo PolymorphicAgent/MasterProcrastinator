@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1140 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1170 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -215,7 +215,8 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `tests/helpers/js-code.js` (`stripComments`) reads classic's source for the unit tests of what `js/` writes (`classic-settings.test.js`,
   `classic-paths.test.js`): comments blanked, strings kept.
 - `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
-  `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you.
+  `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you. A file's `addedAt` is stored only when given
+  (v1.7.3): the new app's records carry it, classic's don't, and the cleanup of unused files reads it.
 - `readLocal(page, keys?)` returns the raw localStorage strings; `readFiles(page)` returns
   `[{ id, name, type, size, base64 }]` sorted by id. Both need the page on the app's origin (after `seed` or `goto`).
 - `readFiles` retries a blob read that fails with a `NotReadableError` (v1.1.1; it happened once when two suites ran at
@@ -1238,7 +1239,9 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.6.0 it is nine tests per preset per project (270 runs, 38 scenes, 1140 PNGs: v1.6.0 added `theme-editor` (a custom theme's tile focused, its ×, the three color groups) and `theme-effects`
+  Since v1.7.3 it is nine tests per preset per project (270 runs, 39 scenes, 1170 PNGs: v1.7.3 added `data-files` to the data scenes (now five, 175 s): `data-tab`'s seed plus files that nothing uses,
+  two waiting in `mp.pendingDeletes` and a look two hours old, the panel scrolled to its end, so both Stored files rows, the disabled **Delete unused files** and the preview copy row are in the shot; `data-tab` now scrolls the
+  Backups heading to the panel's top, and both wait for the two Stored files rows before they scroll. v1.6.0, 38 scenes and 1140 PNGs, added `theme-editor` (a custom theme's tile focused, its ×, the three color groups) and `theme-effects`
   (Effects, the sample card and the buttons) to the shell and Settings scenes, both in a window 1500 px high with the Settings panel let grow, since the editor is longer than the panel.
   v1.5.3, 36 scenes and 1080 PNGs, added `rail` to the event scenes (the rail at 1440 px, the opened block above the list below 1200 px; a shot of the whole
   page) and `rail-week` to the calendar scenes (from the list, the strip's Dec 20 pressed: the week with that day outlined; a shot of the screen), both on a list the spec builds (`railList()`: events from Dec 19 to 26

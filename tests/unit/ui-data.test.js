@@ -6,10 +6,14 @@
 // enabled in first-load; Restore enabled in schema-newer; a stored file name shown in the copy row; the copy deleted without the question.
 // v1.4.0 (item 16): Clear past & dismissed events' targets taken from every event view (and not from `isPastEvent`); the held or the repeated views not left out;
 // the clearCompleted store call used for the events button; the row not repainted on `change`.
+// v1.7.3 (Stored files): the section built in preview mode; its rows shown before an answer; both buttons at once; a stop not written in the row; the date
+// gate reading storage at a clock wake; a late answer drawn over a newer one; `disposed` not checked after the question; `working` not set; no focus move.
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, mock, test } from 'node:test';
+import { CLEANUP_STOPS } from '../../src/core/cleanup.js';
 import { KEYS } from '../../src/core/schema.js';
+import { cleanupStopText } from '../../src/ui/data-model.js';
 import { buildData } from '../../src/ui/settings/data.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 
@@ -31,14 +35,23 @@ const view = (over = {}) => ({ id: 't_1', index: 0, title: 'T', completed: true,
 /** The world: every collaborator with a log, a state the test changes, and the built panel. */
 function world(over = {}) {
   const dom = createFakeUiDom();
-  const log = { mutations: [], clears: [], eventClears: [], reinserts: [], deletes: [], toasts: [], saves: [], confirms: [], dialogs: [], summaries: [], exports: [], runs: 0, persists: 0, subs: 0, unsubs: 0 };
+  const log = { mutations: [], clears: [], eventClears: [], reinserts: [], deletes: [], toasts: [], saves: [], confirms: [], dialogs: [], summaries: [], exports: [], runs: 0, persists: 0, subs: 0, unsubs: 0, infos: 0, finds: 0, presses: [] };
   const st = { phase: 'ready', readOnly: null, files: 'available', groups: { [KEYS.settings]: 'ok', [KEYS.themes]: 'ok', [KEYS.tiles]: 'ok' }, pendingForeign: null, notices: [] };
-  const w = { st, views: [], raw: '[]', settingsRaw: null, settingsState: 'ok', backups: { complete: true, backups: [], unreadable: [] }, listeners: new Map() };
+  const w = { st, views: [], raw: '[]', settingsRaw: null, settingsState: 'ok', backups: { complete: true, backups: [], unreadable: [] }, listeners: new Map(), info: { waiting: { count: 0, bytes: 0, after: null }, found: null, reason: null } };
   const store = {
     state: () => st,
     tasks: () => ({ raw: w.raw, views: w.views }),
     group: (key) => ({ raw: key === KEYS.settings ? w.settingsRaw : null, state: key === KEYS.settings ? w.settingsState : 'absent' }),
-    on(name, fn) { log.subs += 1; w.listeners.set(name, fn); return () => { log.unsubs += 1; w.listeners.delete(name); }; },
+    // a set of listeners per name, as the bus has: the Stored files section takes a second `change` listener
+    on(name, fn) {
+      log.subs += 1;
+      if (!w.listeners.has(name)) w.listeners.set(name, new Set());
+      w.listeners.get(name).add(fn);
+      return () => { log.unsubs += 1; w.listeners.get(name).delete(fn); };
+    },
+    async cleanupInfo() { log.infos += 1; return gate.info === null ? structuredClone(w.info) : gate.info(); },
+    async findUnusedFiles() { log.finds += 1; return gate.find === null ? w.findResult ?? { status: 'noop', count: 0 } : gate.find(); },
+    async deleteUnusedFiles(scannedAt) { log.presses.push(scannedAt); return gate.press === null ? w.pressResult ?? { status: 'noop', kept: 0, gone: 0 } : gate.press(); },
     async mutateKey(key, apply, opts) {
       const value = w.settingsRaw === null ? {} : JSON.parse(w.settingsRaw);
       const out = apply(value, {});
@@ -51,7 +64,7 @@ function world(over = {}) {
     async listBackups() { return w.backups; },
     async deleteBackup(id) { log.deletes.push(id); return w.deleteResult ?? { status: 'deleted' }; },
   };
-  const gate = { summaries: null, restore: undefined };
+  const gate = { summaries: null, restore: undefined, info: null, find: null, press: null, confirm: null };
   const io = {
     async backupSummary(id) {
       log.summaries.push(id);
@@ -85,7 +98,7 @@ function world(over = {}) {
   let confirmAnswer = true;
   const dialogs = {
     openDialog(doc, opts) { log.dialogs.push(opts); return { close() {} }; },
-    confirmDialog(doc, opts) { log.confirms.push(opts); return Promise.resolve(confirmAnswer); },
+    confirmDialog(doc, opts) { log.confirms.push(opts); return gate.confirm === null ? Promise.resolve(confirmAnswer) : gate.confirm(); },
   };
   const toast = (doc, opts) => { log.toasts.push(opts); return { close() {} }; };
   const save = (doc, blob, name) => { log.saves.push(name); };
@@ -95,7 +108,7 @@ function world(over = {}) {
   const build = () => buildData(dom.doc, { store, io, exporter, storage, copy: copy === undefined ? null : copy, mode: over.mode ?? 'preview', dialogs, toast, save, onClock });
   return {
     dom, log, w, st, store, io, exporter, storage, copy, gate, dialogs, build, setConfirm: (v) => { confirmAnswer = v; },
-    emit: (name) => w.listeners.get(name)?.({}),
+    emit: (name) => { for (const fn of [...(w.listeners.get(name) ?? [])]) fn({}); },
     clockFns, tickClock: () => { for (const fn of [...clockFns]) fn(); },
   };
 }
@@ -906,5 +919,434 @@ describe('the preview copy row (item 19)', () => {
     await settle();
     assert.equal(w.log.toasts.at(-1).text, 'The preview copy is deleted.');
     assert.equal(data.element.byId('data-copy').hidden, true);
+  });
+});
+
+describe('Stored files (v1.7.3)', () => {
+  const NOW = new Date(2026, 11, 25, 14, 5).getTime();
+  const LATER = new Date(2026, 11, 26, 14, 5).getTime();
+  const MB = 1024 * 1024;
+  const INTRO = 'Unused files: files left behind by older versions, that no task, saved tile, default icon or backup uses.';
+  const YOUNG = 'Unused files: 12 (4.2 MB), found Dec 25, 2026, 14:05.';
+  const WAIT = 'You can delete them after Dec 26, 2026, 14:05.';
+  const look = (scannedAt = NOW) => ({ count: 12, bytes: 4.2 * MB, scannedAt, readyAt: scannedAt + 24 * 3600 * 1000 });
+  const info = (over = {}) => ({ waiting: { count: 0, bytes: 0, after: null }, found: null, reason: null, ...over });
+
+  afterEach(() => mock.timers.reset());
+
+  /** A real-mode panel at `NOW` (the clock fixed: only `Date` is mocked), built and answered. */
+  async function open(over = {}, at = NOW) {
+    mock.timers.enable({ apis: ['Date'], now: at });
+    const w = world({ mode: 'real', copy: null });
+    Object.assign(w.w, over);
+    const data = w.build();
+    await settle();
+    return { w, data, find: () => btn(data, 'Find unused files') ?? btn(data, 'Looking…'), del: () => btn(data, 'Delete unused files') ?? btn(data, 'Checking…') };
+  }
+  const buttons = (data) => data.element.byTag('button').filter((b) => ['Find unused files', 'Looking…', 'Delete unused files', 'Checking…'].includes(b.textContent));
+  const shown = (data) => buttons(data).filter((b) => !b.hidden).map((b) => b.textContent);
+  const cellsOf = (data, row) => data.element.byTag('span').filter((s) => s.getAttribute('data-row') === row);
+  const unused = (data) => cellsOf(data, 'unused')[0];
+  const waitingLine = (data) => cellsOf(data, 'waiting')[0];
+  const filesHeading = (data) => data.element.byId('data-files');
+  const reasonOf = (data, el) => {
+    const id = el.getAttribute('aria-describedby');
+    return id === null ? null : data.element.byId(id).textContent;
+  };
+
+  test('real mode: the section after Backups and before Preview copy; preview mode has none and never asks', async () => {
+    const w = world({ mode: 'real' });
+    w.w.copyStatus = { state: 'present', deleteAfter: WHEN };
+    const data = w.build();
+    await settle();
+    assert.deepEqual(titles(data), ['data-storage', 'data-export', 'data-import', 'data-completed', 'data-backups', 'data-files', 'data-copy']);
+    const heading = filesHeading(data);
+    assert.equal(heading.textContent, 'Stored files');
+    assert.equal(heading.tabIndex, -1);
+    assert.equal(heading.className, 'sec-title');
+    const preview = world({ mode: 'preview' });
+    const d2 = preview.build();
+    await settle();
+    preview.emit('change');
+    await settle();
+    assert.equal(titles(d2).includes('data-files'), false);
+    assert.equal(cellsOf(d2, 'unused').length, 0);
+    assert.equal(preview.log.infos, 0);
+  });
+
+  test('the three store calls are required in real mode only', () => {
+    for (const name of ['cleanupInfo', 'findUnusedFiles', 'deleteUnusedFiles']) {
+      const w = world({ mode: 'real' });
+      delete w.store[name];
+      assert.throws(() => w.build(), /^TypeError: buildData: store must be a store/, name);
+      const p = world({ mode: 'preview' });
+      delete p.store[name];
+      assert.doesNotThrow(() => p.build(), name);
+    }
+  });
+
+  test('the rows are hidden until cleanupInfo first answers; then both show, with one button', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world({ mode: 'real' });
+    const answer = deferred();
+    w.gate.info = () => answer.promise;
+    const data = w.build();
+    await settle();
+    const rows = () => [waitingLine(data).parent, unused(data).parent];
+    assert.deepEqual(rows().map((r) => r.hidden), [true, true]);
+    answer.resolve(info({ waiting: { count: 1, bytes: 1.2 * MB, after: LATER } }));
+    await settle();
+    assert.deepEqual(rows().map((r) => r.hidden), [false, false]);
+    assert.equal(waitingLine(data).textContent, 'Files waiting to be deleted: 1 (1.2 MB). It goes after Dec 26, 2026, 14:05, unless something uses it again.');
+    assert.equal(unused(data).textContent, INTRO);
+    assert.deepEqual(shown(data), ['Find unused files']);
+  });
+
+  test('a recorded look: Delete only, off with the date until a day has passed; a clock wake opens it with no new read', async () => {
+    const { w, data, del } = await open({ info: info({ found: look() }) });
+    assert.deepEqual(shown(data), ['Delete unused files']);
+    assert.equal(unused(data).textContent, `${YOUNG} ${WAIT}`);
+    assert.equal(off(del()), true);
+    assert.equal(del().getAttribute('title'), WAIT);
+    assert.equal(reasonOf(data, del()), WAIT);
+    del().click();
+    await settle();
+    assert.equal(w.log.confirms.length, 0, 'a disabled button asks nothing');
+    const reads = w.log.infos;
+    mock.timers.setTime(LATER);
+    w.tickClock();
+    await settle();
+    assert.equal(off(del()), false);
+    assert.equal(unused(data).textContent, YOUNG);
+    assert.equal(w.log.infos, reads, 'no storage read at a clock wake');
+  });
+
+  test('every reason of the gate is on the button and in the row: the store, the file store, an outdated tab, then the last answer', async () => {
+    const { w, data, find, del } = await open();
+    const expect = (text, button = find()) => {
+      assert.equal(off(button), true, text);
+      assert.equal(button.getAttribute('title'), text);
+      assert.equal(reasonOf(data, button), text);
+      assert.ok(unused(data).textContent.endsWith(` ${text}`), `${unused(data).textContent} :: ${text}`);
+    };
+    for (const reason of CLEANUP_STOPS) {
+      w.w.info = info({ reason });
+      w.emit('change');
+      await settle();
+      expect(cleanupStopText(reason, { groups: w.st.groups }));
+      find().click();
+      await settle();
+    }
+    assert.equal(w.log.finds, 0, 'a disabled button looks for nothing');
+    w.st.groups = { ...w.st.groups, [KEYS.tiles]: 'malformed' };
+    w.w.info = info({ reason: 'tiles' });
+    w.emit('change');
+    await settle();
+    expect("Your saved tiles can't be read. Reset them from the notice above the list.");
+
+    // the store, the files and the outdated tab come from state() at once, before what the last answer said
+    w.w.info = info({ reason: 'marker', found: look() });
+    w.emit('change');
+    await settle();
+    expect(cleanupStopText('marker'), del());
+    const reads = w.log.infos;
+    w.st.outdated = true;
+    w.emit('state');
+    expect('This tab runs an older version of the app. Reload it first.', del());
+    assert.equal(unused(data).textContent.includes('You can delete'), false, 'a stop takes the date\'s place');
+    w.st.files = 'failed';
+    w.emit('state');
+    expect("File storage isn't available right now, so files actions can't be used.", del());
+    Object.assign(w.st, { phase: 'read-only', readOnly: 'schema-newer' });
+    w.emit('state');
+    expect('A newer version of the app saved your tasks. Reload this page to update.', del());
+    assert.equal(w.log.infos, reads, 'no storage read on state');
+  });
+
+  test('a look: Looking… with that as its reason, the focus stays; then Delete shows and the heading takes the focus', async () => {
+    const { w, data, find } = await open();
+    const answer = deferred();
+    w.gate.find = () => answer.promise;
+    const b = find();
+    b.focus();
+    b.click();
+    assert.equal(b.textContent, 'Looking…');
+    assert.equal(off(b), true);
+    assert.equal(b.getAttribute('title'), 'Looking…');
+    assert.equal(w.dom.doc.activeElement, b);
+    b.click();
+    b.click();
+    assert.equal(w.log.finds, 1);
+    w.w.info = info({ found: look() });
+    answer.resolve({ status: 'written', count: 12, bytes: 4.2 * MB, scannedAt: NOW });
+    await settle();
+    assert.deepEqual(w.log.toasts, [{ text: 'Found 12 unused files (4.2 MB).', kind: 'info' }]);
+    assert.deepEqual(shown(data), ['Delete unused files']);
+    assert.equal(w.dom.doc.activeElement, filesHeading(data));
+    assert.equal(b.textContent, 'Find unused files');
+  });
+
+  test('none found: "No unused files." and Find stays, with the focus; a stop from the core is its sentence in the toast', async () => {
+    const { w, data, find } = await open();
+    const b = find();
+    b.focus();
+    b.click();
+    await settle();
+    assert.equal(unused(data).textContent, 'No unused files.');
+    assert.deepEqual(shown(data), ['Find unused files']);
+    assert.equal(off(b), false);
+    assert.equal(w.dom.doc.activeElement, b);
+    assert.deepEqual(w.log.toasts, [{ text: 'No unused files.', kind: 'info' }]);
+    w.w.findResult = { status: 'refused', reason: 'seal' };
+    b.click();
+    await settle();
+    assert.deepEqual(w.log.toasts.at(-1), { text: 'An older tab just changed your tasks. Reload the page.', kind: 'error' });
+    assert.equal(unused(data).textContent, INTRO, 'a refused look is not a "none found"');
+  });
+
+  test('the press: the question, then the row\'s date to the store, Checking…, the toast, "no look" and the heading', async () => {
+    const { w, data, del } = await open({ info: info({ found: look() }) }, LATER);
+    const answer = deferred();
+    w.gate.press = () => answer.promise;
+    const b = del();
+    b.focus();
+    w.setConfirm(false);
+    b.click();
+    await settle();
+    assert.deepEqual(w.log.presses, [], 'Cancel presses nothing');
+    assert.equal(b.textContent, 'Delete unused files');
+    assert.deepEqual(w.log.confirms[0], {
+      title: 'Delete 12 unused files?',
+      text: "When they were found (Dec 25, 2026, 14:05), nothing in the app used these files (4.2 MB). Each one is checked again now. Those still unused are kept for 24 more hours, then deleted if nothing uses them. This can't be undone.",
+      confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true,
+    });
+    w.setConfirm(true);
+    b.click();
+    await settle();
+    assert.equal(b.textContent, 'Checking…');
+    assert.equal(off(b), true);
+    assert.equal(b.getAttribute('title'), 'Checking…');
+    assert.equal(w.dom.doc.activeElement, b, 'the focus stays on it');
+    assert.deepEqual(w.log.presses, [NOW], 'the scannedAt the row showed');
+    b.click();
+    assert.equal(w.log.confirms.length, 2);
+    w.w.info = info({ waiting: { count: 12, bytes: 4.2 * MB, after: LATER + 24 * 3600 * 1000 } });
+    answer.resolve({ status: 'written', queued: 12, kept: 0, gone: 0, after: LATER + 24 * 3600 * 1000 });
+    await settle();
+    assert.deepEqual(w.log.toasts, [{ text: '12 files will be deleted after Dec 27, 2026, 14:05.', kind: 'info' }]);
+    assert.deepEqual(shown(data), ['Find unused files']);
+    assert.equal(unused(data).textContent, INTRO);
+    assert.ok(waitingLine(data).textContent.startsWith('Files waiting to be deleted: 12 (4.2 MB).'), 'row 1 grew');
+    assert.equal(w.dom.doc.activeElement, filesHeading(data));
+  });
+
+  test('another tab\'s look is shown by a change, and the date passed to the store is the one shown', async () => {
+    const { w, del } = await open({ info: info({ found: look(NOW - 3 * 24 * 3600 * 1000) }) });
+    const answer = deferred();
+    w.gate.confirm = () => answer.promise;
+    del().click();
+    w.w.info = info({ found: look(NOW - 2 * 24 * 3600 * 1000) });
+    w.emit('change');
+    await settle();
+    answer.resolve(true);
+    await settle();
+    assert.deepEqual(w.log.presses, [NOW - 3 * 24 * 3600 * 1000]);
+  });
+
+  test('working: Clear completed is ignored during a look, and Find during a Clear', async () => {
+    const { w, data, find } = await open();
+    w.w.views = [view({ id: 'a', index: 0 })];
+    w.emit('change');
+    await settle();
+    const looking = deferred();
+    w.gate.find = () => looking.promise;
+    find().click();
+    btn(data, 'Clear completed').click();
+    await settle();
+    assert.deepEqual(w.log.clears, []);
+    looking.resolve({ status: 'noop', count: 0 });
+    await settle();
+    const clearing = deferred();
+    w.store.clearCompleted = (opts) => { w.log.clears.push(opts); return clearing.promise; };
+    btn(data, 'Clear completed').click();
+    find().click();
+    await settle();
+    assert.equal(w.log.finds, 1, 'no look while a Clear runs');
+    // nor does the press ask its question while the Clear runs
+    w.w.info = info({ found: look(NOW - 48 * 3600 * 1000) });
+    w.emit('change');
+    await settle();
+    btn(data, 'Delete unused files').click();
+    await settle();
+    assert.equal(w.log.confirms.length, 0);
+    assert.deepEqual(w.log.presses, []);
+    clearing.resolve({ status: 'noop', removed: [], skipped: [] });
+    await settle();
+    btn(data, 'Delete unused files').click();
+    await settle();
+    assert.equal(w.log.presses.length, 1, 'the press works once the Clear has ended');
+  });
+
+  test('working: Clear completed is ignored while a confirmed press runs', async () => {
+    const { w, data, del } = await open({ info: info({ found: look(NOW - 48 * 3600 * 1000) }) });
+    w.w.views = [view({ id: 'a', index: 0 })];
+    w.emit('change');
+    await settle();
+    const checking = deferred();
+    w.gate.press = () => checking.promise;
+    w.setConfirm(true);
+    del().click();
+    await settle();
+    assert.equal(w.log.presses.length, 1, 'the press is held');
+    btn(data, 'Clear completed').click();
+    await settle();
+    assert.deepEqual(w.log.clears, []);
+    checking.resolve({ status: 'noop', kept: 0, gone: 0 });
+    await settle();
+    btn(data, 'Clear completed').click();
+    await settle();
+    assert.equal(w.log.clears.length, 1, 'Clear completed works once the press has ended');
+  });
+
+  test('an older answer that comes late is dropped', async () => {
+    const { w, data } = await open();
+    const slow = deferred();
+    const fast = deferred();
+    const answers = [slow, fast];
+    w.gate.info = () => answers.shift().promise;
+    w.emit('change');
+    w.emit('change');
+    fast.resolve(info({ waiting: { count: 2, bytes: 0, after: null } }));
+    await settle();
+    slow.resolve(info({ waiting: { count: 7, bytes: 0, after: null } }));
+    await settle();
+    assert.equal(waitingLine(data).textContent, 'Files waiting to be deleted: 2 (0 B).');
+  });
+
+  test('the store\'s change repaints, Delete backup too; after dispose nothing is asked or drawn', async () => {
+    const { w, data } = await open({ backups: { complete: true, backups: [rec()], unreadable: [] } });
+    const before = w.log.infos;
+    w.emit('change');
+    await settle();
+    assert.equal(w.log.infos, before + 1);
+    btn(data, 'Delete').click(); // the backup's own Delete (the confirm answers yes)
+    await settle();
+    assert.equal(w.log.infos, before + 2, 'Delete backup asks again');
+    const late = deferred();
+    w.gate.info = () => late.promise;
+    w.emit('change');
+    data.dispose();
+    assert.equal(w.log.unsubs, w.log.subs);
+    late.resolve(info({ waiting: { count: 9, bytes: 0, after: null } }));
+    await settle();
+    assert.equal(waitingLine(data).textContent, 'Files waiting to be deleted: 0');
+  });
+
+  test('an import and a restore ask again after their apply, with no change event of the store', async () => {
+    const { w, data } = await open({ backups: { complete: true, backups: [rec()], unreadable: [] } });
+    const groupOk = { state: 'ok', sizeOk: true };
+    const side = { files: { count: 0, bytes: 0 }, sizeOk: true, groupsOk: {} };
+    const counts = { new: 1, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, skippedUnprintable: 0 };
+    const absent = { inFile: false, inBackup: false, ...groupOk };
+    w.io.previewImport = async () => ({
+      status: 'ok', plan: {}, preview: {
+        shape: 'v2', app: '1.7.3', exportedAt: null, markers: 0, invalid: 0, local: { readable: true, count: 0 },
+        merge: { counts, ...side }, replace: { count: 1, keptInline: 0, skippedInline: 0, ...side }, groups: { themes: absent, tiles: absent, settings: absent },
+      },
+    });
+    w.io.previewRestore = async () => ({
+      status: 'ok', plan: {}, preview: {
+        backup: rec(), local: { readable: true }, groups: { themes: absent, tiles: absent, settings: absent },
+        tasks: { count: 0, changedSince: 0, comeBack: 0, inline: 0, inlineKept: 0, keptInline: 0, skippedInline: 0, missingFiles: [] },
+      },
+    });
+    w.io.applyImport = async () => ({ status: 'noop' });
+    w.io.applyRestore = async () => ({ status: 'noop' });
+    w.dialogs.openDialog = (doc, opts) => {
+      w.log.dialogs.push(opts);
+      return { result: new Promise(() => {}), close() {}, setAction() {}, setBusy() {} };
+    };
+    const before = w.log.infos;
+
+    btn(data, 'Import').click();
+    const input = w.dom.doc.body.byTag('input').find((i) => i.type === 'file');
+    input.files = [{ name: 'a.json', size: 2, text: async () => '{}' }];
+    input.fire('change');
+    await settle();
+    assert.equal(w.log.infos, before, 'a preview asks nothing');
+    w.log.dialogs.at(-1).onAction('merge');
+    await settle();
+    assert.equal(w.log.infos, before + 1, 'after the import');
+
+    btn(data, 'Restore').click();
+    await settle();
+    assert.equal(w.log.infos, before + 1);
+    w.log.dialogs.at(-1).onAction('restore');
+    await settle();
+    assert.equal(w.log.infos, before + 2, 'after the restore');
+    data.dispose();
+  });
+
+  test('disposed during the question: nothing is pressed; during a look or a press: said, and nothing is drawn or focused', async () => {
+    const asked = await open({ info: info({ found: look() }) }, LATER);
+    const answer = deferred();
+    asked.w.gate.confirm = () => answer.promise;
+    asked.del().click();
+    asked.data.dispose();
+    answer.resolve(true);
+    await settle();
+    assert.deepEqual(asked.w.log.presses, []);
+    mock.timers.reset();
+
+    for (const which of ['find', 'press']) {
+      const { w, data, find, del } = await open(which === 'press' ? { info: info({ found: look() }) } : {}, LATER);
+      const result = deferred();
+      w.gate[which] = () => result.promise;
+      (which === 'find' ? find() : del()).click();
+      await settle();
+      const reads = w.log.infos;
+      const row = unused(data).textContent;
+      data.dispose();
+      result.resolve(which === 'find' ? { status: 'noop', count: 0 } : { status: 'noop', kept: 1, gone: 0 });
+      await settle();
+      assert.equal(w.log.infos, reads, `${which}: no read after dispose`);
+      assert.equal(unused(data).textContent, row, which);
+      assert.equal(w.log.toasts.length, 1, `${which}: the outcome is still said`);
+      mock.timers.reset();
+    }
+  });
+
+  test('a rejection of the look or the press is a failure toast, rethrown from a timer, and the buttons work again', async () => {
+    const thrown = [];
+    const real = globalThis.setTimeout;
+    const { w, find, del } = await open();
+    globalThis.setTimeout = (fn, ms) => { if (ms === 0) { thrown.push(fn); return 0; } return real(fn, ms); };
+    try {
+      w.gate.find = () => Promise.reject(new TypeError('boom'));
+      const b = find();
+      b.click();
+      await settle();
+      assert.equal(w.log.toasts.at(-1).text, "Nothing was changed: storage didn't respond.");
+      assert.throws(() => thrown.at(-1)(), /boom/);
+      assert.equal(off(b), false);
+      assert.equal(b.textContent, 'Find unused files');
+
+      // the press's rejection goes the same way
+      w.w.info = info({ found: look(NOW - 3 * 24 * 3600 * 1000) });
+      w.emit('change');
+      await settle();
+      const before = thrown.length;
+      w.gate.press = () => Promise.reject(new TypeError('press boom'));
+      const d = del();
+      d.click();
+      await settle();
+      assert.equal(w.log.toasts.at(-1).text, "Nothing was changed: storage didn't respond.");
+      assert.equal(thrown.length, before + 1);
+      assert.throws(() => thrown.at(-1)(), /press boom/);
+      assert.equal(off(d), false);
+      assert.equal(d.textContent, 'Delete unused files');
+    } finally {
+      globalThis.setTimeout = real;
+    }
   });
 });
