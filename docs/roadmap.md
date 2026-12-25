@@ -2937,6 +2937,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     - In the desktop project: with an init script that runs `delete Navigator.prototype.serviceWorker`, the page boots
       and the always-classic redirect still works, with a clean console.
 - [x] **v1.7.3 — Storage tools** ★ (D4, B8) 🚩 CP-3a
+  - **Status (2026-12-25 13:44 UTC):** done and merged (`5b08c1c`, stamp 1.7.3, build 67697c6ac5dbd632); the Windows-side `npm test` of the CP-3a candidate is running, then the CP-3a message to the owner.
   - **"Clean up unused files"** works in two phases:
     1. A scan records the candidates with a timestamp in `mp.cleanupCandidates` and shows their count and size.
        Candidates are files that no holder references; files written by v2 count only once they are older than 48 hours.
