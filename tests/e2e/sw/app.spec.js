@@ -4,6 +4,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   W1   registered at `start()`, before an answer; no `register()`; `/?v2` not served from the cache
 //   W2   no navigation answered by the worker (the offline reload fails)
+//   W2k  a page that registers though killSW is on; the steps run without their killSW (they wait for a worker)
 //   W3   the worker answering `/version.json` itself
 //   W4   no strip of the beacon
 //   W5   no `onLine` look in classic.js; no toast; the app going to /v1/ when the connection is back
@@ -131,6 +132,13 @@ test('W2. in production mode: registered after the first check, controlled after
   await swServer.restart({ dev: false, root: site.root });
   expect(swServer.output(), 'not the dev server, which serves live stamped files').not.toMatch(/^build: /m);
   await swProdSteps({ context, page, version: site.version, build: site.build, stop: () => swServer.stop() });
+});
+
+test('W2k. a tree stamped with --kill-sw: the production steps find the app with no registration and no kept copy', { tag: '@timing' }, async ({ page, context, swServer }, testInfo) => {
+  test.setTimeout(120_000);
+  const site = writeSite(testInfo.outputPath('b0'), { killSW: true });
+  await swServer.restart({ dev: false, root: site.root });
+  await swProdSteps({ context, page, version: site.version, build: site.build, stop: () => swServer.stop(), killSW: true });
 });
 
 /** The edit that makes another build. */

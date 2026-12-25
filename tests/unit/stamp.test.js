@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { makeFixture, fixtureFiles, workerFiles, writeFiles, STAMP_CLI } from '../helpers/stamp-fixture.js';
 import { stampedRepo, writeSite } from '../helpers/deploy.js';
+import { REPO_ROOT } from '../helpers/mpserver.js';
 
 /** Run `fn(fx)` with a fresh fixture, and remove it after. */
 async function withFixture(options, fn) {
@@ -835,6 +836,17 @@ describe('the sites of tests/helpers/deploy.js (v1.7.1)', () => {
       assert.ok(files.length > 100);
       assert.ok(!files.some((f) => /^(v1|server|tests|tools)\//.test(f.url) || f.url === 'sw.js' || f.url === 'version.json'));
       assert.ok(fs.existsSync(script) && fs.existsSync(path.join(root, 'tools')) && fs.existsSync(path.join(root, 'tests', 'harness')));
+    });
+  });
+
+  // A tree stamped with --kill-sw: --dev serves its own killSW, so the copy check-host compares with must hold the same one.
+  test("stampedRepo takes killSW from this checkout's version.json, or from the caller", async () => {
+    await inTemp((dir) => {
+      const own = stampedRepo(path.join(dir, 'own'));
+      assert.equal(readStamp(own.root).killSW, readStamp(REPO_ROOT).killSW);
+      for (const killSW of [true, false]) {
+        assert.equal(readStamp(stampedRepo(path.join(dir, String(killSW)), { killSW }).root).killSW, killSW);
+      }
     });
   });
 

@@ -217,7 +217,8 @@ opens without a connection. The copy holds only shipped files, never a task.
   `version.json`: at its next check every running page removes its worker and the kept copy, and registers none while the line
   is there. The next stamp without the flag takes the line out, and browsers register again. Use it when the worker itself is
   at fault (it keeps serving something broken, or an update can't get through). It needs a page that runs far enough to check:
-  for a build that doesn't boot, roll back instead (below).
+  for a build that doesn't boot, roll back instead (below). On such a stamp `npm run test:sw-prod` checks the switched-off
+  case (the app loads, with no worker and no kept copy) and says so in its ok line.
 - **`CSP_MODE=report-only` and workers.** While `CSP_MODE=report-only` is on, no browser installs a worker and a served page
   keeps its enforced policy. The way out of a policy that breaks the app is a build with the corrected policy, deployed with
   the switch off, or `--kill-sw`.

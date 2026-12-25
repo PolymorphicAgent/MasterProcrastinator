@@ -5,7 +5,8 @@
 //   node tests/run-sw-prod.mjs [--root <dir>]       the stamped tree to serve; default: this repository
 //
 // First check:stamp of that tree (a placeholder or a stale precache list stops here), then the tree's own server, without --dev,
-// on a free port, and Chromium through the steps of tests/helpers/sw-prod.js.
+// on a free port, and Chromium through the steps of tests/helpers/sw-prod.js. For a tree stamped with --kill-sw those are the
+// switched-off case (no worker, no kept copy), and the ok line says so.
 // EXIT: 0 passed, 1 a check or a step failed, 2 a usage error.
 
 import path from 'node:path';
@@ -20,7 +21,7 @@ async function run(root) {
     for (const problem of check.problems) console.error(`sw-prod: check:stamp: ${problem}`);
     return 1;
   }
-  const { version, build } = readStamp(root);
+  const { version, build, killSW } = readStamp(root);
   const { chromium } = await import('@playwright/test');
   const server = await startServer({ script: path.join(root, 'server', 'mp-server.mjs') });
   let stopping;
@@ -30,8 +31,11 @@ async function run(root) {
     browser = await chromium.launch();
     const context = await browser.newContext({ baseURL: server.url, serviceWorkers: 'allow' });
     const page = await context.newPage();
-    await swProdSteps({ context, page, version, build, stop });
-    console.log(`sw-prod: ok ${version} ${build}: registered, controlled after a reload, and the app opens offline`);
+    await swProdSteps({ context, page, version, build, stop, killSW });
+    const passed = killSW
+      ? 'killSW is on: the app is ready, with no registration and no mp- cache'
+      : 'registered, controlled after a reload, and the app opens offline';
+    console.log(`sw-prod: ok ${version} ${build}: ${passed}`);
     return 0;
   } catch (err) {
     console.error(`sw-prod: ${err.message}`);

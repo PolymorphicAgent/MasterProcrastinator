@@ -12,14 +12,15 @@
 //     harness   true: tests/harness/ too (served with --dev)
 //     killSW    the stamp's --kill-sw
 //   await deploy(swServer, dest, options)   writeSite, then the fixture's server is restarted on it (the same port)
-//   stampedRepo(dest, { version })          -> { root, script }: what check-host takes as --repo and can serve: copyServer(dest),
-//     the first file under each private directory (the files its private-path probes name) and the stamped texts over them
+//   stampedRepo(dest, { version, killSW })  -> { root, script }: what check-host takes as --repo and can serve: copyServer(dest),
+//     the first file under each private directory (the files its private-path probes name) and the stamped texts over them.
+//     killSW default: this checkout's own version.json, as --dev serves it, so the two agree on a tree stamped with --kill-sw
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEV_ONLY, listSiteFiles } from '../../server/lib/allowlist.mjs';
 import { buildPrivateProbes, firstFileUnder } from '../../tools/check-host.mjs';
-import { stampedFiles } from '../../tools/stamp.mjs';
+import { readStamp, stampedFiles } from '../../tools/stamp.mjs';
 import { REPO_ROOT, copyServer } from './mpserver.js';
 
 const repoVersion = () => JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'version.json'), 'utf8')).version;
@@ -66,7 +67,7 @@ export async function deploy(swServer, dest, options = {}) {
   return site;
 }
 
-export function stampedRepo(dest, { version = repoVersion() } = {}) {
+export function stampedRepo(dest, { version = repoVersion(), killSW = readStamp(REPO_ROOT).killSW === true } = {}) {
   const script = copyServer(dest);
   // The directory probes of check-host end in "/"; each names a private directory, whose first file is probed too.
   for (const { path: probe } of buildPrivateProbes(REPO_ROOT, DEV_ONLY)) {
@@ -74,6 +75,6 @@ export function stampedRepo(dest, { version = repoVersion() } = {}) {
     const file = firstFileUnder(REPO_ROOT, probe.slice(1, -1));
     if (file) copyFile(file, dest);
   }
-  writeStamp(dest, version, false);
+  writeStamp(dest, version, killSW);
   return { root: dest, script };
 }

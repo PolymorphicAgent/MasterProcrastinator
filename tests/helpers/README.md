@@ -879,8 +879,11 @@ with the committed tree**. A test that needs a good list, another build or a roo
   answers the tombstone), `harness: true` adds `tests/harness/`.
 - `await deploy(swServer, dest, options)`: `writeSite`, then the fixture's server restarts on it, on the same port. The tombstone
   specs use `{ worker: false, harness: true }`.
-- `stampedRepo(dest, { version })` → `{ root, script }`: what `check-host` takes as `--repo` and can serve (`copyServer(dest)`, the
-  first file under each private directory and the stamped texts).
+- `stampedRepo(dest, { version, killSW })` → `{ root, script }`: what `check-host` takes as `--repo` and can serve
+  (`copyServer(dest)`, the first file under each private directory and the stamped texts). `killSW` defaults to the checkout's own
+  `version.json`, so the copy still agrees with a `--dev` server on a tree stamped with `--kill-sw`.
+- `swProdSteps({ context, page, version, build, stop, killSW })` (`sw-prod.js`): the production case of `test:sw-prod` and of W2;
+  with `killSW` it checks the switched-off case instead (W2k).
 
 `sw.js` itself is unit-tested in a `vm` (`tests/unit/sw.test.js`, fakes for `caches` and `fetch`; it replaces the block with its own
 list), and its `HEADERS` line must follow `server/lib/headers.mjs`.
