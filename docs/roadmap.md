@@ -2876,7 +2876,8 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     reaches can't bring the retired registration back.
   - The outdated-tab rule (v1.7.0) now also applies once `mp-retire` has arrived.
   - **Boot watchdog** in `classic.js`. A waiting worker is normally activated only by the app's Reload toast, so a
-    release that fails to boot would keep its tabs on the broken build. Without the service-worker API it does nothing.
+    release that fails to boot would keep its tabs on the broken build. Without the service-worker API it does nothing,
+    and it acts only in a page the worker controls (a hard-refreshed page came from the network: what waits is no newer).
     - It waits for the app's boot signal, which fires once `main.js` has evaluated and the shell is mounted, never
       later (not after IndexedDB, the backups or the migration), so a slow disk never trips it. After 8 s without it,
       or on a module error event, it calls `registration.update()`.
