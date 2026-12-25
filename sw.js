@@ -6,7 +6,7 @@
 'use strict';
 
 // <mp-precache>
-var PRECACHE = {"version":"1.7.3","build":"67697c6ac5dbd632","cache":"mp-1.7.3-67697c6ac5dbd632","files":[
+var PRECACHE = {"version":"1.7.3","build":"b7d67495b8c76dbd","cache":"mp-1.7.3-b7d67495b8c76dbd","files":[
 {"url":"ABOUT.md","sha256":"ed988c3a38591cf11382e52402b0ccb2a9d4bc6fe629e1938aee5945704fc90e"},
 {"url":"img/apple-touch-icon.png","sha256":"5af4ed3a7e4b1dcfe0052fed2d7032d08cfadbd7f8f5f4227640b72467a972de"},
 {"url":"img/circle.png","sha256":"ef9bdd3ad7c662a25f61bcaf794a412546b9ff063a4a326b79540daefd37dafd"},
@@ -93,7 +93,7 @@ var PRECACHE = {"version":"1.7.3","build":"67697c6ac5dbd632","cache":"mp-1.7.3-6
 {"url":"src/ui/settings/about.js","sha256":"b448d78d439cacadd47cd09d717b8faf11cbbd0a6c600ca56ac9333d1fef60d5"},
 {"url":"src/ui/settings/appearance.js","sha256":"8b5ed8e89defa575cbe90ade7d5e715d7006d03afe5ba5b30fc00bcad03d6966"},
 {"url":"src/ui/settings/data.js","sha256":"cdcbd18a1e5160e1222fe9a9a478cd430d065e39e6a5204b7af8f58744e06989"},
-{"url":"src/ui/settings/dialog.js","sha256":"b70801bdb0088797f696f30d8ee6786533f2c3825a6bf325019066a17612e956"},
+{"url":"src/ui/settings/dialog.js","sha256":"1f822b05019e9e4ba740919e0d549b55e3548288af19247cc72b50b046f25f9d"},
 {"url":"src/ui/settings/particles.js","sha256":"bf70cfe01948be9e8e23211f5f1e82b0e681c7dbf5df147ccd0fdfd750be22a8"},
 {"url":"src/ui/settings/shadow-picker.js","sha256":"d74998ed5b5b828b58f75b8c96de4b0c385084215f3837df025e6eb70906d27d"},
 {"url":"src/ui/settings/theme-editor.js","sha256":"b494d08cdb8c8bad3906e034a2b3a53458d77b1688920f70ca674a3856049817"},
@@ -108,7 +108,7 @@ var PRECACHE = {"version":"1.7.3","build":"67697c6ac5dbd632","cache":"mp-1.7.3-6
 {"url":"src/ui/toolbar.js","sha256":"247b59d761bc266253d825f0256fd9c78b6986e382046e71f5c6871663f63cbc"},
 {"url":"src/ui/update-prompt.js","sha256":"1fc2d36e964bf53fb1ac6c30174e397f6ba686f4f2b66527dea452ddfe54cf36"},
 {"url":"src/ui/view.js","sha256":"763a9a4ad535e3b32231250d76e5d0f113582749d6683372da83a3bcfd1ff3bb"},
-{"url":"src/version.js","sha256":"0b61b1f38887dfb51c60cca7b30492c86955533b1eee05e039205040f9a1d66b"},
+{"url":"src/version.js","sha256":"1f04bb20af852741ea878b7cf4909e54fbef2091d70b0cea80cf06f81ba6465f"},
 {"url":"styles/base.css","sha256":"bae6a57913d7e49cb448757316e2eb2d298e451f6c7649ce1e72566e7b68b307"},
 {"url":"styles/calendar.css","sha256":"5703b420366a4a8dd6578118c07d3fddd45bcacf2bbccb267761ec2d830ca700"},
 {"url":"styles/data.css","sha256":"c6867285ea509468710b331dbc3fd4bbcfb61f81400af2b1b98c18d28e426dd1"},

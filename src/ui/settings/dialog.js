@@ -36,7 +36,7 @@
 // heading. An open while one is open does the same on the open one (a defence: a notice can't be reached under the modal, the old-tab question is the one data
 // surface that opens over others).
 
-import { KEYS } from '../../core/schema.js';
+import { ITEM_FIELDS, KEYS } from '../../core/schema.js';
 import {
   removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, setDefaultColor, setDefaultIcon,
 } from '../../core/tiles.js';
@@ -265,7 +265,11 @@ function buildDefaults(doc, { store, files }) {
   const icons = tileRow('icon', TILE_WORDS.savedIcons, (id) => setDefault(() => setDefaultIcon(store, id)), () => icons.focusValue(null), true);
   const rows = { color: { row: colors, fallback: colorInput }, icon: { row: icons, fallback: null } };
 
-  colorInput.addEventListener('change', () => { setDefault(() => setDefaultColor(store, colorInput.value)); });
+  colorInput.addEventListener('change', () => {
+    // a value that is not a hex color (WebKit on Windows gives '' on Enter or Space) changes nothing: the input shows the stored default again
+    if (!ITEM_FIELDS.color.valid(colorInput.value)) { shownColor = null; draw(); return; }
+    setDefault(() => setDefaultColor(store, colorInput.value));
+  });
   useThemeBtn.addEventListener('click', () => { setDefault(() => setDefaultColor(store, null)); });
 
   const colorRow = node(doc, 'div', 'defaults-row');

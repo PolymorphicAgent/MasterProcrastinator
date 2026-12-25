@@ -359,7 +359,7 @@ const CD6_LIST = () => [
   item('t_row', 'Row one', { due: '2026-12-23' }),
   item('t_long', LONG, { due: '2026-12-23', dueTime: '14:00' }),
   item('t_note', 'Sometime 0'),
-  ...Array.from({ length: 30 }, (_, i) => item(`t_free${i}`, `Sometime ${i + 1}`)),
+  ...Array.from({ length: 50 }, (_, i) => item(`t_free${i}`, `Sometime ${i + 1}`)),
   ...Array.from({ length: 24 }, (_, i) => item(`t_week${i}`, `Week ${i}`, { due: `2026-12-${[21, 22, 24, 25, 26, 27][i % 6]}` })),
 ];
 
