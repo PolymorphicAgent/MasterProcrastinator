@@ -1170,8 +1170,19 @@ describe('Stored files (v1.7.3)', () => {
     find().click();
     await settle();
     assert.equal(w.log.finds, 1, 'no look while a Clear runs');
+    // nor does the press ask its question while the Clear runs
+    w.w.info = info({ found: look(NOW - 48 * 3600 * 1000) });
+    w.emit('change');
+    await settle();
+    btn(data, 'Delete unused files').click();
+    await settle();
+    assert.equal(w.log.confirms.length, 0);
+    assert.deepEqual(w.log.presses, []);
     clearing.resolve({ status: 'noop', removed: [], skipped: [] });
     await settle();
+    btn(data, 'Delete unused files').click();
+    await settle();
+    assert.equal(w.log.presses.length, 1, 'the press works once the Clear has ended');
   });
 
   test('an older answer that comes late is dropped', async () => {
