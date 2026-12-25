@@ -16,14 +16,18 @@
 //   S4   About: the switch on writes '1' and nothing else, the classic link lands on /v1/, the next root visit too; S4a the same on a read-only store (an
 //        unreadable hw.tasks); S4b on a first-load read-only store (the safety backup could not be saved): the notice, its classic link, the switch writes
 //        '1', nothing of the first load is written, the next visit bounces. Mutations: the switch not written on change; the switch gated by the store state.
-//   S5   a failed module load (the module aborted): the fallback shows and its link lands on /v1/. Mutation: the fallback's link `./`.
-//   S5n  (fix1, P9-1; @smoke) JavaScript off at the root: the noscript text and #boot-fallback's link are visible, the link's path is /v1/.
-//        Mutation: the fallback hidden by CSS.
+//   S5   a failed module load (the module aborted): the fallback shows and its link lands on /v1/. Mutation: the fallback's link `./`. v1.7.2: its Reload
+//        link loads the page again. Mutation: the link to `#`.
+//   S5n  (fix1, P9-1; @smoke) JavaScript off at the root: the noscript text and #boot-fallback's links are visible, the first one's path is /v1/ and
+//        (v1.7.2) the second one's is the page's own. Mutation: the fallback hidden by CSS.
 //   S6   (desktop) the old root's /js/app.js and /css/styles.css are 404. Mutation: js/ back in SITE with its file.
 //   S7   classic at /v1/ and the new app at / side by side: an edit in one shows in the other without a reload. Mutation: a v2 page that hears no `storage` event.
 //   S8   (desktop) the rollback: classic 1.1 (the cp1 copy) over a profile the new app wrote boots fully, shows every item, saves a rename and keeps the v2
 //        fields, never navigates and leaves `mp.classic` as it was ('1' and absent); S8c: a file only a backup holds is kept by classic 1.1's queue processor.
 //        Mutations: a wrong seal written by the new app; `mp.protectedFiles` not written.
+//   S11  (v1.7.2, desktop) a browser without the service worker API: the app boots and the redirect works, with a clean console. Mutation: the boot script
+//        naming `navigator.serviceWorker` without a look, outside its `try`.
+//   S11b (v1.7.2) the fallback's Reload link keeps `?v2` for a browser that chose classic, and really reloads. Mutation: the link to `/`.
 //
 // Only S3n and S5n are tagged @smoke, so they are the only tests that run in firefox and webkit (WebKit stores no Blob in IndexedDB here, and they write none).
 
@@ -46,10 +50,10 @@ test.beforeEach(async ({ context }) => {
   await noWebGL(context);
 });
 
-// S5 aborts the module on purpose, and the browser logs the failed request.
+// S5 and S11b abort the module on purpose, and the browser logs the failed request.
 guard({
-  allow: (testInfo) => (testInfo.title.startsWith('S5')
-    ? [{ match: /net::ERR_FAILED/, kind: 'console.error', reason: 'S5 blocks the module on purpose' }]
+  allow: (testInfo) => (/^S(5|11b)/.test(testInfo.title)
+    ? [{ match: /net::ERR_FAILED/, kind: 'console.error', reason: 'S5 and S11b block the module on purpose' }]
     : []),
 });
 
@@ -345,6 +349,12 @@ test('S5. a failed module load shows the fallback, and its link lands on /v1/', 
   await expect(fallback).toBeVisible();
   await expect(fallback).toContainText('The new version is loading. If nothing happens, open the classic version.');
   expect(await page.evaluate(() => document.documentElement.dataset.mpBoot), 'the module never ran').toBe('booting');
+  const [again] = await Promise.all([
+    page.waitForRequest((request) => request.isNavigationRequest()),
+    fallback.getByRole('link', { name: 'Reload', exact: true }).click(),
+  ]);
+  expect(new URL(again.url()).pathname, 'v1.7.2: Reload loads the page again').toBe(REAL_URL);
+  await expect(fallback).toBeVisible();
   await fallback.getByRole('link', { name: 'open the classic version', exact: true }).click();
   await page.waitForURL((u) => u.pathname === V1_URL);
   await waitForLoaded(page);
@@ -357,14 +367,16 @@ test('S5. a failed module load shows the fallback, and its link lands on /v1/', 
 test.describe('without JavaScript', () => {
   test.use({ javaScriptEnabled: false });
 
-  test('S5n. the root with JavaScript off shows the noscript text and the fallback link to /v1/ @smoke', async ({ page }) => {
+  test('S5n. the root with JavaScript off shows the noscript text and the fallback links, to /v1/ and to the page itself @smoke', async ({ page }) => {
     // No script runs, so there is no boot, no storage and no redirect: the page is the static shell (the retired preview.spec.js 7b, at the root).
     await page.goto(REAL_URL);
     // (Playwright's text matching skips <noscript> content, so the paragraph inside it is addressed by its element.)
     await expect(page.locator('noscript p')).toBeVisible();
     await expect(page.locator('noscript p')).toHaveText('The new version needs JavaScript.');
-    await expect(page.locator('#boot-fallback a')).toBeVisible();
-    expect(await page.locator('#boot-fallback a').evaluate((a) => new URL(a.href).pathname), 'the link is the way to classic').toBe(V1_URL);
+    // Changes on purpose in v1.7.2 (item 6): two links.
+    await expect(page.locator('#boot-fallback a')).toHaveText(['open the classic version', 'Reload']);
+    for (const link of await page.locator('#boot-fallback a').all()) await expect(link).toBeVisible();
+    expect(await page.locator('#boot-fallback a').evaluateAll((links) => links.map((a) => new URL(a.href).pathname)), 'the ways to classic and to a new load').toEqual([V1_URL, REAL_URL]);
   });
 });
 
@@ -525,4 +537,31 @@ test('S8c. a file only a backup holds: the new app deletes its task, and classic
   await waitForLoaded(cp1);
   await expect.poll(async () => JSON.parse((await readLocal(cp1, ['mp.pendingDeletes']))['mp.pendingDeletes'] ?? '[]').some((e) => e.id === SOLO), { timeout: 20_000, message: 'classic ran the due queue' }).toBe(false);
   expect((await readFiles(cp1)).map((f) => f.id), 'the file record is still there').toContain(SOLO);
+});
+
+// ===== S11, S11b (v1.7.2): no service worker API, and the fallback's Reload link =====
+
+test('S11. a browser without the service worker API: the app boots, and a browser that chose classic is sent to /v1/', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'desktop only (the brief)');
+  await page.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+  await seedList(page, [item('t_a', 'Alpha')]);
+  await openReal(page);
+  expect(await page.evaluate(() => 'serviceWorker' in navigator), 'the API is gone').toBe(false);
+  await expect(cardOfApp(page, 'Alpha')).toHaveCount(1);
+  await page.evaluate((key) => localStorage.setItem(key, '1'), KEY);
+  await page.goto(REAL_URL);
+  await page.waitForURL((u) => u.pathname === V1_URL);
+  await waitForLoaded(page);
+});
+
+test("S11b. a page that didn't start, in a browser that chose classic: the Reload link loads it again at ?v2, not at classic", async ({ page }) => {
+  await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: LOADED, [KEY]: '1' } });
+  await page.route('**/src/main.js', (route) => route.abort());
+  await page.goto(`${withQuery(REAL_URL, 'v2')}#top`);
+  await expect(page.locator('#boot-fallback')).toBeVisible();
+  await page.unroute('**/src/main.js');
+  await Promise.all([page.waitForEvent('load'), page.locator('#boot-fallback').getByRole('link', { name: 'Reload', exact: true }).click()]);
+  expect(await waitBooted(page)).toBe('ready');
+  expect(here(page).pathname + here(page).search).toBe(withQuery(REAL_URL, 'v2'));
+  expect(await stored(page)).toBe('1');
 });
