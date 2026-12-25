@@ -1,4 +1,4 @@
-// Helpers of the app's service worker specs (v1.7.1: app.spec.js, app-update.spec.js). Not a spec itself. The sites come from tests/helpers/deploy.js; a
+// Helpers of the app's service worker specs (v1.7.1: app.spec.js, app-update.spec.js; v1.7.2: retire.spec.js, watchdog.spec.js). Not a spec itself. The sites come from tests/helpers/deploy.js; a
 // worker is waited for by its state, never for a time.
 
 import { expect } from '@playwright/test';
@@ -116,3 +116,48 @@ export const countRegisters = (context) => context.addInitScript(() => {
   };
 });
 export const registersAsked = (page) => page.evaluate(() => window.__registers);
+
+/** Whether the tab is outdated: its background maintenance is off. */
+export const outdatedOf = (page) => page.evaluate(async () => (await (await import('/src/main.js')).boot).store.state().outdated);
+
+/**
+ * Stop the page's clock (it needs `clock.install()`, whose clock runs on in real time). `clock.runFor()` still moves it. Call `clock.resume()` before a reload
+ * the test expects: the clock stays stopped over a reload.
+ */
+export async function stopClock(page) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
+}
+
+/** Resolves `ms` after `since` (a `Date.now()` of the test's), or at once when that is over: the tombstone's 10 s are real, whatever the page's clock says. */
+export const realTime = (since, ms) => new Promise((resolve) => { setTimeout(resolve, Math.max(0, since + ms - Date.now())); });
+
+/**
+ * With the dev fault `tombstone` on: have the page's registration look at `/sw.js`, which installs the tombstone. Resolves the moment it asked. The browser may
+ * reject the `update()` of a registration that unregisters itself, and an idle page reloads during it: both are fine.
+ */
+export async function bringTombstone(page) {
+  const asked = Date.now();
+  await page.evaluate(() => { navigator.serviceWorker.getRegistration().then((reg) => reg.update()).catch(() => {}); });
+  return asked;
+}
+
+/**
+ * Log what happens in every document of the tab from now on, in the tab's `sessionStorage` (it outlives the reload a test is about): `tabLog(page)` gives
+ * `[what, detail]` entries, in order. `dialog`: one was put in the page; `key` and `press`: an input reached the page; `update`: the page called
+ * `registration.update()`, with `data-mp-boot`'s value then (`booting`: src/boot/classic.js' own look, since the app has none before it is ready).
+ */
+export const logTab = (context) => context.addInitScript(() => {
+  const log = (...entry) => sessionStorage.setItem('__tabLog', JSON.stringify([...JSON.parse(sessionStorage.getItem('__tabLog') ?? '[]'), entry]));
+  new MutationObserver((changes) => {
+    for (const node of changes.flatMap((change) => [...change.addedNodes])) if (node.nodeName === 'DIALOG') log('dialog', node.textContent.slice(0, 40));
+  }).observe(document, { childList: true, subtree: true });
+  window.addEventListener('keydown', (e) => log('key', e.key), true);
+  window.addEventListener('pointerdown', () => log('press', ''), true);
+  if (typeof ServiceWorkerRegistration !== 'function') return;
+  const { update } = ServiceWorkerRegistration.prototype;
+  ServiceWorkerRegistration.prototype.update = function (...args) {
+    log('update', document.documentElement.dataset.mpBoot);
+    return update.apply(this, args);
+  };
+});
+export const tabLog = (page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('__tabLog') ?? '[]'));
