@@ -5,7 +5,8 @@
 //             LockManager, StorageEvent, onstorage or addEventListener('storage'. The lock and the `storage` event are in the
 //             adapters, so no module can bypass the lock helper or the adapter's event filter;
 //             v1.3.9 (item 13a) names the one exception: src/boot/classic.js, the plain boot script, may hold `localStorage.getItem('mp.classic')` and nothing
-//             else of `localStorage` (a setItem, a removeItem, another key, sessionStorage or indexedDB there fails); no other file may exist under
+//             else of `localStorage` (a setItem, a removeItem, another key or indexedDB there fails), and (v1.7.2) `sessionStorage`'s getItem, setItem of '1'
+//             and removeItem of the literal 'mp.bootReload', the guard of its one reload, and nothing else of it; no other file may exist under
 //             src/boot/, and no ES module imports from it (nor does it import);
 //   choice    (v1.3.9, item 13b) no file of src/ but src/ui/settings/about.js has a `.set(` or `.remove(` call naming `KEYS.classic` or 'mp.classic', and
 //             about.js' one `.set(` of it writes the literal '1';
@@ -73,7 +74,8 @@
 //             starts with `${`) fails. No `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource` or `importScripts` anywhere in src/. Accepted
 //             limit: a literal that is later rewritten through a variable passes; review catches that.
 //   worker    (v1.7.1, item 4) `serviceWorker`, `caches` and `BroadcastChannel` appear, in comment-stripped src/, only in src/net/worker.js: one module knows
-//             the service worker and its caches, and it asks nothing of storage.
+//             the service worker and its caches, and it asks nothing of storage. v1.7.2: `serviceWorker` in src/boot/classic.js too (the ways out of a page
+//             that didn't boot); `caches` and `BroadcastChannel` stay the one file's.
 //   static    no dynamic import in src/ (`/\bimport\s*\(/` on comment-stripped text, so `import ('./x.js')` fails; `import.meta` passes). Where a static import
 //   imports   may point is v1.3.1's tests/unit/newapp-imports.test.js.
 //   batch     no file of src/ but db.js and adapters.js has a `.batch(` call: every multi-record write of the preview database is db.js's.
@@ -186,12 +188,14 @@ const STORAGE_PATTERNS = [
 ];
 /** The one thing the boot script may do with `localStorage` (v1.3.9, item 13a): read the choice. */
 const BOOT_READ = /\blocalStorage\s*\.\s*getItem\s*\(\s*'mp\.classic'\s*\)/g;
+/** And with `sessionStorage` (v1.7.2, item 1): the guard of its one reload, its key written out in each call. */
+const BOOT_GUARD = /\bsessionStorage\s*\.\s*(?:(?:getItem|removeItem)\s*\(\s*'mp\.bootReload'\s*\)|setItem\s*\(\s*'mp\.bootReload'\s*,\s*'1'\s*\))/g;
 function storageUses(sources) {
   const found = [];
   for (const [file, text] of Object.entries(sources)) {
     if (file === ADAPTERS) continue;
     let code = stripComments(text);
-    if (file === BOOT) code = code.replace(BOOT_READ, (m) => ' '.repeat(m.length)); // exactly this file, exactly this call
+    if (file === BOOT) for (const allowed of [BOOT_READ, BOOT_GUARD]) code = code.replace(allowed, (m) => ' '.repeat(m.length)); // exactly this file, exactly these calls
     for (const [rule, re] of STORAGE_PATTERNS) {
       const m = re.exec(code);
       if (m) found.push({ file, rule, text: m[0] });
@@ -1027,6 +1031,21 @@ describe('the boot script is the storage rule\'s one named exception (v1.3.9, it
     assert.deepEqual(plant("localStorage.getItem('mp.classic'); indexedDB.open('a');"), ['indexedDB']);
   });
 
+  // v1.7.2, item 1.
+  test("the boot script's guard: its three calls with the literal key pass; another key, a constant, another method, another value and another file fail", () => {
+    const code = stripComments(real[BOOT]);
+    for (const method of ['getItem', 'setItem', 'removeItem']) assert.match(code, new RegExp(`\\bsessionStorage\\.${method}\\('mp\\.bootReload'`), 'the exception is in use');
+    const plant = (text, file = BOOT) => storageUses({ [file]: text }).map((u) => u.rule);
+    const allowed = "if (sessionStorage.getItem('mp.bootReload') === null) sessionStorage.setItem('mp.bootReload', '1'); else sessionStorage.removeItem('mp.bootReload');";
+    assert.deepEqual(plant(allowed), []);
+    for (const text of [
+      "sessionStorage.getItem('mp.other');", "sessionStorage.setItem('mp.bootReload2', '1');", "const GUARD = 'mp.bootReload'; sessionStorage.getItem(GUARD);",
+      "sessionStorage.setItem('mp.bootReload', String(Date.now()));", 'sessionStorage.clear();', "sessionStorage['getItem']('mp.bootReload');", 'const s = sessionStorage;',
+      "localStorage.getItem('mp.bootReload');",
+    ]) assert.equal(plant(`${allowed} ${text}`).length, 1, text);
+    for (const file of ['src/main.js', 'src/net/worker.js', 'src/boot/other.js']) assert.deepEqual(plant(allowed, file), ['sessionStorage'], file);
+  });
+
   test('planted: the exception is that one file only: the same getItem in any other file, another file of src/boot/ included, fails', () => {
     const rules = (file) => storageUses({ [file]: "localStorage.getItem('mp.classic');" }).map((u) => u.file);
     assert.deepEqual(rules('src/boot/other.js'), ['src/boot/other.js']);
@@ -1719,16 +1738,20 @@ describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at mo
 describe('worker: the service worker, its caches and its channel in one file (v1.7.1, item 4)', () => {
   const workerUses = (sources) => Object.entries(sources)
     .flatMap(([file, text]) => [...new Set(stripComments(text).match(/\b(?:serviceWorker|caches|BroadcastChannel)\b/g) ?? [])].map((word) => [file, word]))
-    .filter(([file]) => file !== 'src/net/worker.js');
+    .filter(([file, word]) => file !== 'src/net/worker.js' && !(file === BOOT && word === 'serviceWorker'));
 
-  test('the real tree: only src/net/worker.js names them, and it names all three', () => {
+  // Changes on purpose in v1.7.2 (item 1): the boot script names `serviceWorker` too.
+  test('the real tree: only src/net/worker.js names them, and it names all three; the boot script names `serviceWorker`', () => {
     const sources = readSources();
     assert.deepEqual(workerUses(sources), []);
+    assert.match(stripComments(sources[BOOT]), /\bserviceWorker\b/);
     for (const word of ['serviceWorker', 'caches', 'BroadcastChannel']) assert.match(stripComments(sources['src/net/worker.js']), new RegExp(`\\b${word}\\b`));
   });
 
   test('planted: each word in another file is found; a comment and a longer name are not', () => {
     for (const text of ['navigator.serviceWorker.ready;', "caches.delete('x');", "new BroadcastChannel('x');"]) assert.equal(workerUses({ 'src/ui/a.js': text }).length, 1, text);
+    assert.deepEqual(workerUses({ [BOOT]: "navigator.serviceWorker; caches.keys(); new BroadcastChannel('x');" }), [[BOOT, 'caches'], [BOOT, 'BroadcastChannel']]);
+    assert.equal(workerUses({ 'src/main.js': 'navigator.serviceWorker.ready;', 'src/boot/other.js': 'navigator.serviceWorker.ready;' }).length, 2);
     assert.deepEqual(workerUses({ 'src/ui/a.js': '// caches\nconst blobcaches = 1; /* serviceWorker */', 'src/net/worker.js': 'caches.keys();' }), []);
   });
 });
