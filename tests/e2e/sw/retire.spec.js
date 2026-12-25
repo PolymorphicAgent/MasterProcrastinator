@@ -528,7 +528,7 @@ test('R8. from the reload on the page takes no input: Ctrl+Z leaves a held Undo 
   await openControlled(page);
   await storeIdle(page);
   const other = await context.newPage(); // a page of the origin that runs no app, for the lock
-  await other.goto('/version.json');
+  await other.goto(`${REAL_URL}version.json`);
   await cardOfApp(page, 'Bravo').getByRole('checkbox', { name: 'Mark complete: Bravo', exact: true }).click();
   await page.locator('.toast').getByRole('button', { name: 'Undo', exact: true }).hover();
   await storeIdle(page);

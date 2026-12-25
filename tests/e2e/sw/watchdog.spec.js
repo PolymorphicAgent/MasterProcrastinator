@@ -20,7 +20,7 @@ import { guard } from '../../helpers/guard.js';
 import { expect, test } from '../../helpers/swserver.js';
 import { noWebGL, seedList, storeIdle, storedList, waitBooted } from '../app/support.js';
 import {
-  buildOf, countSettledUpdates, item, logTab, navigationsOf, openControlled, seeDeploy, stopClock, tabLog, updatesSettled, waitWaiting, workerBuild, workerOf,
+  buildOf, countSettledUpdates, item, logTab, navigationsOf, openControlled, openReady, seeDeploy, stopClock, tabLog, updatesSettled, waitWaiting, workerBuild, workerOf,
 } from './support.js';
 
 test.use({ serviceWorkers: 'allow' });
@@ -215,8 +215,7 @@ test('B5. a hard refresh into a broken build beside a healthy tab: no takeover, 
   const kept = await buildOf(T);
   const before = await workerOf(T);
   const X = await context.newPage();
-  await X.goto('/');
-  expect(await waitBooted(X)).toBe('ready');
+  await openReady(X);
   const went = navigationsOf(T);
 
   const cdp = await context.newCDPSession(X);
