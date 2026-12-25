@@ -27,15 +27,16 @@ node server/mp-server.mjs --dev --port 8080     # or: npm run serve
 - **Only an allowlist is served** (`server/lib/allowlist.mjs`: `SITE`, `DEV_ONLY`), in every mode. Everything else is a 404 and
   never says why. **A spec or test that needs a path outside the allowlist is a finding, never a new allowlist entry.**
   A version that adds a served path changes `allowlist.mjs`, `deploy/Dockerfile` and `.dockerignore` in one commit.
-- `--dev` is loopback only and adds `tests/harness/`, `/__dev/fault` (modes `dummy-sw` and `v1-missing`) and `/__dev/ref/`
-  (`/real.html` retired at the switch-over: a 404). Production mode is the same server without `--dev`.
+- `--dev` is loopback only and adds `tests/harness/`, `/__dev/fault` (modes `dummy-sw`, `v1-missing`, and for the service worker `sw-404`, `precache-mixed`, `precache-fail`, `beacon`) and `/__dev/ref/`
+  (`/real.html` is a 404). It serves `sw.js`, `version.json` and `src/version.js` live, as a stamp of the files on disk would write them (`build:` in the start lines). Production mode is the same server without `--dev`.
 - Every response carries the header set of `server/lib/headers.mjs`, dev included, so tests run under the production policy.
   The root page (`/` and `/index.html`, the new app) gets the stricter new-app CSP with Trusted Types; every other document, `/v1/`
   included, gets the classic CSP (no inline script, nothing from another origin). `CSP_MODE` is `enforce` (default) or `report-only`;
   anything else exits 2.
 - `/next.html` answers a 308 to `/` (the query kept, `no-cache`). A 404 or 5xx under `/v1/` is a fixed page (`server/lib/v1page.mjs`, no
   script) whose one link opens the new version (`/?v2`), so a broken `/v1/` never strands a browser that chose classic.
-- `/sw.js` is a route: the root's `sw.js` if present, else the built-in tombstone that retires installed service workers.
+- `/sw.js` is a route: the root's `sw.js` (the app's service worker, v1.7.1) if present, else the built-in tombstone that retires installed service workers (a rollback target without `sw.js`).
+  Where the worker is installed, a refresh after an edit shows the old code: press Reload, or tick "Bypass for network".
 - `GET /api/health` answers `{"ok":true,"reminders":"off|on|misconfigured"}`; the optional `server/routes/reminders.mjs` arrives in v1.8.
 
 Detail: docs/codebase.md, Running it.
@@ -81,13 +82,14 @@ The new app (ES modules, no DOM in `src/core/`):
 - `src/ui/rail-model.js` (pure) and `src/ui/rail.js` with `styles/rail.css` (v1.5.3): the rail right of the list from 1200 px, the block above the list below it.
 - `src/theme/`: `presets.js` (the one `src/` file with color literals), `engine.js` (the theme engine and its preview; a pick is the only write of the active theme key; under forced dark it paints a dark fallback, never stored), `draft.js` (the theme editor's draft, pure), `library.js` (the one UI writer of the themes key), `usercolor.js` (`applyUserColor`, the one helper for user colors), `color.js` (the pure color functions) and `forcedark.js` (the theme mode, the forced-dark probe `isForcedDark`, and `fdBg`, `fdFg`, `fdText`).
 - `src/fx/`: `particles.js` (the one module that imports three.js) and `control.js` (the particle settings).
-- `src/version.js`, `version.json`: the stamp's two files, written only by `tools/stamp.mjs`.
+- `src/version.js`, `version.json` and the `mp-precache` block of `sw.js`: written only by `tools/stamp.mjs`.
+- `sw.js` (v1.7.1): the service worker; `src/net/worker.js` is the page's side of it.
 - `manifest.webmanifest` and `img/` (v1.7.0): the web app manifest; the logo (`logo-140.png`, `logo-280.png`), the install icons and the favicon.
 - `vendor/`: libraries and fonts copied from npm tarballs, never edited; `vendor/MANIFEST.json` lists every file.
 
 Server, tools and tests:
 
-- `server/mp-server.mjs`, `server/lib/`: the static server and its libraries (`v1page.mjs`: the `/v1/` page).
+- `server/mp-server.mjs`, `server/lib/`: the static server and its libraries (`v1page.mjs`: the `/v1/` page; `swblock.mjs`: the format of `sw.js`'s block; `live.mjs`: `--dev`'s live stamped files).
 - `tools/`: `look.mjs` (the look check), `check-host.mjs`, `check-container.mjs`, `doctor.mjs`, `stamp.mjs` (Finalize only).
 - `deploy/`, `.dockerignore`: the production image and compose files. `package.json`, `playwright.config.js`: dev tooling only.
 - `tests/`: `unit/`, `server/`, `e2e/` (classic, core, app, infra, sw, helpers), `helpers/` (its README is the guide), `harness/`, `fixtures/`.
@@ -153,7 +155,7 @@ Classic:
   `v1/js/globals.js` stays 1.1. A user-visible release of the new app adds `version-readmes/<major>.<minor>.md` (root) and the stamp's version.
 - `v1/index.html` loads only local files, has no inline event handler, and every local `<script src>` and stylesheet ends in `?v=<major>.<minor>` of `VERSION`
   (all change together; a test fails otherwise; `index.html` of the new app carries no `?v=`). To change a library, pack it from npm, check its sha512 against the registry, add the files and manifest rows under `vendor/`.
-- **The new app's only background request is `version.json` from its own site** (`src/net/updates.js`); classic makes none. Anything that sends data must be opt-in, and say so in the UI and the README.
+- **The app sends nothing of the user's.** Its requests are for its own site's files only (the notes, `version.json` (`src/net/updates.js`), and the worker's downloads and looks at `/sw.js` and `/`); classic makes none. Anything that sends data must be opt-in, and say so in the UI and the README.
 - Keep the original feel: typing and glitch title in Share Tech Mono, particles, translucent rounded panels. No frameworks, bundlers or runtime npm dependencies in the shipped site.
 - Theme colors come from CSS variables; never hard-code colors in new UI. The design reference is **F3 · Rail** in `proposals/ui-proposals-r2.html`. The new app's buttons are solid (U4).
 
@@ -168,6 +170,7 @@ The new app:
 - Inline data is never lost (D27); only `moveInlineItem` may pass the inline guard. An undo restores a field only while the item still holds what the action wrote.
 - **The page declares its mode.** Preview mode (dormant since the switch-over: no page declares it) works on a copy and writes only `mpPreview`; it never takes `mp.tasks` or `mp.lockGen`. The isolation fixture and the preview e2e specs retired; `tests/helpers/snapshot.js` (every storage entry, `mpPreview` included) proves a visit wrote nothing.
 - **The boot script and the choice.** `src/boot/classic.js` is the only file of `src/boot/`, a plain script that reads only `localStorage.getItem('mp.classic')` (the storage rule's one named exception) and is the only file of `src/` that navigates (`location.replace('v1/')`; `core-greps`' navigation rule); `src/ui/settings/about.js` is the only other file that touches the key (`set(…, '1')` or `remove`; the choice rule). An always-classic visit writes nothing (S1, S2).
+- **Service worker (v1.7.1):** `sw.js`'s block is the stamp's; its cache holds shipped files only; a page is reloaded only through `update-prompt.js`' safe path; a changed policy needs `sw.js`'s `HEADERS`; `serviceWorker`, `caches` and `BroadcastChannel` only in `src/net/worker.js`; offline, always-classic stays on the new app and says why; no test compares hashes with the committed tree (stamp a copy with `tests/helpers/deploy.js`). Specs: `tests/e2e/sw/app`, `app-update`, `tests/e2e/infra/sw-blocked`.
 - **New UI takes text, never HTML**: `textContent` or attribute values; no `alert`, `confirm`, `prompt`. HTML sinks, `createPolicy` and `fetch` appear only where `core-greps.test.js` allows (`project-md.js` is the one sink). No `eval`, no dynamic `import(`, `fetch` only to a same-origin literal URL.
 - Every color is a token of `styles/tokens.css` (no color literal elsewhere except `src/theme/presets.js`), no `url(` in `styles/`, font weights 400, 600 and 800 only. The focus ring is `var(--focus)`.
 - **A pick is the only write of the active theme key.** `attach`, `refresh` and `onChange` only read. A theme's name is text. An unknown active id shows Midnight and leaves the key alone.
@@ -226,6 +229,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 | `npx playwright test <files> --project=desktop --output=<dir>` | one spec in one project |
 | `npm run doctor` | machine report and the suggested `MP_WORKERS`; `-- --watch -- npm test` also reports free RAM and load failures |
 | `npm run stamp -- <X.Y.Z>`, `npm run check:stamp` | Finalize only |
+| `npm run test:sw-prod` | the stamped tree in production mode, in Chromium: the worker installs and the app opens offline; Finalize only, after `check:stamp` |
 
 - **Workers.** The count is `MP_WORKERS` (default half the CPUs); **never pass `--workers` or `-j`** (`test:e2e` exits 2). Several runs at once need their own `--output=<dir>`.
   Size `MP_WORKERS` from the machine's free resources (`docs/agents/new-machine.md`), never copy another machine's number. The parent runs at most 2 e2e suites at once.
@@ -242,7 +246,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 - **The switch-over's specs** (`tests/e2e/app/`): `switch-over.spec.js` (S1 to S8c: the always-classic visit writes nothing, the leaving guard, `?v2`, About's switch, the failed module, side by side, rollback to the `cp1` copy), `firstload-fixtures.spec.js` (S9: the first real load from every fixture), `switch-over-fault.spec.js` (S10: the `/v1/` page), and `tests/e2e/classic/version-choice.spec.js` (C1 to C9).
   Behaviour that is a bug in roadmap §10 is a `test.fail()` titled with its B-id; anything odd that is not a numbered bug is pinned as it is. A spec never changes app code.
 - **Readiness.** Classic specs wait for the first render and `state.loaded` (`waitForApp`, `waitForLoaded`, `gotoClassic`). Classic's store, sync and rest specs use `noWebGL`.
-- Tests that copy or read the site's files iterate `SITE` or `listSiteFiles`. Service workers are allowed only in the `sw` project and `tests/e2e/sw/`.
+- Tests that copy or read the site's files iterate `SITE` or `listSiteFiles`. Service workers are allowed only in the `sw` project and `tests/e2e/sw/`; every other spec blocks them, so it says nothing about `worker.js`.
 - The look and feel, real phones and real user data are checked by the owner at checkpoints. A UI change is also checked by hand in a browser, WebGL on and off.
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.
 
