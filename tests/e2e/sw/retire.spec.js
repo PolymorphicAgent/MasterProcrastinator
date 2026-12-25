@@ -180,7 +180,8 @@ test('R1b. a retired tab deletes and backs up nothing: the 20-minute tick with a
   const cdp = await context.newCDPSession(D);
   await cdp.send('ServiceWorker.enable');
   await cdp.send('ServiceWorker.updateRegistration', { scopeURL: `${swServer.url}/` });
-  await expect.poll(() => outdatedOf(D), 'mp-retire reached the tab').toBe(true);
+  // the dialog's line says that mp-retire reached the app; whether the tab is marked is what the tick below shows
+  await expect(taskDialog(D).locator('.update-note')).toHaveText(UPDATE_WORDS.note);
 
   await D.clock.runFor(10_000); // the shadow of the load's last write is taken before the log starts
   await storeIdle(D);
@@ -219,7 +220,7 @@ test('R1c. a tab whose boot failed reloads by itself when it hears of the retire
   await rollBack(swServer, testInfo.outputPath('v13'));
   const went = { X: navigationsOf(X), V: navigationsOf(V) };
 
-  const loaded = X.waitForEvent('load');
+  const loaded = X.waitForEvent('load', { timeout: 15_000 });
   const asked = await bringTombstone(X);
   await loaded;
   expect(Date.now() - asked, 'before the tombstone could navigate it').toBeLessThan(10_000);
@@ -455,8 +456,8 @@ test('R6. a load that waits for another tab\'s lock reloads itself 30 s after th
   await L.waitForTimeout(500);
   expect(went, 'nothing before the 30 s').toEqual([]);
   const ran = L.clock.runFor(1_500);
+  await expect.poll(() => went.length, 'one reload').toBe(1);
   await hold.requested;
-  expect(went.length, 'one reload').toBe(1);
 
   // the lock is free while the new document is on its way: the old page's load ends
   await release();
@@ -482,6 +483,7 @@ test('R6b. the same while offline: no reload at 30 s, one when the connection is
   expect(went, 'offline: the reload would bring the browser\'s error page').toEqual([]);
   const loaded = L.waitForEvent('load');
   await online();
+  await expect.poll(() => went.length, 'one reload, at `online`').toBe(1);
   await loaded;
   await release();
   expect(await waitBooted(L)).toBe('ready');
