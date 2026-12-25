@@ -21,6 +21,11 @@
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
 // v1.7.1 (item 6): one it kept here because the device is offline carries `data-mp-classic-offline`, and a toast says why.
+//
+// v1.7.2: that script also hears a rollback's `mp-retire` and looks for a newer build when this page doesn't boot. Three events on `window` join the two:
+// `mp-boot`, this module's last statement (every module has run and the shell is there; nothing of IndexedDB is waited for); `mp-boot-failed`, when `start()`
+// threw after it; and its `mp-retire`, which this page answers with the prompt's safe path (`onRetire`). Nothing that can throw stands between `run()` and
+// `mp-boot`: a page that isn't booted is never in use.
 
 import { LOCK_PREVIEW, createAdapters, createLocalAdapter, createPreviewCopyAdapter } from './core/adapters.js';
 import { openFileStore } from './core/db.js';
@@ -66,6 +71,8 @@ import { watchForeign } from './ui/foreign.js';
 import { version, build } from './version.js';
 
 export const PERIOD_MS = 20 * 60 * 1000;
+/** How long after an `mp-retire` a load may still wait (for another tab's lock) before the page reloads itself. */
+const RETIRE_WAIT_MS = 30_000;
 
 const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost when this tab closes.";
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
@@ -144,10 +151,12 @@ const shell = createShell(document, { onToggleTheme: () => theme.toggle().then(s
 // What the page holds. `dead` turns every listener and timer into a no-op (a failed page, or one that left for the back/forward cache).
 // `left` is set only by a persisted `pagehide`: the page has released `mp.preview`, so it must create no transaction, store or writer
 // from then on, whichever await of the boot or of a Reset it was in (a frozen page runs its continuations after the restore).
+// `retired` is set by an `mp-retire` (v1.7.2): this page's build is going away.
 // `resetUnsaved` is set when a Reset stopped because the last flush failed: the writer is still retrying, and its state is the status line.
 const S = {
   dead: false,
   left: false,
+  retired: false,
   resetUnsaved: false,
   adapters: null,
   store: null,
@@ -189,6 +198,12 @@ function setBootStatus(status) {
 function hideFallback() {
   const el = document.getElementById('boot-fallback');
   if (el !== null) el.hidden = true;
+}
+
+/** The fallback block again: the start failed after it was hidden, and the page would look like an empty list. */
+function showFallback() {
+  const el = document.getElementById('boot-fallback');
+  if (el !== null) el.hidden = false;
 }
 
 function result(status, extra = {}) {
@@ -413,8 +428,19 @@ async function reset() {
   return Object.freeze({ status: 'reloading' });
 }
 
+/**
+ * Reload. In real mode the page takes no input from here on: the browser leaves it usable until the new document comes, and what was begun then would be
+ * lost. `S.dead` stops the keys and the listeners, the blur a key press on the focused button, `inert` the rest. An open dialog stays as it is (Settings,
+ * at About's Reload).
+ */
 function reloadPage() {
   S.releaseLock();
+  if (mode === 'real') {
+    S.dead = true;
+    const focused = document.activeElement;
+    if (focused !== null && focused.closest('dialog') === null) focused.blur();
+    document.body.inert = true;
+  }
   location.reload();
 }
 
@@ -473,7 +499,8 @@ async function start() {
   const fl = createFirstLoad({ app: version, build });
   S.fl = fl;
   await store.load({ backups: fl.backups, migrate: fl.migrate });
-  if (S.left) return leave(); // the handler closed the store and gave the lock up: no render, never `ready`, no writer or timer
+  // Left: the handler closed the store and gave the lock up: no render, never `ready`, no writer or timer. Dead: the page is reloading (`onRetire`).
+  if (S.left || S.dead) return leave();
 
   store.on('change', render);
   store.on('state', render);
@@ -685,7 +712,8 @@ async function start() {
 
   S.interval = setInterval(() => { tick(store, fl).catch(throwLater); }, PERIOD_MS);
   // One check now, not awaited: a browser may restore a tab from its cache, so a page just opened can be outdated, and About has a last check from the start.
-  // The worker's side is started first: it only listens until that check has answered.
+  // The worker's side is started first: it only listens until that check has answered. An `mp-retire` during the load is acted on before both.
+  if (S.retired) goBack();
   S.worker?.start();
   S.updates?.check();
 
@@ -699,8 +727,42 @@ async function run() {
   try {
     return await start();
   } catch (err) {
-    return failed('unexpected', err);
+    const end = failed('unexpected', err);
+    showFallback();
+    window.dispatchEvent(new Event('mp-boot-failed'));
+    return end;
   }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------------
+// A rollback (v1.7.2)
+// ------------------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The page's worker was retired by an older deploy's server; src/boot/classic.js has answered for this page, or does right after this, so the page must
+ * reload: through the safe path, or, for a load that has no prompt yet, after RETIRE_WAIT_MS (each step of a load survives a reload, and nothing can be
+ * edited yet). The store is marked first, in this step: from here on the page deletes and backs up nothing in the background.
+ */
+function onRetire() {
+  if (mode !== 'real' || S.retired) return;
+  S.retired = true;
+  S.store?.markOutdated();
+  if (S.prompt !== null) goBack();
+  else setTimeout(reloadStuck, RETIRE_WAIT_MS);
+}
+
+/** The safe path without a press, for a page whose worker is gone. */
+function goBack() {
+  if (S.dead) return;
+  S.worker.gone();
+  S.prompt.taken();
+}
+
+/** Offline it waits for the connection: the kept copy is gone, and a reload would only bring the browser's error page. */
+function reloadStuck() {
+  if (S.prompt !== null || S.dead) return;
+  if (navigator.onLine === false) window.addEventListener('online', reloadStuck, { once: true });
+  else reloadPage();
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------
@@ -759,5 +821,8 @@ window.addEventListener('pageshow', (e) => {
   else if (!S.dead && S.store !== null) lookAgain();
 });
 
+window.addEventListener('mp-retire', onRetire);
+
 /** The boot, as a promise that never rejects. */
 export const boot = run();
+window.dispatchEvent(new Event('mp-boot'));

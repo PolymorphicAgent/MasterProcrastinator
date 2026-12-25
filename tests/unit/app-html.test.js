@@ -25,6 +25,7 @@
 // The markup is otherwise unchanged: the aside stays empty (src/ui/rail.js fills it).
 // Changes on purpose in v1.5.0 (item 7): the List | Calendar switch, `div#view-switch.seg` with two buttons, between the h2 and .b-tools (18 buttons; still 8
 // `hidden` attributes); `switchProblems` below judges it, on planted pages too.
+// Changes on purpose in v1.7.2 (item 6): the fallback has a second line, a Reload link to the page's own address (`href=""` keeps `?v2`), before the <noscript>.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -201,7 +202,7 @@ describe('index.html, the new app', () => {
     assert.match(html, /<p id="preview-confirm-text">Replace this preview with a fresh copy of your real tasks\?<\/p>/);
     const fallback = html.match(/<div id="boot-fallback"[\s\S]*?<\/div>/)[0];
     assert.match(fallback, /<noscript>[\s\S]*The new version needs JavaScript\.[\s\S]*<\/noscript>/);
-    assert.match(fallback, /<p>The new version is loading\. If nothing happens, <a href="v1\/">open the classic version<\/a>\.<\/p>/);
+    assert.match(fallback, /<p>The new version is loading\. If nothing happens, <a href="v1\/">open the classic version<\/a>\.<\/p>\s*<p><a href="">Reload<\/a><\/p>\s*<noscript>/);
     assert.match(html, /<p id="preview-status" class="preview-status" role="status" aria-live="polite"><\/p>/);
   });
 
