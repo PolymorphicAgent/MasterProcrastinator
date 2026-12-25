@@ -42,8 +42,8 @@ const file = (id, size, addedAt) => ({ id, name: `${id}.txt`, type: 'text/plain'
 const daily = () => ({ kind: 'daily', createdAt: new Date(2026, 11, 25, 8, 0, 0).getTime(), app: stampOf().version, tasks: [plainItem('t_old', 'Old')] });
 
 const localOf = async (page, key) => (await readLocal(page, [key]))[key] ?? null;
-const waitingLine = (dialog) => dialog.locator('.waiting-text');
-const unusedLine = (dialog) => dialog.locator('.unused-text');
+const waitingLine = (dialog) => dialog.locator('[data-row="waiting"]');
+const unusedLine = (dialog) => dialog.locator('[data-row="unused"]');
 const findButton = (dialog) => dialog.getByRole('button', { name: 'Find unused files', exact: true });
 const deleteButton = (dialog) => dialog.getByRole('button', { name: 'Delete unused files', exact: true });
 

@@ -640,8 +640,10 @@ export function buildData(doc, options) {
 
   if (mode === 'real') {
     filesTitle = section('files');
-    waitingText = make('span', 'waiting-text');
-    unusedText = make('span', 'unused-text');
+    waitingText = make('span');
+    waitingText.setAttribute('data-row', 'waiting'); // a marker for the tests: these cells take no rule of their own
+    unusedText = make('span');
+    unusedText.setAttribute('data-row', 'unused');
     findBtn = button('ghost-btn small', DATA_WORDS.findUnused, () => (looking ? DATA_WORDS.looking : stopNow()), () => lookForUnused());
     removeBtn = button('ghost-btn small danger-btn', DATA_WORDS.deleteUnused, () => (checking ? DATA_WORDS.checking : unusedNow().reason), () => deleteUnused());
     removeBtn.el.hidden = true;

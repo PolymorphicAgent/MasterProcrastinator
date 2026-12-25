@@ -945,8 +945,9 @@ describe('Stored files (v1.7.3)', () => {
   }
   const buttons = (data) => data.element.byTag('button').filter((b) => ['Find unused files', 'Looking…', 'Delete unused files', 'Checking…'].includes(b.textContent));
   const shown = (data) => buttons(data).filter((b) => !b.hidden).map((b) => b.textContent);
-  const unused = (data) => data.element.byClass('unused-text')[0];
-  const waitingLine = (data) => data.element.byClass('waiting-text')[0];
+  const cellsOf = (data, row) => data.element.byTag('span').filter((s) => s.getAttribute('data-row') === row);
+  const unused = (data) => cellsOf(data, 'unused')[0];
+  const waitingLine = (data) => cellsOf(data, 'waiting')[0];
   const filesHeading = (data) => data.element.byId('data-files');
   const reasonOf = (data, el) => {
     const id = el.getAttribute('aria-describedby');
@@ -969,7 +970,7 @@ describe('Stored files (v1.7.3)', () => {
     preview.emit('change');
     await settle();
     assert.equal(titles(d2).includes('data-files'), false);
-    assert.equal(d2.element.byClass('unused-text').length, 0);
+    assert.equal(cellsOf(d2, 'unused').length, 0);
     assert.equal(preview.log.infos, 0);
   });
 
