@@ -16,6 +16,8 @@
 //                                   foreignAnswerOutcome(result)
 //   Storage                         storageUsage(estimate), persistedText(result), persistRequestText(result)
 //   Completed tasks                 completedRow({ count, held, shared }), eventsRow({ count, held, shared }) (v1.4.0)
+//   Stored files (v1.7.3)           waitingRow(waiting, now), unusedRow(found, { now, stop, noneFound }), cleanupStopText(reason, detail),
+//                                   cleanupQuestion(found), cleanupFindOutcome(result, detail), cleanupDeleteOutcome(result, detail)
 //   The preview copy                copyRow(deleteAfter), welcomeCopyText(deleteAfter), copyDeleteOutcome(result), copyExportOutcome(result)
 //   The old-tab question            foreignQuestion(pendingForeign)
 //
@@ -288,6 +290,27 @@ export const DATA_WORDS = Object.freeze({
   repeatedMove: "An item shares its id with another one, so it can't be moved.",
   // the inline notice
   inlineManage: 'Manage backups',
+  // Stored files (v1.7.3): the two rows, the buttons and why nothing is cleaned up
+  waitingLead: 'Files waiting to be deleted:',
+  waitingUnknown: "Files waiting to be deleted: can't be checked right now.",
+  unusedIntro: 'Unused files: files left behind by older versions, that no task, saved tile, default icon or backup uses.',
+  noUnused: 'No unused files.',
+  findUnused: 'Find unused files',
+  deleteUnused: 'Delete unused files',
+  looking: 'Looking…',
+  checking: 'Checking…',
+  cleanupOutdated: 'This tab runs an older version of the app. Reload it first.',
+  cleanupBackups: "A backup can't be read right now, so nothing is cleaned up: it may use some of these files. A reload may help.",
+  cleanupTasks: "Your saved tasks can't be read, so no file can be called unused.",
+  cleanupNoList: 'There is no saved task list in this browser, so no file can be called unused.',
+  cleanupSeal: 'An older tab just changed your tasks. Reload the page.',
+  cleanupMarker: 'An older tab changed your tasks less than a day ago. Try again tomorrow.',
+  cleanupProtected: "The list of files in use can't be read. Reload the page.",
+  cleanupTiles: "Your saved tiles can't be read. Reset them from the notice above the list.",
+  cleanupOneIcon: "One of your saved icons can't be read, so no file can be called unused.",
+  cleanupSettings: "Your saved settings can't be read. Reset them from the notice above the list.",
+  cleanupDefaultIcon: "Your default icon can't be read. Choose another, or None, in Settings › General.",
+  cleanupChanged: 'Another tab changed this list of files. Look at it again.',
 });
 
 /** The files question of an export when file storage is down (v1.3.8, item 7). */
@@ -411,6 +434,129 @@ export function backupAria(verb, rec) {
 function labelWhen(rec) {
   const when = backupWhen(isObj(rec) ? rec.createdAt : undefined);
   return `${backupLabel(rec)}${when === '' ? '' : `, ${when}`}`;
+}
+
+// ---------- stored files (v1.7.3) ----------
+
+/** A size by `sizeOf`; a value that is not a size is 0. */
+const bytesText = (bytes) => sizeOf(Number.isFinite(bytes) && bytes >= 0 ? bytes : 0);
+
+/**
+ * Row 1 of Stored files, from `cleanupInfo()`'s `waiting` (`null` when the files can't be checked) at `now`: the count, the size (left out when
+ * `bytes` is null) and, when `after` is a time, when the last of them goes (`at the next check` once it has passed).
+ */
+export function waitingRow(waiting, now) {
+  if (!Number.isFinite(now)) throw fail('waitingRow', 'now must be a number');
+  if (!isObj(waiting)) return DATA_WORDS.waitingUnknown;
+  const { count, bytes, after } = waiting;
+  if (!isCount(count)) return `${DATA_WORDS.waitingLead} 0`;
+  const head = `${DATA_WORDS.waitingLead} ${num(count)}${bytes === null ? '' : ` (${bytesText(bytes)})`}.`;
+  if (!Number.isFinite(after)) return head;
+  const one = count === 1;
+  const unless = `unless something uses ${one ? 'it' : 'them'} again.`;
+  if (after <= now) return `${head} ${one ? 'It goes' : 'They go'} at the next check, ${unless}`;
+  const when = backupWhen(after);
+  return when === '' ? head : `${head} ${one ? 'It goes' : 'The last of them goes'} after ${when}, ${unless}`;
+}
+
+/** `You can delete them after <when>.`, the reason while a look is under a day old. */
+function waitText(count, readyAt) {
+  const when = backupWhen(readyAt);
+  const what = count === 1 ? 'it' : 'them';
+  return when === '' ? `You can delete ${what} a day after ${count === 1 ? 'it was' : 'they were'} found.` : `You can delete ${what} after ${when}.`;
+}
+
+/**
+ * The sentence for a stop of the cleanup (`CLEANUP_STOPS`) or a refusal of the press (`CLEANUP_REFUSALS`), or `null` for any other value.
+ * `detail`: `groups` (`store.state().groups`, for `tiles` and `settings`), `count` and `readyAt` (for `too-early`).
+ */
+export function cleanupStopText(reason, detail = {}) {
+  const d = isObj(detail) ? detail : {};
+  const malformed = (key) => isObj(d.groups) && d.groups[key] === 'malformed';
+  switch (reason) {
+    case 'outdated': return DATA_WORDS.cleanupOutdated;
+    case 'files': return DATA_WORDS.filesDown;
+    case 'backups': return DATA_WORDS.cleanupBackups;
+    case 'tasks': return DATA_WORDS.cleanupTasks;
+    case 'no-list': return DATA_WORDS.cleanupNoList;
+    case 'seal': return DATA_WORDS.cleanupSeal;
+    case 'marker': return DATA_WORDS.cleanupMarker;
+    case 'protected': return DATA_WORDS.cleanupProtected;
+    case 'tiles': return malformed(KEYS.tiles) ? DATA_WORDS.cleanupTiles : DATA_WORDS.cleanupOneIcon;
+    case 'settings': return malformed(KEYS.settings) ? DATA_WORDS.cleanupSettings : DATA_WORDS.cleanupDefaultIcon;
+    case 'changed': return DATA_WORDS.cleanupChanged;
+    case 'too-early': return waitText(d.count, d.readyAt);
+    default: return null;
+  }
+}
+
+/**
+ * Row 2 of Stored files, as `{ text, reason }`: `found` is `cleanupInfo()`'s (`null` for no look), `stop` the sentence of what stops the cleanup
+ * now (or null), `noneFound` whether the last look of this opening found nothing. `reason` is why its button is off: the stop, else, for a look
+ * under a day old, when its files can be deleted. It stands at the end of `text` too.
+ */
+export function unusedRow(found, options = {}) {
+  const { now, stop = null, noneFound = false } = options;
+  if (!Number.isFinite(now)) throw fail('unusedRow', 'now must be a number');
+  let head;
+  let wait = null;
+  if (!isObj(found)) {
+    head = noneFound ? DATA_WORDS.noUnused : DATA_WORDS.unusedIntro;
+  } else {
+    const when = backupWhen(found.scannedAt);
+    head = `Unused files: ${num(found.count)} (${bytesText(found.bytes)})${when === '' ? '' : `, found ${when}`}.`;
+    if (now < found.readyAt) wait = waitText(found.count, found.readyAt);
+  }
+  const reason = stop ?? wait;
+  return Object.freeze({ text: reason === null ? head : `${head} ${reason}`, reason });
+}
+
+/** The press's question for the look `found`: `{ title, text }`. */
+export function cleanupQuestion(found) {
+  if (!isObj(found)) throw fail('cleanupQuestion', 'found must be an object');
+  const one = found.count === 1;
+  const when = backupWhen(found.scannedAt);
+  const at = when === '' ? '' : ` (${when})`;
+  const size = bytesText(found.bytes);
+  const text = one
+    ? `When it was found${at}, nothing in the app used this file (${size}). It is checked again now. If it is still unused, it is kept for 24 more hours, then deleted if nothing uses it. This can't be undone.`
+    : `When they were found${at}, nothing in the app used these files (${size}). Each one is checked again now. Those still unused are kept for 24 more hours, then deleted if nothing uses them. This can't be undone.`;
+  return Object.freeze({ title: `Delete ${countOf(found.count, 'unused file')}?`, text });
+}
+
+const toast = (text, kind = 'info') => Object.freeze({ text, kind });
+
+/** The toast of the look, `{ text, kind }`, from `store.findUnusedFiles()`'s result; `detail` as `cleanupStopText`'s. */
+export function cleanupFindOutcome(result, detail = {}) {
+  if (!isObj(result)) throw fail('cleanupFindOutcome', 'result must be an object');
+  if (result.status === 'written') return toast(`Found ${countOf(result.count, 'unused file')} (${bytesText(result.bytes)}).`);
+  if (result.status === 'noop') return toast(DATA_WORDS.noUnused);
+  const stop = result.status === 'refused' ? cleanupStopText(result.reason, detail) : null;
+  return toast(stop ?? refusalText(result), 'error');
+}
+
+/** The toast of the press, `{ text, kind }`, from `store.deleteUnusedFiles()`'s result; `detail` as `cleanupStopText`'s. */
+export function cleanupDeleteOutcome(result, detail = {}) {
+  if (!isObj(result)) throw fail('cleanupDeleteOutcome', 'result must be an object');
+  const n = (v) => (isCount(v) ? v : 0);
+  const kept = n(result.kept);
+  const gone = n(result.gone);
+  if (result.status === 'written') {
+    const when = backupWhen(result.after);
+    const parts = [`${countOf(result.queued, 'file')} will be deleted ${when === '' ? 'in 24 hours' : `after ${when}`}.`];
+    if (kept > 0) parts.push(`${num(kept)} ${kept === 1 ? 'is in use again and stays' : 'are in use again and stay'}.`);
+    if (gone > 0) parts.push(`${num(gone)} ${gone === 1 ? 'is gone or was' : 'are gone or were'} waiting already.`);
+    return toast(parts.join(' '));
+  }
+  if (result.status === 'noop') {
+    const one = kept + gone === 1;
+    const those = one ? 'that file is' : 'those files are';
+    if (gone === 0) return toast(`Nothing to delete: ${those} in use again.`);
+    if (kept === 0) return toast(`Nothing to delete: ${those} gone or already waiting to be deleted.`);
+    return toast(`Nothing to delete: ${those} in use again, gone or already waiting to be deleted.`);
+  }
+  const stop = result.status === 'refused' ? cleanupStopText(result.reason, detail) : null;
+  return toast(stop ?? refusalText(result), 'error');
 }
 
 // ---------- import and restore ----------

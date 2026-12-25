@@ -745,6 +745,13 @@ describe('buildAppearance: forced dark colors', () => {
 
 // ---------- Appearance: the delete of a custom theme (v1.6.0, item 8) ----------
 
+// v1.7.3: the Data tab's store in real mode also answers for the stored files
+const storedFiles = () => ({
+  cleanupInfo: async () => ({ waiting: { count: 0, bytes: 0, after: null }, found: null, reason: null }),
+  findUnusedFiles: async () => ({ status: 'noop', count: 0 }),
+  deleteUnusedFiles: async () => ({ status: 'noop', kept: 0, gone: 0 }),
+});
+
 const entry = (id, name) => ({ id, name, description: 'Custom theme', isPreset: false, vars: { '--bg': '#112233' }, particles: { h: 0, s: 0, l: 0.5, opacity: 0.2 } });
 
 /** The engine over a `themeStore`, wired as src/main.js wires the real one: after a write of the themes key it reads the list again and paints. */
@@ -1554,7 +1561,7 @@ describe('openSettings and the particles section', () => {
 
 describe('openSettings and the created control (v1.4.1, item 11)', () => {
   const surfaces = () => ({
-    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }), ...storedFiles() },
     io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
     exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
@@ -1703,7 +1710,7 @@ describe('openSettings and the created control (v1.4.1, item 11)', () => {
 
 describe('openSettings and the toolbar Search control (v1.4.3, item 9)', () => {
   const surfaces = () => ({
-    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }), ...storedFiles() },
     io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
     exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
@@ -1915,7 +1922,7 @@ describe('openSettings with the Data tab', () => {
           mutateKey: async () => ({ status: 'noop' }),
           clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }),
           listBackups: async () => ({ complete: true, backups: [], unreadable: [] }),
-          deleteBackup: async () => ({ status: 'missing' }),
+          deleteBackup: async () => ({ status: 'missing' }), ...storedFiles(),
         },
         io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
         exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
@@ -1935,10 +1942,11 @@ describe('openSettings with the Data tab', () => {
     assert.equal(hiddenPanels(w).general, true);
     assert.equal(w.doc.activeElement.id, 'data-backups');
     assert.equal(w.doc.getElementById('settings-panel-data').byClass('data-panel').length, 1);
-    assert.equal(s.subs.n, 2, 'the Data tab subscribed to the store');
+    // Changes on purpose in v1.7.3: in real mode the Stored files section takes a second `change` listener
+    assert.equal(s.subs.n, 3, 'the Data tab subscribed to the store');
     d.close();
     await d.result;
-    assert.equal(s.subs.off, 2, 'its dispose joined the teardown');
+    assert.equal(s.subs.off, 3, 'its dispose joined the teardown');
     // lastTab followed: the next plain open starts on Data
     const again = open(w);
     assert.equal(hiddenPanels(w).data, false);
@@ -2005,7 +2013,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
   });
   afterEach(() => { globalThis.fetch = realFetch; });
   const surfaces = () => ({
-    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }), ...storedFiles() },
     io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
     exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
@@ -2721,7 +2729,7 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
   });
 
   const surfaces = () => ({
-    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }), ...storedFiles() },
     io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
     exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },

@@ -31,14 +31,23 @@ const view = (over = {}) => ({ id: 't_1', index: 0, title: 'T', completed: true,
 /** The world: every collaborator with a log, a state the test changes, and the built panel. */
 function world(over = {}) {
   const dom = createFakeUiDom();
-  const log = { mutations: [], clears: [], eventClears: [], reinserts: [], deletes: [], toasts: [], saves: [], confirms: [], dialogs: [], summaries: [], exports: [], runs: 0, persists: 0, subs: 0, unsubs: 0 };
+  const log = { mutations: [], clears: [], eventClears: [], reinserts: [], deletes: [], toasts: [], saves: [], confirms: [], dialogs: [], summaries: [], exports: [], runs: 0, persists: 0, subs: 0, unsubs: 0, infos: 0, finds: 0, presses: [] };
   const st = { phase: 'ready', readOnly: null, files: 'available', groups: { [KEYS.settings]: 'ok', [KEYS.themes]: 'ok', [KEYS.tiles]: 'ok' }, pendingForeign: null, notices: [] };
-  const w = { st, views: [], raw: '[]', settingsRaw: null, settingsState: 'ok', backups: { complete: true, backups: [], unreadable: [] }, listeners: new Map() };
+  const w = { st, views: [], raw: '[]', settingsRaw: null, settingsState: 'ok', backups: { complete: true, backups: [], unreadable: [] }, listeners: new Map(), info: { waiting: { count: 0, bytes: 0, after: null }, found: null, reason: null } };
   const store = {
     state: () => st,
     tasks: () => ({ raw: w.raw, views: w.views }),
     group: (key) => ({ raw: key === KEYS.settings ? w.settingsRaw : null, state: key === KEYS.settings ? w.settingsState : 'absent' }),
-    on(name, fn) { log.subs += 1; w.listeners.set(name, fn); return () => { log.unsubs += 1; w.listeners.delete(name); }; },
+    // a set of listeners per name, as the bus has: the Stored files section takes a second `change` listener
+    on(name, fn) {
+      log.subs += 1;
+      if (!w.listeners.has(name)) w.listeners.set(name, new Set());
+      w.listeners.get(name).add(fn);
+      return () => { log.unsubs += 1; w.listeners.get(name).delete(fn); };
+    },
+    async cleanupInfo() { log.infos += 1; return gate.info === null ? structuredClone(w.info) : gate.info(); },
+    async findUnusedFiles() { log.finds += 1; return gate.find === null ? w.findResult ?? { status: 'noop', count: 0 } : gate.find(); },
+    async deleteUnusedFiles(scannedAt) { log.presses.push(scannedAt); return gate.press === null ? w.pressResult ?? { status: 'noop', kept: 0, gone: 0 } : gate.press(); },
     async mutateKey(key, apply, opts) {
       const value = w.settingsRaw === null ? {} : JSON.parse(w.settingsRaw);
       const out = apply(value, {});
@@ -51,7 +60,7 @@ function world(over = {}) {
     async listBackups() { return w.backups; },
     async deleteBackup(id) { log.deletes.push(id); return w.deleteResult ?? { status: 'deleted' }; },
   };
-  const gate = { summaries: null, restore: undefined };
+  const gate = { summaries: null, restore: undefined, info: null, find: null, press: null, confirm: null };
   const io = {
     async backupSummary(id) {
       log.summaries.push(id);
@@ -85,7 +94,7 @@ function world(over = {}) {
   let confirmAnswer = true;
   const dialogs = {
     openDialog(doc, opts) { log.dialogs.push(opts); return { close() {} }; },
-    confirmDialog(doc, opts) { log.confirms.push(opts); return Promise.resolve(confirmAnswer); },
+    confirmDialog(doc, opts) { log.confirms.push(opts); return gate.confirm === null ? Promise.resolve(confirmAnswer) : gate.confirm(); },
   };
   const toast = (doc, opts) => { log.toasts.push(opts); return { close() {} }; };
   const save = (doc, blob, name) => { log.saves.push(name); };
@@ -95,7 +104,7 @@ function world(over = {}) {
   const build = () => buildData(dom.doc, { store, io, exporter, storage, copy: copy === undefined ? null : copy, mode: over.mode ?? 'preview', dialogs, toast, save, onClock });
   return {
     dom, log, w, st, store, io, exporter, storage, copy, gate, dialogs, build, setConfirm: (v) => { confirmAnswer = v; },
-    emit: (name) => w.listeners.get(name)?.({}),
+    emit: (name) => { for (const fn of [...(w.listeners.get(name) ?? [])]) fn({}); },
     clockFns, tickClock: () => { for (const fn of [...clockFns]) fn(); },
   };
 }
