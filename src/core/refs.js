@@ -11,7 +11,7 @@
 //   - The queue `mp.pendingDeletes` (frozen format `[{ id, notBefore }]`): classic's pure queue functions ported word for word, and
 //     `queueFileDeletes`.
 //   - The processor `processDueDeletes` (classic's `runDueDeletes` rule for rule, plus v2's holders) and `runFileMaintenance`, which is
-//     what the load and the 20-minute tick call.
+//     what the load and the 20-minute tick call. `readHolders` (v1.7.3) is the processor's reads and stops, all but the queue's, for cleanup.js too.
 //   - `isOutdated(env)` (v1.7.0): the store's outdated flag. An outdated tab (another build is deployed) deletes no queued file and never
 //     shrinks `mp.protectedFiles`. The flag can come at any time, so it is read at each use, in the synchronous step of what it stops.
 //
@@ -518,7 +518,7 @@ export async function processDueDeletes(held, env, options = {}) {
   // 4. The loop.
   let stopped = null;
   let stopError;
-  let seen = null; // hw.tasks as last read: its string, its verdict and its references (parsed again only when the string changed)
+  let seen = null; // hw.tasks as last read: its string, its verdict, its references and its computed seal (made again only when the string changed)
   for (const entry of plan.due) {
     // From here to the start of files.delete nothing is awaited: the checks and the delete's transaction share one task.
     if (!isHeld(held)) {
@@ -583,19 +583,22 @@ export async function processDueDeletes(held, env, options = {}) {
 }
 
 /**
- * The reads of one entry's step, in the order of the brief, each followed by its check. Throws when a read does (the caller stops the run
- * with `unavailable`). `{ stop: reason | null, seen, protectedIds, tiles, settings, queue }`.
+ * The keys as holders, read in one synchronous step in a fixed order, each read followed by its check: everything that stops a run but the
+ * queue (v1.7.3: split out of `readStep`, so cleanup.js stops where the processor does). `seen` is the step before's (null for the first):
+ * the list's string, verdict, references and computed seal, made again only when the string changed; the stored seal is read each time.
+ * Throws when a read does. `{ stop: reason | null, seen }`, and with no stop also `{ protectedIds, tiles, settings, tilesRaw, settingsRaw }`.
  */
-function readStep(local, seen) {
+export function readHolders(local, seen) {
   const stop = (reason) => ({ stop: reason, seen });
   const tasksRaw = local.get(KEYS.tasks);
   if (seen === null || seen.raw !== tasksRaw) {
     const verdict = readVerdict(KEYS.tasks, tasksRaw);
-    seen = { raw: tasksRaw, verdict, refs: verdict.state === 'ok' ? taskRefs(verdict.value) : new Set() };
+    const seal = verdict.state === 'ok' ? sealOf(tasksRaw) : null; // absent and '' have no seal to check
+    seen = { raw: tasksRaw, verdict, seal, refs: verdict.state === 'ok' ? taskRefs(verdict.value) : new Set() };
   }
   if (seen.verdict.state === 'unreadable') return stop('tasks');
   const seal = local.get(KEYS.seal);
-  if (tasksRaw !== null && tasksRaw !== '' && seal !== sealOf(tasksRaw)) return stop('seal');
+  if (tasksRaw !== null && tasksRaw !== '' && seal !== seen.seal) return stop('seal');
   const marker = local.get(KEYS.sealBroken);
   if (marker !== null && marker !== '') {
     const at = Number(marker);
@@ -603,13 +606,25 @@ function readStep(local, seen) {
   }
   const protectedFiles = readProtected(local.get(KEYS.protectedFiles));
   if (!protectedFiles.ok) return stop('protected');
-  const tiles = tilesHolders(local.get(KEYS.tiles));
+  const tilesRaw = local.get(KEYS.tiles);
+  const tiles = tilesHolders(tilesRaw);
   if (!tiles.complete) return stop('tiles');
-  const settings = settingsHolders(local.get(KEYS.settings));
+  const settingsRaw = local.get(KEYS.settings);
+  const settings = settingsHolders(settingsRaw);
   if (!settings.complete) return stop('settings');
+  return { stop: null, seen, protectedIds: new Set(protectedFiles.ids), tiles, settings, tilesRaw, settingsRaw };
+}
+
+/**
+ * The reads of one entry's step of the processor: `readHolders`, then the queue. Throws when a read does (the caller stops the run with
+ * `unavailable`). `{ stop: reason | null, seen, protectedIds, tiles, settings, queue }`.
+ */
+function readStep(local, seen) {
+  const holders = readHolders(local, seen);
+  if (holders.stop !== null) return holders;
   const queue = readVerdict(KEYS.pendingDeletes, local.get(KEYS.pendingDeletes));
-  if (queue.state !== 'ok') return stop('queue');
-  return { stop: null, seen, protectedIds: new Set(protectedFiles.ids), tiles, settings, queue: queue.value };
+  if (queue.state !== 'ok') return { stop: 'queue', seen: holders.seen };
+  return { ...holders, queue: queue.value };
 }
 
 /**
