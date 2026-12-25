@@ -1,5 +1,6 @@
 // The boot watchdog of src/boot/classic.js (v1.7.2, the brief's items 1 and 2) in real browsers: a build that doesn't start, taken by Reload, and the next
-// deploy; (B2) the other ways not to start; (B3) two broken builds in a row; (B4) a build that starts is left alone. The sites are stamped copies
+// deploy; (B2) the other ways not to start; (B3) two broken builds in a row; (B4) a build that starts is left alone; (B5) a hard refresh into a broken build
+// takes nothing over. The sites are stamped copies
 // (tests/helpers/deploy.js). Every test carries @timing (the second pass, one worker).
 //
 // The browser looks at `/sw.js` by itself after a controlled load, so a new build that arrived says nothing about the page: `tabLog` counts the page's own
@@ -10,6 +11,7 @@
 //   B2   a module script's error not counted; no `mp-boot-failed`; `run()`'s catch without the unhide of the fallback
 //   B3   a reload that doesn't ask the guard; a spent guard stopping the takeover too
 //   B4   `mp-boot` not ending the watchdog
+//   B5   the watchdog not asking for a controller
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -203,4 +205,37 @@ test('B4. a build that starts, with a newer one waiting: past the 8 s there is n
   expect(await workerBuild(page, 'controller'), 'no takeover').toBe(first.build);
   expect(await looksOf(page), 'the boot script did not look').toBe(0);
   expect(await guardOf(page)).toBeNull();
+});
+
+// A hard refresh (Ctrl+Shift+R) passes the worker by: the page is not controlled and runs the server's build. What waits is then that same build, and to let it
+// take over would delete the kept build that works and move every other tab onto the broken one. Chromium only: the refresh is asked over CDP.
+test('B5. a hard refresh into a broken build beside a healthy tab: no takeover, the kept build stays, and an ordinary refresh opens it', { tag: '@timing' }, async ({ page: T, context, swServer }, testInfo) => {
+  test.setTimeout(120_000);
+  const broken = await brokenWaits(T, swServer, testInfo, throwsAtOnce);
+  const kept = await buildOf(T);
+  const before = await workerOf(T);
+  const X = await context.newPage();
+  await X.goto('/');
+  expect(await waitBooted(X)).toBe('ready');
+  const went = navigationsOf(T);
+
+  const cdp = await context.newCDPSession(X);
+  await Promise.all([X.waitForEvent('load'), cdp.send('Page.reload', { ignoreCache: true })]);
+  expect(await bootOf(X), 'the server\'s build, which does not start').toBe('booting');
+  expect((await workerOf(X)).controlled, 'a hard refresh came from the network').toBe(false);
+  await expectFallback(X);
+  await X.waitForTimeout(8_000); // a takeover, and the 3 s a healthy tab waits after it
+  expect(went, 'the healthy tab is not navigated').toEqual([]);
+  expect(await bootOf(T)).toBe('ready');
+  expect(await buildOf(T)).toBe(kept);
+  expect(await workerBuild(T, 'controller'), 'no takeover').toBe(kept);
+  expect(await workerBuild(T, 'waiting')).toBe(broken.build);
+  expect((await workerOf(T)).caches, 'the kept cache is there').toEqual(before.caches);
+  expect(await looksOf(X), 'the boot script did not look').toBe(0);
+  expect(await guardOf(X)).toBeNull();
+
+  await X.reload();
+  expect(await waitBooted(X), 'an ordinary refresh').toBe('ready');
+  expect(await buildOf(X)).toBe(kept);
+  expect(await storedList(X)).toEqual(TASKS);
 });

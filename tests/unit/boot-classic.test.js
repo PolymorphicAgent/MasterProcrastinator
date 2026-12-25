@@ -68,10 +68,11 @@ afterEach(async () => {
 /**
  * Run the script once. `store` is the stored value of mp.classic (undefined: absent), `getItem` can be replaced (to throw), `source` is the code. `guard` is
  * the stored `mp.bootReload` (null: absent), `session` replaces methods of `sessionStorage`; `api` false is a browser without service workers;
- * `registration` what `getRegistration()` gives (`registrationOf`).
+ * `registration` what `getRegistration()` gives (`registrationOf`); `controller` the page's worker (null: the page came from the network).
  */
 function world({
-  search = '', hash = '', store, getItem, source = CODE, storageThrows = false, onLine = true, guard = null, session = {}, api = true, registration, controller = null,
+  search = '', hash = '', store, getItem, source = CODE, storageThrows = false, onLine = true, guard = null, session = {}, api = true, registration,
+  controller = { postMessage() {} },
 } = {}) {
   const calls = [];
   const access = [];
@@ -621,6 +622,19 @@ describe('the watchdog (v1.7.2)', () => {
     await w.fire('error');
     await w.pass(200_000);
     assert.deepEqual(w.calls, []);
+  });
+
+  // [no look at the controller: the page came from the network, so what waits may be the build that just failed in it]
+  test('no controller: no update, no post, no reload', async () => {
+    for (const way of ['the 8 s', 'an error', 'mp-boot-failed']) {
+      const next = workerIn('installed', () => { next.become('activated'); });
+      const w = watched([next], { controller: null, registration: registrationOf({ waiting: next.worker }) });
+      if (way === 'an error') await w.fire('error');
+      if (way === 'mp-boot-failed') await w.fire('mp-boot-failed');
+      await w.pass(200_000);
+      assert.deepEqual(w.calls, [], way);
+      assert.equal(w.guard(), null, way);
+    }
   });
 
   test('no registration, or nothing newer: no reload', async () => {

@@ -20,7 +20,8 @@
 //     promise to reload. A booted page hands over to the app (`mp-retire` on `window`; src/main.js reloads when it is safe) and answers. One that isn't
 //     answers only once it holds the guard: it hands over at `mp-boot`, or reloads by itself when it has failed. Without the guard it says nothing and the
 //     tombstone's navigate is its way out, unless it boots after all: then it is as any booted page, which must not be navigated.
-//   - The watchdog: a page that failed looks once for a newer build and has it take over, then reloads. With none it does nothing.
+//   - The watchdog: a page that failed looks once for a newer build and has it take over, then reloads. With none it does nothing, and it does nothing in a
+//     page that no worker controls.
 //
 // The guard, `sessionStorage` 'mp.bootReload', allows one reload by this script until a boot succeeds, so it can never loop. It must read back: a storage
 // that throws or keeps nothing gives no reload. A page that is reloading is leaving: it sets the marker, so a module that comes late doesn't start, and it
@@ -149,6 +150,9 @@
     /** The watchdog: get the server's newest build in and let it take over, then reload into it. */
     async function newer() {
       const over = () => booted || told || leaving; // the page is in use, or on another way out
+      // No controller: the page came from the network (a hard refresh, say), so what waits is no newer than it and may be the very build that failed here.
+      // An ordinary refresh opens the kept build, and the watchdog works there.
+      if (!container.controller) return;
       const registration = await container.getRegistration();
       if (!registration) return;
       await registration.update().catch(() => {}); // offline: a new build may wait already
