@@ -386,7 +386,7 @@ src/
                         the retire listener and the boot watchdog (v1.7.2)
   main.js               boot: storage mode → settings → theme → migrate → render → inline move → particles → service worker
   version.js            written by tools/stamp.mjs
-  core/   adapters schema ids semver store migrate inline undo db blobs refs backups time markdown io themeschema
+  core/   adapters schema ids semver store migrate inline undo db blobs refs cleanup backups time markdown io themeschema
           storage bus
   ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs update-prompt
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
@@ -773,7 +773,8 @@ Classic (at the root until the switch-over, since v1.3.9 only at `/v1/`) and the
 | `mp.classic` | `'1'` or absent: stay on classic (A12, D26). **Frozen**. Only an explicit choice writes it: v2's "Always open classic" and classic 1.1's "Stay on 1.1" set it; v2's toggle, classic 1.1's "Move me to the new version" ("Open the new version" at `/v1/`) and `/v1/`'s "Try the new version →" link clear it. Only v2's boot script acts on it, from the switch-over on, and never for a `?v2` load; classic never redirects. Per browser: never exported, imported or restored. |
 | `mp.reminders` | `{enabled, paused, includeTitles, defaults, allDayTime}`; an absent `paused` counts as false (v1.8.2). **Never exported or imported.** |
 | `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
-| `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | File lifetime (§4.8). |
+| `mp.pendingDeletes`, `mp.protectedFiles` | File lifetime (§4.8). |
+| `mp.cleanupCandidates` | `{"scannedAt": <ms>, "bytes": <n>, "ids": ["f_…", …]}`, ids sorted, unique, at least one: what the manual cleanup's last look found (§4.8, v1.7.3). Anything else, or a `scannedAt` after now, is no look. v2 only: never backed up, exported or restored. |
 | `mp.lockGen` | A 16-digit decimal counter that v2 writes last in each hold of the `mp.tasks` lock that wrote anything, with the receipt lock `mp.tasks.gen:<counter>`, so the next holder can prove its reads fresh (§4.4, v1.2.3). v2 only: classic never reads or writes it. Never backed up, exported, imported or restored. |
 | `mp.sealBrokenHandled` | The `hw.tasksSealBroken` value v2 has handled (§4.4), so a marker is turned into one `foreign` backup and one notice. Removed when v2 clears the marker. |
 | `hw.schema` | `'2'` once v2 has taken its pre-2.0 backup (or at once on a profile with no key a backup would hold, v1.2.4; v2 checks it again inside the `mp.tasks` lock before any first-load step). A build that finds a higher value opens read-only with "Reload to update". |
@@ -899,6 +900,9 @@ never deletes events.
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
   for more than a day while another tab deletes that task, saving brings the task back without its files. The new app
   checks, after protecting it, that a saved icon's record still exists before it writes a reference to it (v1.4.4).
+  A second known limit: a classic import that names a stored file by its bare id, and is still between its check of
+  that id and its commit when the file's queue entry falls due (a slow put, or a question left open that long), loses
+  the file. Classic takes no lock, so the new app can't close it.
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
 - **A record is written once.** A file record is written under a fresh id and never again under an id that has
   held a record: a changed file is a new record with a new id. Classic caches a file's kind and raster per id for the
@@ -906,7 +910,9 @@ never deletes events.
   would show its old bytes, typed by its old kind, until a reload. Both classic versions write each record under a new
   random id (1.0: 8 base-36 characters from `Math.random`; 1.1: 12 from `crypto.getRandomValues`) with `put` and no
   existence check. (Frozen, both apps.)
-- **Old orphans** (files nothing references, left by v1.0) are removed only by the manual, two-phase cleanup (v1.7.3, D4).
+- **Old orphans** (files nothing references, left by v1.0) are removed only by the manual, two-phase cleanup (v1.7.3, D4):
+  a look records them in `mp.cleanupCandidates`; at least a day later a press, confirmed by the user, reads every holder
+  again and puts those still unused into the queue above. The press deletes nothing itself.
 
 ### 4.9 Backups (v2)
 
@@ -1282,7 +1288,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 38 scenes x 3 widths of PNGs (1140; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 39 scenes x 3 widths of PNGs (1170; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2932,9 +2938,13 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     1. A scan records the candidates with a timestamp in `mp.cleanupCandidates` and shows their count and size.
        Candidates are files that no holder references; files written by v2 count only once they are older than 48 hours.
     2. At least 24 hours later, on the user's confirmation, it re-reads every holder under the `mp.tasks` lock. It
-       deletes only the candidates that are still unreferenced.
+       queues only the candidates that are still unreferenced, in `mp.pendingDeletes`, and the deferred deletion
+       removes them 24 hours after that (§4.8). Not a delete at the press: classic takes no lock, and an import running
+       in a classic tab at that moment could name a file that was just deleted. There stays one deletion path.
 
-    It never deletes anything if any holder can't be read.
+    It never queues anything if any holder can't be read. It also refuses with no saved task list at all (`hw.tasks`
+    absent or `''`: the list may have been lost, and then the files are what is left). An unreadable queue refuses
+    nothing: it names no holder, and the press's own write replaces it (§4.4).
   - The Data tab also shows the files waiting for deferred deletion (the preview copy's row is there since v1.3.8).
   - E2E: a cleanup racing a slow classic import.
   - Rollback target: the CP-2b commit, whose rollback v1.7.2's `sw` project tested for real.
@@ -3418,6 +3428,13 @@ page that didn't start. Tell us if a browser stays on the new version.
    launcher's mask, the name under it and the window. On an iPhone, check that the installed app does start empty
    (v1.7.0's sentence says so); then import the exported file in it, export again, and find that file in Files. On a
    Mac, only the first check, if there is one.
+5. On each browser you use (each has its own storage; an iPhone too, since our tests can't store files there), open
+   Settings ⚙️ › Data › Stored files. If the Data tab still lists a Preview copy you want, export it first. Press
+   **Find unused files** and tell us the count and the size, or what the row says if the button is off (old versions
+   left files behind, so some are likely). After a day, **Delete unused files**; a day later they are gone. Then open
+   a few tasks with icons and attachments, and look at your saved icons, the default icon and one backup's Restore
+   preview (Cancel it). An export doesn't contain unused files, so your backup from step 1 doesn't hold them. Your
+   sign-off doesn't wait for this step; tell us the result later.
 
 **CP-3b (after v1.8.3): reminders.** While waiting, v1.9.0 may be built.
 1. Generate your key(s) with `--new-key` (reserve a budget for yours), set the environment, and create the data folder.
