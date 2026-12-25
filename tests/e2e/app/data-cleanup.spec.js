@@ -19,10 +19,11 @@
 // fails it 6 s of page clock later: so A opens its Settings and its question BEFORE B imports, and releases at once after its press. **The clock is the
 // context's** (an open page's 20-minute tick would empty the queue), so A and B are closed before a jump of 25 hours, and no jump is made while a put is held.
 //
-// Mutations SC2 to SC8 must fail on (scratch copy, never committed; the progress Log names them): the press deleting the files itself (SC2, SC3, SC6a, SC6b);
-// the processor reading no task (SC4, SC6a) or no holder; the press not reading the holders again (SC4, SC6c); Cancel or a closed Settings taken as yes (SC3);
-// each stop left out of `viewStop` (SC5's row of it); the press judged on the row's old answer (SC5's open question); the press leaving the key (SC7);
-// no outdated gate in the row (SC8); the processor deleting nothing (SC2, SC6d).
+// Mutations SC2 to SC8 fail on (shown once in a scratch copy, never committed; the progress Log names them): the press deleting the files itself (SC2, SC3,
+// SC6a, SC6b) or queueing nothing (SC3); the processor reading no holder (SC6a, SC6b) or deleting nothing (SC2, both apps, and SC6d); the press not reading
+// the holders again (SC4, SC6c); Cancel taken as yes, or a closed Settings ignored (SC3); row 1 counting a held file (SC3); the stops left out of `viewStop`
+// (SC5's row of each) and the store's own reason left out of the row (SC5's unreadable list and newer schema); a press with no stop check (SC5's open
+// question); the press leaving the key, or no repaint after a refused press (SC7); no outdated gate in the row (SC8).
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
