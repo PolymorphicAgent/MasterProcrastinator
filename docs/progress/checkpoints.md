@@ -17,7 +17,9 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 ### The CP-3a candidate (roadmap §8)
 
 - **2026-12-25:** v1.7.3 (Storage tools) is done in its Finalize (branch `v1.7.3-storage`; stamp 1.7.3), and its merge is the
-  **CP-3a candidate**. Before the message: one `npm test` on the Windows side of the merged commit (§2.4 step 5).
+  **CP-3a candidate** (build `67697c6ac5dbd632`). Finalize's checks: unit 6959, server 540, e2e 4922 passed and 380 skipped
+  with 3 load failures that pass alone, the timing pass 87 passed and 2 skipped, the matrix 1170 PNGs, `test:sw-prod` ok
+  (`docs/progress/v1.7.3.md`). Before the message: one `npm test` on the Windows side of the merged commit (§2.4 step 5).
 - **Rollback: the tag `v1.3`** (08806ed, CP-2b's commit), read with the Rollback section of `main`'s `deploy/README.md`;
   then refresh once any page that didn't start.
 - **Step 5 (Stored files), the owner's late result:** not yet reported. The sign-off does not wait for it. Record here, for each
