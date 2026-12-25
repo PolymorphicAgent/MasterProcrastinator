@@ -341,10 +341,10 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
        pages are left alone and get the message when they resume. Pages the old worker didn't control are never
        touched.
    - **What a rollback does in a served browser (from v1.7.1).** To a target that has its own `sw.js`, a refresh
-     never moves it: it moves when Reload is pressed or all the site's tabs were closed.
+     never moves it: it moves when Reload is pressed or all the site's tabs were closed. Only a page that didn't start
+     takes the new build by itself, after a refresh.
      - A checkpoint without `sw.js` (every one before v1.7.1) moves it by itself, through the tombstone above: at the
-       running app's next check or at a refresh. Until v1.7.2 a visible tab is navigated after 10 s, even over an open
-       dialog, so save and close other tabs first.
+       running app's next check or at a refresh.
      - A host without `sw.js` and without `version.json` but with a page (classic 1.0 on the Oracle host) makes the
        cached app drop its worker at its first check, without a message; the next load gets that page.
      - A browser with "Always open classic" is sent to `/v1/` before any check runs: on the Oracle host it lands on a
@@ -415,6 +415,9 @@ docs/     decisions.md roadmap.md roadmap-review.md progress/ (incl. checkpoints
   never mixes files from two releases (v1.7.1). The new app imports the ES-module builds of three.js and marked.
 - **Storage goes through adapters.** `src/core/adapters.js` is the only module that touches `localStorage`,
   `sessionStorage`, `indexedDB`, `navigator.locks` or the `storage` event. A source-grep unit test enforces this.
+  - One exception, the plain boot script `src/boot/classic.js`: it reads `localStorage`'s `mp.classic`, and from v1.7.2
+    it reads, sets and removes one `sessionStorage` flag, `mp.bootReload` (the guard against a reload loop). The grep
+    allows exactly those calls.
   - The adapters are: the real ones; Map-backed fakes for unit tests; and, in preview mode, read-only real adapters
     that throw on any write (§4.10).
   - The adapters take the browser objects they wrap as arguments, the page's globals by default; the unit tests pass
@@ -2770,7 +2773,10 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
         served from the active cache like `/`.
       - **Nothing is ever cached at run time.** Only install stores, only same-origin GET responses that are `ok` and of
         type `basic`, each `?b=<build>` response under its URL without the query.
-    - **Registering.** A page registers only after its first well-formed `version.json` answer without `killSW`.
+    - **Registering.** A page registers only after its first well-formed `version.json` answer without `killSW`. From
+      v1.7.2 that answer's `build` must also be the page's own: another build's `/sw.js` may be the tombstone, and
+      registering then brings the retired registration back with the tombstone as its worker. The reload that is due
+      anyway registers.
     - **Updates.**
       - A new worker waits until the Reload toast activates it (`skipWaiting`).
       - On `controllerchange` every tab reloads, told through a BroadcastChannel. The worker's message says `asked` only
@@ -2849,8 +2855,8 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     workers update to it and unregister (§2.9). The deploy README says a rollback is just deploying the previous
     checkpoint's commit, and that a release that fails to boot is rolled back rather than fixed forward.
   - **The retire listener lives in `src/boot/classic.js`**, the plain script loaded first.
-    - Only where `'serviceWorker' in navigator`: some browsers and modes don't expose the API, and there the rest of
-      `classic.js` (the always-classic redirect, the watchdog) still runs.
+    - Only where `'serviceWorker' in navigator`: some browsers and modes don't expose the API, and there only the
+      always-classic redirect of `classic.js` runs (no listener, no watchdog).
     - It is installed synchronously (`navigator.serviceWorker.onmessage`, which also enables the client message
       queue), so a message that arrives while the page is still loading is never dropped. It handles `mp-retire` at any
       time, including long after boot or when a frozen tab resumes.
@@ -2861,14 +2867,26 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
       `sessionStorage` guard is free. Then it waits for the boot signal up to 8 s and reloads once under that guard,
       which also rescues a hidden page whose boot failed, once it resumes. With the guard spent it doesn't answer, so
       the tombstone's navigate stays the fallback for a visible page.
+    - **A load that waits** (another tab's lock, say) has given the boot signal but has no prompt yet. If there is
+      still none 30 s after `mp-retire`, the page reloads itself.
+    - **The notice rule** (v1.7.1) holds here too: a tab with an undismissed "An older tab replaced your tasks" answers,
+      shows "A new version is available" and waits for a press.
+    - **From the reload on, the page takes no input:** the browser leaves it usable until the new document comes, and
+      what was typed then would be lost.
+  - **Registering:** only on an answer of the page's own `build` (v1.7.1, "Registering"), so a tab that no message
+    reaches can't bring the retired registration back.
   - The outdated-tab rule (v1.7.0) now also applies once `mp-retire` has arrived.
   - **Boot watchdog** in `classic.js`. A waiting worker is normally activated only by the app's Reload toast, so a
     release that fails to boot would keep its tabs on the broken build. Without the service-worker API it does nothing.
     - It waits for the app's boot signal, which fires once `main.js` has evaluated and the shell is mounted, never
       later (not after IndexedDB, the backups or the migration), so a slow disk never trips it. After 8 s without it,
       or on a module error event, it calls `registration.update()`.
+    - **`mp-boot-failed`:** `main.js` dispatches it when its start throws after the boot signal. The page counts as
+      failed again.
     - If a worker is then waiting, it tells it to `skipWaiting` and reloads once, guarded by the `sessionStorage` flag
       so it can never loop. The flag is cleared when the boot signal fires.
+    - **A spent guard stops the reload, not the takeover:** the waiting worker is still activated, so a refresh or the
+      Reload link gets the newer build.
     - It does nothing when no newer worker exists.
   - The fallback block (v1.3.1) gets a plain "Reload" link to its own URL.
   - **Tests** (in the `sw` project, unless noted):
@@ -2895,8 +2913,8 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
          `classic.js` has run;
       2. the update to the tombstone is triggered from the old worker (`registration.update()` through Playwright's
          service-worker `evaluate`, or CDP `ServiceWorker.updateRegistration`);
-      3. once CDP reports the tombstone activated, and after a short fixed delay for its message, the page is
-         resumed, about 3 s after the activation;
+      3. once CDP reports the tombstone `activating` (it is `activated` only 10 s later, after its `waitUntil`), and
+         after a short fixed delay for its message, the page is resumed, about 3 s later;
       4. asserted: the page reloads exactly once, before the 10 s mark, and isn't navigated again through 15 s; it
          ends uncontrolled and booted, with its data intact.
 
@@ -3376,7 +3394,9 @@ v1.4.x and v1.8.0–v1.8.1 may be built.
 Then the tag `v1.3`.
 
 **CP-3a (after v1.7.3): new features and offline.** While waiting, v1.8.0–v1.8.2 may be built. The message names
-the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
+the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real. To roll back: deploy `v1.3`, reading
+the Rollback section of `main`'s `deploy/README.md` (the checkout replaces the file on disk). Then refresh once any
+page that didn't start. Tell us if a browser stays on the new version.
 1. Export a backup, deploy, and run `check-host --public` and check-container. They now also check that Cloudflare
    never caches `sw.js`, `version.json` or the page, and that every precached file matches its hash in `sw.js`. Any
    `FAIL precache` or `FAIL edge-cache` stops here: fix the setting it names before installing the app (a `warn` for
