@@ -2883,6 +2883,19 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     await drive();
   });
 
+  test('a change to a value that is not a color is ignored: nothing written, no error, the stored default shown (WebKit on Windows gave one)', async () => {
+    const g = await world({ settings: { defaultColor: '#112233' } });
+    for (const bad of ['', 'red', '#12', 'rgb(1,2,3)']) {
+      g.choose(bad);
+      await drive();
+      assert.equal(g.settings().defaultColor, '#112233', JSON.stringify(bad));
+      assert.equal(g.color.value, '#112233', 'the input shows what is stored');
+    }
+    assert.deepEqual(g.toasts(), []);
+    g.d.close();
+    await drive();
+  });
+
   test('a redraw while the color picker is open leaves the picked color, and the change that follows writes it', async () => {
     const fns = { state: [], change: [] };
     const g = await world({ settings: { defaultColor: '#112233' }, over: { on: (name, fn) => { fns[name].push(fn); return () => {}; } } });
