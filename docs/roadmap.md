@@ -2844,7 +2844,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
 
     CP-3a's first step runs them, so the Cache Rule and the precache hashes are checked before anyone installs the app.
 - [ ] **v1.7.2 — Retire and boot watchdog** ★ (D23)
-  - **Status (2026-12-25 02:32 UTC):** v1.7.1 merged (`346e8a0`); planning v1.7.2 (maps, brief, three review lenses), then the build on `v1.7.2-retire`.
+  - **Status (2026-12-25 03:31 UTC):** planned (no owner question; four told fills; 19 of 21 review-lens findings applied); building on `v1.7.2-retire`: brief commit, Parts 1 to 4, then Integrate.
   - **Retiring workers.** A rollback to a commit without `sw.js` serves v1.1.5's built-in tombstone, so installed
     workers update to it and unregister (§2.9). The deploy README says a rollback is just deploying the previous
     checkpoint's commit, and that a release that fails to boot is rolled back rather than fixed forward.
