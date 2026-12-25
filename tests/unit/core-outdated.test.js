@@ -7,7 +7,7 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): each gate taken out alone (the
 // processor's two, `keepStored`'s, `dailyStep`'s, the prerelease step's, `rollOff`'s three, `retentionAfter`'s, `applyRetention`'s); the flag
 // read before an await instead of after it (`recomputeProtected`, `applyRetention`, `fl.daily`); `env()` with the flag's value at its making;
-// the gate inside `removeBackups`; the retention's gates without the shadow's exception; `markOutdated` that emits each time or after `close`.
+// the gate inside `removeBackups`; (v1.7.3) `viewStop` and `queueUnused` without the flag; the retention's gates without the shadow's exception; `markOutdated` that emits each time or after `close`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -531,6 +531,18 @@ describe('the user\'s own work goes on, and unprotects nothing', () => {
     assert.ok(queued(w).includes('f_icon'));
     assert.equal(changes(w, from).filter((s) => s.startsWith('delete ')).every((s) => s.startsWith('delete b_shadow_')), true);
     assert.deepEqual(guarded(w), outdated ? ['f_icon'] : []);
+  });
+
+  both('Clean up unused files (v1.7.3): the look and the press are refused, and nothing is written', async ({ outdated, flag }) => {
+    const look = JSON.stringify({ scannedAt: NOW - 2 * DAY, bytes: 7, ids: [LOOSE] });
+    for (const call of [(s) => s.findUnusedFiles(), (s) => s.deleteUnusedFiles(NOW - 2 * DAY)]) {
+      const { w, a } = await setup({ files: [LOOSE], after: { 'mp.cleanupCandidates': look } });
+      flag(a);
+      const r = await finish(call(a.store));
+      assert.deepEqual([r.status, r.reason], outdated ? ['refused', 'outdated'] : ['written', undefined]);
+      if (outdated) assert.deepEqual([w.read('mp.cleanupCandidates'), w.read('mp.pendingDeletes')], [look, null]);
+      assert.equal((await finish(a.store.cleanupInfo())).reason, outdated ? 'outdated' : null);
+    }
   });
 
   both('Delete a backup: deleted, its ids queued', async ({ outdated, flag }) => {
