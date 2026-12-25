@@ -442,3 +442,53 @@ describe('the v1.7.1 faults', () => {
     assert.equal((await request(srv, '/')).headers.etag, plain.headers.etag);
   });
 });
+
+// v1.7.2: `tombstone` retires a worker of a build that has its own sw.js, so it is told apart only on a site with one.
+describe('the tombstone fault', () => {
+  const WORKER = 'self.own = 1;\n';
+  let site;
+  let srv;
+  let prod;
+  before(async () => {
+    site = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fault-tomb-'));
+    fs.writeFileSync(path.join(site, 'index.html'), '<!doctype html><title>x</title>');
+    fs.writeFileSync(path.join(site, 'sw.js'), WORKER);
+    srv = await startServer({ dev: true, root: site });
+    prod = await startServer({ dev: false, root: site });
+  });
+  after(async () => {
+    await srv.stop();
+    await prod.stop();
+    fs.rmSync(site, { recursive: true, force: true });
+  });
+  const set = async (mode, on) => assert.equal((await post(srv, body(mode, on))).status, 204, mode);
+
+  test('on: /sw.js is the built-in tombstone byte for byte, as JavaScript; sw-404 wins over it; off gives the file again', async () => {
+    const file = await request(srv, '/sw.js');
+    assert.equal(file.text, WORKER);
+    try {
+      await set('tombstone', true);
+      for (const method of ['GET', 'HEAD']) {
+        const r = await request(srv, '/sw.js', { method });
+        assert.equal(r.status, 200, method);
+        assert.equal(r.headers['content-type'], file.headers['content-type'], method);
+        assert.equal(Number(r.headers['content-length']), Buffer.byteLength(TOMBSTONE_JS), method);
+        assert.notEqual(r.headers.etag, file.headers.etag, method);
+        if (method === 'GET') assert.deepEqual(r.body, Buffer.from(TOMBSTONE_JS, 'utf8'));
+      }
+      await set('sw-404', true);
+      assert.equal((await request(srv, '/sw.js')).status, 404, 'sw-404 wins');
+      await set('sw-404', false);
+      assert.equal((await request(srv, '/sw.js')).text, TOMBSTONE_JS);
+    } finally {
+      await set('sw-404', false);
+      await set('tombstone', false);
+    }
+    assert.equal((await request(srv, '/sw.js')).text, WORKER);
+  });
+
+  test('in production it is no route: the POST is refused and /sw.js stays the file', async () => {
+    assert.equal((await post(prod, body('tombstone', true))).status, 405);
+    assert.equal((await request(prod, '/sw.js')).text, WORKER);
+  });
+});
