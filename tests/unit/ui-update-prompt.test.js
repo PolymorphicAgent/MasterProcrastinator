@@ -739,7 +739,8 @@ describe('the safe path', () => {
       const dialog = s.openDialog();
       const seen = [];
       const insert = dialog.insertBefore.bind(dialog);
-      dialog.insertBefore = (node, ref) => { seen.push(node.textContent); insert(node, ref); };
+      // Sampled after the current task's microtasks: a text set in the same task, microtasks included, is not read out.
+      dialog.insertBefore = (node, ref) => { insert(node, ref); queueMicrotask(() => seen.push(node.textContent)); };
       s.prompt.taken();
       await settle();
       assert.deepEqual(seen, ['']);
