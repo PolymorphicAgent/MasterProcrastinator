@@ -1187,6 +1187,27 @@ describe('Stored files (v1.7.3)', () => {
     assert.equal(w.log.presses.length, 1, 'the press works once the Clear has ended');
   });
 
+  test('working: Clear completed is ignored while a confirmed press runs', async () => {
+    const { w, data, del } = await open({ info: info({ found: look(NOW - 48 * 3600 * 1000) }) });
+    w.w.views = [view({ id: 'a', index: 0 })];
+    w.emit('change');
+    await settle();
+    const checking = deferred();
+    w.gate.press = () => checking.promise;
+    w.setConfirm(true);
+    del().click();
+    await settle();
+    assert.equal(w.log.presses.length, 1, 'the press is held');
+    btn(data, 'Clear completed').click();
+    await settle();
+    assert.deepEqual(w.log.clears, []);
+    checking.resolve({ status: 'noop', kept: 0, gone: 0 });
+    await settle();
+    btn(data, 'Clear completed').click();
+    await settle();
+    assert.equal(w.log.clears.length, 1, 'Clear completed works once the press has ended');
+  });
+
   test('an older answer that comes late is dropped', async () => {
     const { w, data } = await open();
     const slow = deferred();
