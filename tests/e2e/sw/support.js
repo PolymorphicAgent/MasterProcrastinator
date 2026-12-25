@@ -1,9 +1,10 @@
 // Helpers of the app's service worker specs (v1.7.1: app.spec.js, app-update.spec.js; v1.7.2: retire.spec.js, watchdog.spec.js). Not a spec itself. The sites come from tests/helpers/deploy.js; a
-// worker is waited for by its state, never for a time.
+// worker is waited for by its state, never for a time. `outdatedOf`, `runToTick`, `logOps` and `seedDue` are copies of tests/e2e/app/updates.spec.js'.
 
 import { expect } from '@playwright/test';
+import { writeRef } from '../../helpers/deploy.js';
 import { REAL_URL } from '../../helpers/urls.js';
-import { storeIdle, waitBooted } from '../app/support.js';
+import { seedBackup, seedList, storeIdle, waitBooted } from '../app/support.js';
 
 /** One stored task. */
 export const item = (id, title, extra = {}) => ({ id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra });
@@ -161,3 +162,147 @@ export const logTab = (context) => context.addInitScript(() => {
   };
 });
 export const tabLog = (page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('__tabLog') ?? '[]'));
+
+/** What the tag v1.3, the rollback target, says it is. */
+export const V13 = Object.freeze({ version: '1.3.9', build: '97bfa05cfd375592' });
+
+/** A rollback: the fixture's server is restarted as the tag v1.3 itself, on the same port. `dest` is an empty folder for its files. */
+export async function rollBack(swServer, dest) {
+  const old = await writeRef(dest, 'cp2b');
+  await swServer.restart({ script: old.script });
+}
+
+/** main.js' PERIOD_MS (its module boots the page when imported, so it is not imported here). */
+export const PERIOD_MS = 20 * 60 * 1000;
+
+/** Run the page's fake clock past its next 20-minute tick (one only) and wait for the tick's check. */
+export async function runToTick(page) {
+  const before = await lastAt(page);
+  await page.clock.runFor(PERIOD_MS + 1_000);
+  await expect.poll(() => lastAt(page), 'the tick checked').toBeGreaterThan(before);
+  await storeIdle(page);
+}
+
+/** Every put, add and delete of this document's IndexedDB object stores from now on: `opsOf(page)` gives them. */
+export const logOps = (page) => page.evaluate(() => {
+  window.__ops = [];
+  for (const name of ['put', 'add', 'delete']) {
+    const original = IDBObjectStore.prototype[name];
+    IDBObjectStore.prototype[name] = function (...args) {
+      window.__ops.push(`${name} ${name === 'delete' ? args[0] : args[0]?.id}`);
+      return original.apply(this, args);
+    };
+  }
+});
+export const opsOf = (page) => page.evaluate(() => window.__ops);
+
+/**
+ * Seed `list` for work that falls due at the first tick: the page's clock starts at 23:50 today (so a `daily` is due at the tick, not at the load: the load's own
+ * backup is today's), `f_orphan01`, which nothing holds, is queued for deletion five minutes later, and yesterday's `daily` is there. Call it before the first
+ * navigation; it installs the page's clock. Resolves the day's start.
+ */
+export async function seedDue(page, list, { files = [] } = {}) {
+  const start = new Date();
+  start.setHours(23, 50, 0, 0);
+  await seedList(page, list, {
+    files: [...files, { id: 'f_orphan01', text: 'orphan' }],
+    local: { 'mp.pendingDeletes': JSON.stringify([{ id: 'f_orphan01', notBefore: start.getTime() + 5 * 60 * 1000 }]) },
+  });
+  await seedBackup(page, [{ kind: 'daily', createdAt: start.getTime() - 24 * 3600 * 1000, tasks: list }]);
+  await page.clock.install({ time: start });
+  return start;
+}
+
+/** How many saves of the page's store are waiting or running. */
+export const pendingSaves = (page) => page.evaluate(async () => (await (await import('/src/main.js')).boot).store.pending().save);
+
+/** Take the `mp.tasks` lock from `page`, as a slow tab would. Resolves once it is held, with the release. */
+export async function holdTasksLock(page) {
+  await page.evaluate(() => new Promise((held) => {
+    navigator.locks.request('mp.tasks', () => new Promise((release) => {
+      window.__release = release;
+      held();
+    }));
+  }));
+  return () => page.evaluate(() => window.__release());
+}
+
+/** Deliver the oldest held `complete` of inline-support.js' `holdComplete`, which stays on: the next put is held too. */
+export const releaseOnePut = (page) => page.evaluate(() => { window.__fake.held.shift()(); });
+
+/** The error of a sabotaged boot: the spec that uses `sabotageBoot` allows it. */
+export const SABOTAGE = 'the test sabotages this boot';
+
+/**
+ * Every document of the context whose tab has the switch (`sabotage(page, true)`, in its `sessionStorage`) throws as its module starts: main.js' first
+ * `querySelector`. The tab's other scripts run.
+ */
+export const sabotageBoot = (context) => context.addInitScript((message) => {
+  if (!location.protocol.startsWith('http') || sessionStorage.getItem('__sabotage') !== '1') return; // about:blank has no sessionStorage
+  const { querySelector } = Document.prototype;
+  Document.prototype.querySelector = function (selectors) {
+    if (String(selectors).includes('mp-mode')) throw new Error(message);
+    return querySelector.call(this, selectors);
+  };
+}, SABOTAGE);
+export const sabotage = (page, on) => page.evaluate((v) => {
+  if (v) sessionStorage.setItem('__sabotage', '1');
+  else sessionStorage.removeItem('__sabotage');
+}, on);
+
+/** Count the looks for a new `/sw.js` of each document that are over, however they ended: `updatesSettled(page)` gives the current one's. */
+export const countSettledUpdates = (context) => context.addInitScript(() => {
+  if (typeof ServiceWorkerRegistration !== 'function') return;
+  window.__settled = 0;
+  const { update } = ServiceWorkerRegistration.prototype;
+  ServiceWorkerRegistration.prototype.update = function (...args) {
+    const asked = update.apply(this, args);
+    asked.catch(() => {}).then(() => { window.__settled += 1; });
+    return asked;
+  };
+});
+export const updatesSettled = (page) => page.evaluate(() => window.__settled);
+
+/**
+ * Note, in every document of the context, the boot script's two moments: `window.__booted` once `mp-boot` was sent, `window.__retired` once the app was told
+ * of a retire. For a page whose `boot` has not resolved, which `outdatedOf` would wait for.
+ */
+export const watchBoot = (context) => context.addInitScript(() => {
+  if (!location.protocol.startsWith('http')) return; // a new tab's about:blank has no sessionStorage
+  window.addEventListener('mp-boot', () => { window.__booted = true; });
+  window.addEventListener('mp-retire', () => { window.__retired = true; });
+  const log = (...entry) => sessionStorage.setItem('__tabLog', JSON.stringify([...JSON.parse(sessionStorage.getItem('__tabLog') ?? '[]'), entry]));
+  log('document', '');
+  new MutationObserver(() => log('boot', document.documentElement.dataset.mpBoot)).observe(document, { attributes: true, subtree: true, attributeFilter: ['data-mp-boot'] });
+});
+
+/** The types of the messages this document's page got from a service worker, from now on: `messagesOf(page)`. */
+export const logMessages = (page) => page.evaluate(() => {
+  window.__messages = [];
+  navigator.serviceWorker.addEventListener('message', (e) => window.__messages.push(e.data?.type));
+});
+export const messagesOf = (page) => page.evaluate(() => window.__messages);
+
+/** Hold the page's next document at the server until `release()`: until then the old page stays. `requested` resolves when the browser asks. */
+export async function holdDocument(page) {
+  let asked;
+  let release;
+  const requested = new Promise((resolve) => { asked = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname === REAL_URL, async (route) => {
+    asked();
+    await held;
+    await route.continue();
+  });
+  return { requested, release };
+}
+
+/** Cut this one page off (Chromium, over CDP): its `navigator.onLine` is false and its requests fail. Resolves a function that reconnects it. */
+export async function cutOff(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const link = (offline) => cdp.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await cdp.send('Network.enable');
+  await link(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  return () => link(false);
+}
