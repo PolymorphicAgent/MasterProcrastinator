@@ -6,7 +6,8 @@
 // after `killSW` or after a retire; a policy that makes any URL; no update on `same` with another build waiting, or one with it alone; no 404 look; `gone`
 // retiring without the look at `/`; the caches deleted though `unregister()` rejected; served until the caches are gone, or not until; the own build marking;
 // a silent worker taken for the own build; `asked` ignored; `onTaken` twice; `ready()` not waiting for what runs; `waiting` without the server's build; a
-// failed install counted by the older waiting worker; the fetch done twice for one answer; each deadline.
+// failed install counted by the older waiting worker; the fetch done twice for one answer; each deadline. v1.7.2: registering after `different`; `gone()`
+// letting a callback through, a registration, an update or an answer other than 'plain', or forgetting the registration under a running `ready()`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -179,6 +180,7 @@ describe('off', () => {
   test('without the API: every method answers, nothing is called', async () => {
     const w = createWorker({ build: B0, container: undefined, onOutdated: assert.fail, onTaken: assert.fail });
     assert.ok(Object.isFrozen(w));
+    w.gone();
     w.start();
     await w.heard(same());
     assert.equal(w.served(), false);
@@ -190,7 +192,7 @@ describe('off', () => {
     test(`\`register()\` ${name}: asked once, then no more; a registration another tab made is still followed`, async () => {
       const w = world({ register });
       await w.worker.heard(same());
-      await w.worker.heard(different());
+      await w.worker.heard(same());
       assert.equal(w.registered.length, 1);
       assert.equal(w.worker.served(), false);
       assert.equal(await w.worker.ready(different()), 'plain');
@@ -226,19 +228,32 @@ describe('off', () => {
 });
 
 describe('registering', () => {
-  test('start() registers nothing; the first well-formed answer does, once, at scope / past every cache', async () => {
-    for (const last of [same(), different()]) {
-      const w = world();
-      await settle();
-      assert.equal(w.registered.length, 0);
-      await w.worker.heard(last);
-      assert.deepEqual(w.registered, [['/sw.js', { scope: '/', updateViaCache: 'none' }]]);
-      assert.equal(w.worker.served(), false, 'not before it is active');
-      w.reg.end();
-      assert.equal(w.worker.served(), true);
-      await w.worker.heard(same());
-      assert.equal(w.registered.length, 1);
-    }
+  // Changes on purpose in v1.7.2: only an answer with the page's own build registers.
+  test('start() registers nothing; the first answer with the page\'s own build does, once, at scope / past every cache', async () => {
+    const w = world();
+    await settle();
+    assert.equal(w.registered.length, 0);
+    await w.worker.heard(same());
+    assert.deepEqual(w.registered, [['/sw.js', { scope: '/', updateViaCache: 'none' }]]);
+    assert.equal(w.worker.served(), false, 'not before it is active');
+    w.reg.end();
+    assert.equal(w.worker.served(), true);
+    await w.worker.heard(same());
+    assert.equal(w.registered.length, 1);
+  });
+
+  test('never after `different`: another build\'s /sw.js may be the tombstone, which a register() would revive; a later `same` does', async () => {
+    const w = world();
+    // Not awaited: a page that did register would wait here for an install that never ends.
+    w.worker.heard(different());
+    await settle();
+    w.worker.heard(different(B2));
+    await settle();
+    assert.equal(w.registered.length, 0);
+    assert.deepEqual(w.asked, [], 'nothing is fetched either');
+    w.worker.heard(same());
+    await settle();
+    assert.equal(w.registered.length, 1);
   });
 
   test('never after `failed`, `offline`, a 404 or `killSW`, nor after a later answer without it', async () => {
@@ -714,6 +729,111 @@ describe('takeOver()', () => {
     v.reg.waiting.onSkip = () => v.reg.waiting.to('redundant');
     assert.equal(await v.worker.takeOver(), false);
     assert.equal(await world({ reg: servedReg() }).worker.takeOver(), false);
+  });
+});
+
+describe('gone(): the tombstone told the page (v1.7.2)', () => {
+  const activated = (build, asked) => ({ type: 'mp-activated', build, asked });
+  const later = () => {
+    let resolve;
+    const promise = new Promise((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+
+  test('before start(): nothing is followed, registered, asked or told, on any answer; served() false, ready() plain', async () => {
+    const w = world({ reg: servedReg({ waiting: waiting(B1) }), start: false });
+    w.worker.gone();
+    w.worker.start();
+    w.container.controller = active(B1);
+    w.container.fire('controllerchange');
+    w.say(activated(B1, false));
+    w.say(activated(B1, true));
+    await settle();
+    for (const last of [same(), different(), gone(), kill()]) await w.worker.heard(last);
+    assert.deepEqual(w.heard, { outdated: 0, taken: 0 });
+    assert.equal(w.worker.served(), false);
+    assert.equal(await w.worker.ready(different()), 'plain');
+    assert.deepEqual([w.reg.updates, w.asked, w.log, w.registered], [0, [], [], []]);
+  });
+
+  test('with no registration, `same` registers no more', async () => {
+    const w = world();
+    await settle();
+    w.worker.gone();
+    await w.worker.heard(same());
+    assert.equal(w.registered.length, 0);
+  });
+
+  test('after start(): a worker that installs and waits, and the channel, tell nobody', async () => {
+    const w = world({ reg: servedReg() });
+    await settle();
+    w.worker.gone();
+    w.reg.begin(new FakeWorker(B1));
+    w.reg.end();
+    w.say(activated(B1, false));
+    w.say(activated(B1, true));
+    await settle();
+    assert.deepEqual(w.heard, { outdated: 0, taken: 0 });
+    assert.equal(w.worker.served(), false);
+  });
+
+  test('a waiting worker whose question is still open marks nothing', async () => {
+    const w = world({ reg: servedReg({ waiting: waiting(B1, { silent: true }) }) });
+    await settle();
+    w.worker.gone();
+    mock.timers.tick(BUILD_MS);
+    await settle();
+    assert.equal(w.heard.outdated, 0);
+  });
+
+  test('a controllerchange whose question is still open, and a channel message whose look is, tell nobody', async () => {
+    const w = world({ reg: servedReg() });
+    await settle();
+    w.container.controller = active(B1, { silent: true });
+    w.container.fire('controllerchange');
+    const look = later();
+    w.container.getRegistration = () => look.promise;
+    w.say(activated(B1, false));
+    await settle();
+    w.worker.gone();
+    look.resolve(w.reg);
+    mock.timers.tick(BUILD_MS);
+    await settle();
+    assert.deepEqual(w.heard, { outdated: 0, taken: 0 });
+  });
+
+  test('during the look of an answer: no fetch and no update', async () => {
+    const w = world({ reg: servedReg() });
+    await settle();
+    const look = later();
+    w.container.getRegistration = () => look.promise;
+    const done = w.worker.heard(different());
+    await settle();
+    w.worker.gone();
+    look.resolve(w.reg);
+    await done;
+    assert.deepEqual([w.asked, w.reg.updates], [[], 0]);
+  });
+
+  test('a ready() in the middle of its steps ends as plain, not thrown, whatever it was about to say', async () => {
+    // The active worker's build is still being asked: the steps after it read the registration.
+    const open = world({ reg: new FakeRegistration({ active: active(B0, { silent: true }) }) });
+    await settle();
+    const asked = await result(open.worker.ready(different()));
+    assert.equal(asked.value, 'pending');
+    open.worker.gone();
+    mock.timers.tick(BUILD_MS);
+    await settle();
+    assert.equal(asked.value, 'plain');
+    // Without an answer of the server: the waiting worker's build is being asked, and it would be 'waiting'.
+    const none = world({ reg: servedReg({ waiting: waiting(B1, { silent: true }) }) });
+    await settle();
+    const got = await result(none.worker.ready(failed()));
+    assert.equal(got.value, 'pending');
+    none.worker.gone();
+    mock.timers.tick(BUILD_MS);
+    await settle();
+    assert.equal(got.value, 'plain');
   });
 });
 

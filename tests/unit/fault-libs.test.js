@@ -10,11 +10,12 @@ import { BEACON_FORMS } from '../../server/lib/swblock.mjs';
 import { TOMBSTONE_JS } from '../../server/lib/tombstone.mjs';
 
 describe('the mode table', () => {
-  // Changes on purpose in v1.7.1: four rows more, for the service worker's tests; only dummy-sw has a worker.
-  test('six rows: dummy-sw, whose worker only skips waiting and never claims, v1-missing (v1.3.9) and the four of v1.7.1, which have no worker', () => {
-    assert.deepEqual(FAULT_MODES.map((m) => m.name), ['dummy-sw', 'v1-missing', 'sw-404', 'precache-mixed', 'precache-fail', 'beacon']);
+  // Changes on purpose in v1.7.1: four rows more, for the service worker's tests; in v1.7.2: `tombstone` after dummy-sw. Only those two have a worker.
+  test('seven rows: dummy-sw, whose worker only skips waiting and never claims, tombstone (v1.7.2), v1-missing (v1.3.9) and the four of v1.7.1', () => {
+    assert.deepEqual(FAULT_MODES.map((m) => m.name), ['dummy-sw', 'tombstone', 'v1-missing', 'sw-404', 'precache-mixed', 'precache-fail', 'beacon']);
     assert.equal(FAULT_MODES[0].swScript, DUMMY_SW_JS);
-    for (const m of FAULT_MODES.slice(1)) assert.equal('swScript' in m, false, `${m.name} serves no worker at /sw.js`);
+    assert.equal(FAULT_MODES[1].swScript, TOMBSTONE_JS, 'the built-in one, byte for byte');
+    for (const m of FAULT_MODES.slice(2)) assert.equal('swScript' in m, false, `${m.name} serves no worker at /sw.js`);
     assert.match(DUMMY_SW_JS, /addEventListener\('install'/);
     assert.match(DUMMY_SW_JS, /skipWaiting\(\)/);
     assert.doesNotMatch(DUMMY_SW_JS.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'), /claim|fetch|activate/);
@@ -97,6 +98,18 @@ describe('createFaultState', () => {
     assert.equal(s.has('dummy-sw'), true);
     s.set('dummy-sw', true);
     assert.equal(s.swScript(), DUMMY_SW_JS);
+  });
+
+  test('tombstone serves the built-in tombstone; dummy-sw, which is before it in the table, wins over it', () => {
+    const s = createFaultState();
+    assert.equal(s.set('tombstone', true), true);
+    assert.equal(s.swScript(), TOMBSTONE_JS);
+    s.set('dummy-sw', true);
+    assert.equal(s.swScript(), DUMMY_SW_JS);
+    s.set('dummy-sw', false);
+    assert.equal(s.swScript(), TOMBSTONE_JS);
+    s.set('tombstone', false);
+    assert.equal(s.swScript(), null);
   });
 
   test('v1-missing is a switch of its own and never changes what /sw.js serves', () => {

@@ -240,14 +240,35 @@ describe('the README\'s phrases', () => {
     assert.ok(rollback.includes('To a checkpoint that has its own `sw.js`: a browser with a worker moves when Reload is pressed or all its tabs were closed, never by a refresh.'), 'a checkpoint with a worker');
     // Review W22-1: a target without sw.js moves the browser by itself (the built-in /sw.js).
     assert.ok(rollback.includes("**To a target without `sw.js`** (v1.3 and `eb736a3` among them) the server's built-in `/sw.js` retires installed workers, and that moves a browser by itself"), 'a target without one');
-    assert.ok(rollback.includes('Until v1.7.2 a visible tab is then navigated about 10 s later, even over an open dialog'));
-    assert.ok(rollback.includes('**save and close every other tab of the site before you deploy such a rollback**'));
     // Review O22-1: the kept page leaves for /v1/ before anything checks (e2e W8c).
     assert.ok(rollback.includes('**A browser with "Always open classic" on** goes to `/v1/` instead, which that host answers with a 404, and it keeps its worker: open `/?v2` there once, wait a few seconds, then open `/`. `--kill-sw` does not reach such a browser either'), 'always classic on the Oracle host');
     const back = section('Back to classic \\(rollback of the switch-over\\)').replace(/\s+/g, ' ');
     assert.ok(back.includes('`eb736a3` has no `sw.js`, so a browser with a service worker moves by itself'), 'the switch-over rollback');
     assert.ok(!back.includes('never by a refresh'));
     for (const row of ["| `check-host`'s `precache` fails:", "| `check-host --public`'s `edge-cache` fails", "| `check-container`'s `precache` fails |"]) assert.ok(flat.includes(row), row);
+  });
+
+  // v1.7.2 (brief item 7): a retired tab goes back by itself, so the advice to close tabs first is gone.
+  test('the rollback to a target without sw.js: what each kind of tab does, and what a page that did not start needs', () => {
+    const rollback = section('Rollback').replace(/\s+/g, ' ');
+    assert.ok(rollback.includes("**A page that didn't start asks nobody by itself: refresh it once, or press its Reload link.** It then reloads by itself, at once or after about 10 s; keep it in front meanwhile."), 'the page that did not start');
+    assert.ok(rollback.includes('A running tab with a worker goes back by itself at its next check, once its saves, imports, restores and exports are done and its open dialogs are closed.'), 'the running tab');
+    assert.ok(rollback.includes('A tab that no worker controls yet (its first visit since the worker came) offers Reload at that check, as above.'), 'the first-visit tab');
+    assert.ok(rollback.includes("A tab that shows 'An older tab replaced your tasks' offers the new version and waits for Reload; an offline one waits too, and says why. A suspended tab moves when it wakes. `/v1/` tabs are left alone."), 'the tabs that wait');
+    assert.ok(rollback.includes('For these targets nothing has to be closed first; the Oracle host below is different.'));
+    assert.ok(rollback.includes('Read this section before the checkout, or on `main`: the older commit has its own, older README.'));
+    assert.ok(rollback.includes("From v1.7.2 a page that doesn't start also takes the next build by itself, but rollback stays the documented and tested way."));
+    for (const gone of ['Until v1.7.2', 'save and close every other tab', 'close its open dialogs']) assert.ok(!README.replace(/\s+/g, ' ').includes(gone), `the old advice is gone: ${gone}`);
+    assert.ok(rollback.includes('closing every other tab first stays required'), 'the Oracle host keeps its advice');
+  });
+
+  test('a refresh takes a new build only for a page that did not start, said wherever "a refresh never" is', () => {
+    const worker = section('The service worker \\(v1\\.7\\.1\\)').replace(/\s+/g, ' ');
+    assert.ok(worker.includes("A refresh never does: it shows the kept build and offers Reload. Only a page that didn't start takes the new build by itself, after a refresh."));
+    const rollback = section('Rollback').replace(/\s+/g, ' ');
+    assert.ok(rollback.includes("never by a refresh. Only a page that didn't start takes the new build by itself, after a refresh."));
+    const back = section('Back to classic \\(rollback of the switch-over\\)').replace(/\s+/g, ' ');
+    assert.ok(back.includes("a running tab goes back once its saves are done and its dialogs are closed, a tab on its first visit since the worker came offers Reload, and a page that didn't start needs one refresh. Nothing has to be closed first."), 'the switch-over rollback, in short');
   });
 
   test('the healthy-after claim names both engine cases and the compose file\'s own interval and start period (FX-6)', () => {

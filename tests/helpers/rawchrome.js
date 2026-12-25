@@ -10,6 +10,7 @@
 //   const ctx = await raw.newContext();
 //   const g = createGuard({ origin: url });                  // console errors, page errors, requests and CSP violations count
 //   const a = await ctx.newPage(`${url}/tests/harness/sw-page.html?id=A`, { guard: g });   // resolves once it has loaded
+//   (newPage also takes `initScript`, a source that runs in every document of the tab before the page's own scripts)
 //   await a.evaluate('window.__sw.register("/sw.js")');      // an expression; promises are awaited; the value comes back by value
 //   const b = await ctx.newPage(...);                        // a new tab in front: `a` is hidden now
 //   await a.freeze();  await a.resume();                     // Page.setWebLifecycleState (a frozen page can't answer evaluate)
@@ -227,13 +228,17 @@ export async function launchRawChrome({ channel = 'chromium' } = {}) {
           });
           await conn.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'service_worker', exclude: false }, { exclude: true }] });
         },
-        /** Open a page in a new tab in front; resolves when it has loaded. A new tab hides the one before it. `guard` is fed from the start. */
-        async newPage(url, { guard } = {}) {
+        /**
+         * Open a page in a new tab in front; resolves when it has loaded. A new tab hides the one before it. `guard` is fed from the start.
+         * `initScript` (source text) runs in every document of the tab before the page's scripts, a reload's too.
+         */
+        async newPage(url, { guard, initScript } = {}) {
           const { targetId } = await conn.send('Target.createTarget', { url: 'about:blank', browserContextId });
           const { sessionId } = await conn.send('Target.attachToTarget', { targetId, flatten: true });
           const page = makePage(conn, sessionId, targetId);
           await Promise.all([conn.send('Page.enable', {}, sessionId), conn.send('Runtime.enable', {}, sessionId), conn.send('Log.enable', {}, sessionId), conn.send('Network.enable', {}, sessionId)]);
           await conn.send('Page.addScriptToEvaluateOnNewDocument', { source: VIOLATION_REPORTER_SOURCE }, sessionId);
+          if (initScript) await conn.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript }, sessionId);
           if (guard) attachGuard(page, guard);
           await page.navigate(url);
           return page;

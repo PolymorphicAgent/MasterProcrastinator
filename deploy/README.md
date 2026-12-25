@@ -212,7 +212,8 @@ From v1.7.1 the app registers `/sw.js`, which keeps one whole, checked copy of t
 opens without a connection. The copy holds only shipped files, never a task.
 
 - **After a deploy** a browser that has the worker downloads the new build in the background and takes it when **Reload** is
-  pressed, or when every tab of the site was closed. A refresh never does: it shows the kept build and offers Reload.
+  pressed, or when every tab of the site was closed. A refresh never does: it shows the kept build and offers Reload. Only a
+  page that didn't start takes the new build by itself, after a refresh.
 - **`--kill-sw` switches the worker off for everyone.** `npm run stamp -- <X.Y.Z> --kill-sw` adds `"killSW": true` to
   `version.json`: at its next check every running page removes its worker and the kept copy, and registers none while the line
   is there. The next stamp without the flag takes the line out, and browsers register again. Use it when the worker itself is
@@ -226,19 +227,26 @@ opens without a connection. The copy holds only shipped files, never a task.
 
 ## Rollback
 
-A release that fails to boot is rolled back, not fixed forward. There are two rollbacks.
+A release that fails to boot is rolled back, not fixed forward. There are two rollbacks. From v1.7.2 a page that doesn't start
+also takes the next build by itself, but rollback stays the documented and tested way.
 
 **To the previous checkpoint's commit, on the homelab** (the usual one): `git checkout <that commit>` and redeploy as in
 the next section. It serves the same origin, and every release reads and writes the data of the next one without loss.
 Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes), because these targets serve a
 `version.json`; older tabs move on their next load. To a checkpoint that has its own `sw.js`: a browser with a worker moves
-when Reload is pressed or all its tabs were closed, never by a refresh.
+when Reload is pressed or all its tabs were closed, never by a refresh. Only a page that didn't start takes the new build by
+itself, after a refresh.
 
 **To a target without `sw.js`** (v1.3 and `eb736a3` among them) the server's built-in `/sw.js` retires installed workers, and
 that moves a browser by itself, with nobody pressing anything: at the running app's next check, or after a refresh or two.
-Until v1.7.2 a visible tab is then navigated about 10 s later, even over an open dialog, and what was typed in it is lost. So
-**save and close every other tab of the site before you deploy such a rollback**, and close its open dialogs in the one tab you
-keep.
+Read this section before the checkout, or on `main`: the older commit has its own, older README.
+
+A running tab with a worker goes back by itself at its next check, once its saves, imports, restores and exports are done and
+its open dialogs are closed. A tab that no worker controls yet (its first visit since the worker came) offers Reload at that
+check, as above. **A page that didn't start asks nobody by itself: refresh it once, or press its Reload link.** It then reloads
+by itself, at once or after about 10 s; keep it in front meanwhile. A tab that shows 'An older tab replaced your tasks' offers
+the new version and waits for Reload; an offline one waits too, and says why. A suspended tab moves when it wakes. `/v1/` tabs
+are left alone. For these targets nothing has to be closed first; the Oracle host below is different.
 
 **Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of
 the site first. That host has no `version.json`, so no open tab learns of the rollback or stops its background work:
@@ -277,8 +285,9 @@ in that run). Then Purge Everything in Cloudflare as a precaution, so that nothi
 - **What comes back.** Classic 1.1 is at `/` again and the preview is at `/next.html` again. `/v1/` is still classic's copy,
   byte for byte the root. Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes),
   because these targets serve a `version.json`; older tabs move on their next load. `eb736a3` has no `sw.js`, so a browser
-  with a service worker moves by itself, as above ("To a target without `sw.js`"): save and close every other tab of the site
-  first.
+  with a service worker moves by itself, as above ("To a target without `sw.js`"): a running tab goes back once its saves are
+  done and its dialogs are closed, a tab on its first visit since the worker came offers Reload, and a page that didn't start
+  needs one refresh. Nothing has to be closed first.
 - **Data.** The new app's data is read and edited by classic 1.1 without loss (tested: classic 1.1 boots over data the new app
   wrote, renders it and edits it). Backups the new app took (the `pre2` backup and the prerelease ones) stay in IndexedDB, in the
   `files` store, and classic never lists them.

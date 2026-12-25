@@ -853,8 +853,9 @@ firefox and webkit). Every test there is `@timing` and each file calls `test.use
   fixture outside `tests/e2e/sw/` stays uncontrolled (`tests/e2e/infra/sw-fixture.spec.js`).
 - `rawchrome.js` drives pages over a plain DevTools connection, because Playwright's focus emulation keeps its pages `visible`
   and makes CDP freezing a no-op (the frozen and hidden cases need a real one): `launchRawChrome()`, `newContext()`,
-  `newPage(url, { guard })` and a page's `evaluate`, `freeze`, `resume`, `reload` and `navigate`. Its pages are fed to a
-  `createGuard` instance by hand. `within(ms, label, promise)` rejects with a message that names the stalled step (it wraps
+  `newPage(url, { guard, initScript })` and a page's `evaluate`, `freeze`, `resume`, `reload` and `navigate`. Its pages are fed to a
+  `createGuard` instance by hand. `initScript` is a source text that runs in every document of the tab before the page's own scripts
+  (a raw page has no `context.addInitScript`). `within(ms, label, promise)` rejects with a message that names the stalled step (it wraps
   `browser.close`, 20 s, and the helpers' fetches and socket opens, so a stalled start fails fast), and the context's
   `watchWorkers(guard)` (call it before the page that registers a worker) attaches the context's service workers and feeds
   their console errors, exceptions and requests to the guard. Chromium only.
@@ -882,6 +883,10 @@ with the committed tree**. A test that needs a good list, another build or a roo
 - `stampedRepo(dest, { version, killSW })` → `{ root, script }`: what `check-host` takes as `--repo` and can serve
   (`copyServer(dest)`, the first file under each private directory and the stamped texts). `killSW` defaults to the checkout's own
   `version.json`, so the copy still agrees with a `--dev` server on a tree stamped with `--kill-sw`.
+- `await writeRef(dest, 'cp2b')` → `{ root, hash, script }` (v1.7.2): the tree of the tag `v1.3` (a name of
+  `server/lib/gitref.mjs`' `REF_MAP`) as files, through `createRefStore`; nothing of it is run or rewritten. Then
+  `swServer.restart({ script })` serves that older deploy on the test's own port: a real rollback, with v1.3's own server and its
+  built-in tombstone. A clone without the tag throws a sentence that names it (`git fetch --tags`).
 - `swProdSteps({ context, page, version, build, stop, killSW })` (`sw-prod.js`): the production case of `test:sw-prod` and of W2;
   with `killSW` it checks the switched-off case instead (W2k).
 
