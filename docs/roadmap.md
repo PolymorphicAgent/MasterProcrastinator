@@ -2936,8 +2936,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
       reload, without closing the tab, and a page that boots normally never reloads.
     - In the desktop project: with an init script that runs `delete Navigator.prototype.serviceWorker`, the page boots
       and the always-classic redirect still works, with a clean console.
-- [ ] **v1.7.3 — Storage tools** ★ (D4, B8) 🚩 CP-3a
-  - **Status (2026-12-25 10:25 UTC):** v1.7.2 merged (`df6cfb2`); planning v1.7.3 (maps, brief, three review lenses), then the build on `v1.7.3-storage`; CP-3a after it.
+- [x] **v1.7.3 — Storage tools** ★ (D4, B8) 🚩 CP-3a
   - **"Clean up unused files"** works in two phases:
     1. A scan records the candidates with a timestamp in `mp.cleanupCandidates` and shows their count and size.
        Candidates are files that no holder references; files written by v2 count only once they are older than 48 hours.
@@ -3610,7 +3609,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B5 | No-WebGL / CDN-offline crashes | v1.1.1, v1.3.4 |
 | B6 | Raw HTML in descriptions | v1.1.3, v1.2.0 |
 | B7 | Unused autosave setting | v1.1.4 (classic checkbox removed), v1.3.8 (Include attachments in exports, D6) |
-| B8 | Orphaned blobs | v1.1.3, v1.2.2, v1.7.3 |
+| B8 | Orphaned blobs | v1.1.3, v1.2.2, v1.7.3 (the manual cleanup of old leftovers: done) |
 | B9 | Attachment removal applies on Cancel; no icon removal | v1.1.4 (classic attachments), v1.3.7 (D2) |
 | B10 | Double save; Enter saves with Cancel focused | v1.1.2, v1.1.4, v1.3.7 |
 | B11 | Settings Enter / reset / About close the dialog | v1.1.4, v1.3.3 |
