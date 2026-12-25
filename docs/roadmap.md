@@ -2748,8 +2748,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
   - `manifest.webmanifest` with icons made from the logo. Without a worker it changes nothing at run time.
   - **Smaller images (S6):** the 697 KB logo becomes 140 / 280 px versions, and the 206 KB favicon a small set.
   - The manifest and the icons join the allowlist, the Dockerfile and `.dockerignore` in one commit (v1.1.5).
-- [ ] **v1.7.1 — Service worker** ★ (S2)
-  - **Status (2026-12-24 19:19 UTC):** planning (three maps, the Opus brief, three Opus lenses, revise).
+- [x] **v1.7.1 — Service worker** ★ (S2)
   - **`sw.js`**, registered through the `mp-sw` Trusted Types policy with `updateViaCache: 'none'`:
     - **Atomic precache.** The whole app (HTML, modules, styles, vendor, images) is precached into a cache named after
       the version and build hash (`npm run stamp`). Install fetches every file with `?b=<build>` and
@@ -2780,6 +2779,9 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
         restore or export in progress holds the reload until it finishes or fails, and the toast says so.
       - **The toast rule:** a toast with an action or an error toast holds the reload until it is gone, at most 30 s in
         all.
+      - **The notice rule:** a tab nobody pressed in does not reload over an undismissed "An older tab replaced your
+        tasks" notice; it shows the ordinary prompt. While only a dialog or a toast holds a reload, the text is "Update
+        ready".
       - A tab with an open dialog shows "Update ready — reloads when you close this" instead, and reloads then (after `idle()`).
         A dialog already there at the press of Reload (Settings) doesn't count until it is used.
       - Old caches are removed on activate, except while a newer worker is installing or waiting (the next activation
@@ -3488,7 +3490,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
-| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 |
+| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 (a waiting worker marks the tab and Reload takes it, in every open tab: done) |
 | O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
@@ -3547,7 +3549,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | S1 | Persistent storage + usage readout | v1.2.5, v1.3.8 |
-| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest: done), v1.7.1, v1.7.2 (retire, watchdog) |
+| S2 | Vendored libraries, offline PWA | v1.1.1, v1.7.0 (manifest: done), v1.7.1 (the service worker: done), v1.7.2 (retire, watchdog) |
 | S3 | Undo toasts | v1.2.4 (undo), v1.3.2 (toasts) |
 | S4 | `completedAt`, "overdue N days" | v1.1.2 (classic stamps), v1.2.1, v1.4.1 |
 | S5 | Dated exports, merge import | v1.2.5, v1.3.8 |
