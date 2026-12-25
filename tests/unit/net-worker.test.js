@@ -602,6 +602,15 @@ describe('ready()', () => {
     assert.equal(await press(down, different(B2)), 'failed');
   });
 
+  // The ordinary way a page comes to hold a withdrawn build: its own earlier fetch brought it.
+  test("a build this page's earlier fetch brought is withdrawn and the next does not come: failed, not the old one", async () => {
+    const w = world({ reg: servedReg() });
+    w.reg.onUpdate = brings(B1);
+    assert.equal(await press(w, different(B1)), 'waiting');
+    w.reg.onUpdate = () => { throw new TypeError('network'); };
+    assert.equal(await press(w, different(B2)), 'failed');
+  });
+
   test('a waiting worker the fetch brought or confirmed counts though its build is another than version.json\'s', async () => {
     const w = world({ reg: servedReg() });
     w.reg.onUpdate = brings(B2);
