@@ -7,12 +7,15 @@
 //   worker.ready(last)   for a press of Reload, right after a check: resolves 'plain', 'waiting' or 'failed'
 //   worker.takeOver()    after 'waiting': resolves true once that worker is active, false after TAKE_MS
 //   worker.served()      whether the next load comes from a worker's kept build
+//   worker.gone()        the tombstone told this page its worker is retired (`mp-retire`, v1.7.2): the page has none, registers none and calls neither
+//                        callback again; `served()` is false and `ready()` 'plain'
 //
 // Without the API, or where `register()` rejects or gives undefined (a browser or a test that blocks it), this page has no worker: nothing throws and
 // nothing is logged.
 //
 // Registered only after the page's first well-formed answer without `killSW`: registered at once, a page would undo `killSW` at every load. A page already
-// served needs no registering.
+// served needs no registering. And only when that answer's build is the page's own (v1.7.2): another build's `/sw.js` may be the server's tombstone, which a
+// `register()` brings back to life, and the reload that is due anyway registers.
 //
 // The server's build is fetched whenever the newest worker (the waiting one, else the active one) is of another one, on `same` too: a withdrawn build that
 // waits is then replaced by the server's. The browser compares `/sw.js` with the newest worker, so nothing else would replace it.
@@ -111,6 +114,7 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
       ready: async () => 'plain',
       takeOver: async () => false,
       served: () => false,
+      gone() {},
     });
   }
 
@@ -120,6 +124,8 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
   /** This page registers no more: the browser refused, or an answer said `killSW`. */
   let barred = false;
   let taken = false;
+  /** `gone()` was called. */
+  let dropped = false;
   /** The worker the last fetch brought, and the answer that fetch was for. */
   let brought = null;
   let fetchedFor = null;
@@ -286,12 +292,13 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
     }
     if (retired) return;
     await look();
+    if (retired) return; // gone() came during the look
     if (last.build === null) {
       if (last.gone && reg !== null) await lookAtHost();
       return;
     }
     if (reg === null) {
-      await register();
+      if (last.build === build) await register(); // another build's /sw.js may be the tombstone
       return;
     }
     const w = newest();
@@ -319,7 +326,11 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
     return 'waiting';
   }
 
-  const ready = (last) => inTurn(() => answerFor(last));
+  /** A `gone()` while this waited for a worker leaves nothing to take over. */
+  const ready = (last) => inTurn(async () => {
+    const row = await answerFor(last);
+    return dropped ? 'plain' : row;
+  });
 
   async function answerFor(last) {
     target = null;
@@ -351,7 +362,7 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
   }
 
   function take() {
-    if (taken) return;
+    if (taken || dropped) return;
     taken = true;
     onTaken();
   }
@@ -366,7 +377,7 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
     const data = e.data;
     if (data === null || typeof data !== 'object' || data.type !== 'mp-activated') return;
     await look(); // another tab may have registered it
-    if (data.build === build) return;
+    if (dropped || data.build === build) return;
     if (data.asked === true) take();
     else onOutdated();
   }
@@ -377,5 +388,11 @@ export function createWorker({ build, container = globalThis.navigator?.serviceW
     look();
   }
 
-  return Object.freeze({ start, heard, ready, takeOver, served });
+  /** `reg` stays as it is: a `ready()` in the middle of its steps still reads it. */
+  function gone() {
+    dropped = true;
+    retired = true; // no register(), update() or look after this
+  }
+
+  return Object.freeze({ start, heard, ready, takeOver, served, gone });
 }
