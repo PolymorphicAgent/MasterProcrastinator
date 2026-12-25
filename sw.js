@@ -6,8 +6,8 @@
 'use strict';
 
 // <mp-precache>
-var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-62cef0a059e9f51e","files":[
-{"url":"ABOUT.md","sha256":"149b540763a32f98dd72c05b87a3ef46dd1e9b7f80df3ffe00edd3e461be5d76"},
+var PRECACHE = {"version":"1.7.3","build":"67697c6ac5dbd632","cache":"mp-1.7.3-67697c6ac5dbd632","files":[
+{"url":"ABOUT.md","sha256":"ed988c3a38591cf11382e52402b0ccb2a9d4bc6fe629e1938aee5945704fc90e"},
 {"url":"img/apple-touch-icon.png","sha256":"5af4ed3a7e4b1dcfe0052fed2d7032d08cfadbd7f8f5f4227640b72467a972de"},
 {"url":"img/circle.png","sha256":"ef9bdd3ad7c662a25f61bcaf794a412546b9ff063a4a326b79540daefd37dafd"},
 {"url":"img/discord.svg","sha256":"4a41f8ece214084a24d739160d4986eee02aca6159ce1db46339599b7c198310"},
@@ -27,7 +27,8 @@ var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-6
 {"url":"src/core/backups.js","sha256":"0c99c3ddf5801eed47107bcc5dde3c82cc3d009c78d1589e1ae11e676f781ba2"},
 {"url":"src/core/blobs.js","sha256":"3d4a8483622cba824d31998936324d6f74f8e564a1b9753add1871014c6ed0a8"},
 {"url":"src/core/bus.js","sha256":"796569f2ee97ff5e3e5e77c2e4f33b9e43da1144b6dfc2ea4b5c0aab6897b8ee"},
-{"url":"src/core/db.js","sha256":"b71f65212227e31f830881a2996d930830864787cd20907c930170d3ebe471de"},
+{"url":"src/core/cleanup.js","sha256":"ebdd0320b482fbc3656557593fbdd331cebce8bfc451d63ca225341bf3a23cb3"},
+{"url":"src/core/db.js","sha256":"ae3a9871b1c48d1e41bb737780ef4ee42dc17e37b7138ad250d8c9ef77c705b1"},
 {"url":"src/core/ids.js","sha256":"5c8dec79c89f323b1ef02492070591ecb08686776dbd5adb8c93f7212ee2541c"},
 {"url":"src/core/inline.js","sha256":"817d333437cd24b9d6814f4431faf34ca87027d23b48c161bbc8c97d7fc799dc"},
 {"url":"src/core/io.js","sha256":"d9fb3a92457d576460925b2968602be46972cb39d3d862432886ebbd6618bbec"},
@@ -35,11 +36,11 @@ var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-6
 {"url":"src/core/migrate.js","sha256":"cb3e88ecbd61abac4f063abdab87f7718f077cd703e364a7e2370527c08c1c08"},
 {"url":"src/core/preview.js","sha256":"69985a9e9c262833d208d637e080f765748bc5d704512639dde00dd4d3660734"},
 {"url":"src/core/previewcopy.js","sha256":"4fb9c16944d662bc99b357e764bc60c5df714f2c12ad65db00de114670db7209"},
-{"url":"src/core/refs.js","sha256":"b7a2caff7e7c0f43103696d4873f6962a408ba5403183f68575bdf98ea300fa9"},
-{"url":"src/core/schema.js","sha256":"0776fb3ed8a406e0a7428af5567e0eb5e97b21fc9d6ed297656748d0ac69c7c9"},
+{"url":"src/core/refs.js","sha256":"55517675258a7ec23594f137f10897f4045026bbdabdf371c22795ecca6e81c2"},
+{"url":"src/core/schema.js","sha256":"7d948faba000b1fb4c3dfbfb64e688ab6c85b41fd5e1878a1db706621836984e"},
 {"url":"src/core/semver.js","sha256":"16223c7399071b19c1dc3da8976ea96955b5fb995bbc7b1e84aea41ff6599809"},
 {"url":"src/core/storage.js","sha256":"e2a9a7105af6dbb484f351edbd28e8adb72092a7b35b78f28a5c30b910945599"},
-{"url":"src/core/store.js","sha256":"2ee83435b4cda82150587e1894659d3b2e78751f6321e7e8bfcd997192f6783b"},
+{"url":"src/core/store.js","sha256":"532636d82cc55c433d192c991a244a8d912241cf3b991909c3bd2c9d82122671"},
 {"url":"src/core/tasksave.js","sha256":"e1c9329cee28c704beeff99f684c01af6c594e9201319ed77370bd697b5aa8a2"},
 {"url":"src/core/themeschema.js","sha256":"2fc3d3e926e1f034f85bf1fe0e51eac58afa9198369713aeeeb51b8c2f2f8e92"},
 {"url":"src/core/tiles.js","sha256":"452f15adc7f44f1e9a8e33adfd4dc158dfae2df23b5e54b0d866c2bb757f4020"},
@@ -63,7 +64,7 @@ var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-6
 {"url":"src/ui/calendar/month.js","sha256":"a19e96ffd6f933338f8f14e737e7f26b56863edf9962d0c695a8d64219321876"},
 {"url":"src/ui/calendar/week.js","sha256":"c845666147208104a2f90829b8f4d02395d7e5f9ccb851447cdd542831a37b1e"},
 {"url":"src/ui/card.js","sha256":"787bb30a1e15a2660584ecb88185ae7193dee5d55a16534d907193d38a158f05"},
-{"url":"src/ui/data-model.js","sha256":"f8887ef73d8cbbaceb70e1375c674feac24cc2f02625afa7de4966f9bbe1704d"},
+{"url":"src/ui/data-model.js","sha256":"15baf32456a8ca1e7bb7e69fdd02fa0d44f256e34fc588ef2d1fab066f58492e"},
 {"url":"src/ui/dialog-date.js","sha256":"68847682c2b87772e1bc16ef38b83b8e54d468b88fb5e8b197c8e23d55e5e717"},
 {"url":"src/ui/dialog-task.js","sha256":"10e699add664a37c2f61b52afea8d4191388a292cc98e9c409e4b1d57f7175d7"},
 {"url":"src/ui/dialogs.js","sha256":"90c76264c69301e3ac735c31b32b41f63da9d4e66f0c4e03ec9d4024a0b41e73"},
@@ -91,7 +92,7 @@ var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-6
 {"url":"src/ui/select.js","sha256":"dbb1ecae18f0554858c77797f7e3493b3d5d0e63479c6fc15afc864d4fda5c9f"},
 {"url":"src/ui/settings/about.js","sha256":"b448d78d439cacadd47cd09d717b8faf11cbbd0a6c600ca56ac9333d1fef60d5"},
 {"url":"src/ui/settings/appearance.js","sha256":"8b5ed8e89defa575cbe90ade7d5e715d7006d03afe5ba5b30fc00bcad03d6966"},
-{"url":"src/ui/settings/data.js","sha256":"ee050f56c32b91cf9f12d340558ca693ad6ca83ea3841e0734fb1b1f759011d8"},
+{"url":"src/ui/settings/data.js","sha256":"cdcbd18a1e5160e1222fe9a9a478cd430d065e39e6a5204b7af8f58744e06989"},
 {"url":"src/ui/settings/dialog.js","sha256":"b70801bdb0088797f696f30d8ee6786533f2c3825a6bf325019066a17612e956"},
 {"url":"src/ui/settings/particles.js","sha256":"bf70cfe01948be9e8e23211f5f1e82b0e681c7dbf5df147ccd0fdfd750be22a8"},
 {"url":"src/ui/settings/shadow-picker.js","sha256":"d74998ed5b5b828b58f75b8c96de4b0c385084215f3837df025e6eb70906d27d"},
@@ -107,7 +108,7 @@ var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-6
 {"url":"src/ui/toolbar.js","sha256":"247b59d761bc266253d825f0256fd9c78b6986e382046e71f5c6871663f63cbc"},
 {"url":"src/ui/update-prompt.js","sha256":"1fc2d36e964bf53fb1ac6c30174e397f6ba686f4f2b66527dea452ddfe54cf36"},
 {"url":"src/ui/view.js","sha256":"763a9a4ad535e3b32231250d76e5d0f113582749d6683372da83a3bcfd1ff3bb"},
-{"url":"src/version.js","sha256":"3d282ba479831e47ffcc3cddb9cbbede48657ae66b47eac480308c5575b38c7a"},
+{"url":"src/version.js","sha256":"0b61b1f38887dfb51c60cca7b30492c86955533b1eee05e039205040f9a1d66b"},
 {"url":"styles/base.css","sha256":"bae6a57913d7e49cb448757316e2eb2d298e451f6c7649ce1e72566e7b68b307"},
 {"url":"styles/calendar.css","sha256":"5703b420366a4a8dd6578118c07d3fddd45bcacf2bbccb267761ec2d830ca700"},
 {"url":"styles/data.css","sha256":"c6867285ea509468710b331dbc3fd4bbcfb61f81400af2b1b98c18d28e426dd1"},
@@ -158,7 +159,7 @@ var PRECACHE = {"version":"1.7.2","build":"62cef0a059e9f51e","cache":"mp-1.7.2-6
 {"url":"version-readmes/1.4.md","sha256":"777a9cccf7f5b9fe35bf0b3c520efb2b99928f5da9ae1a51c9f89ffc0e46e9fa"},
 {"url":"version-readmes/1.5.md","sha256":"18b7d0816c7707ddb424865bde8c8e7573b3ade31950c6aeda526c3874b9bd66"},
 {"url":"version-readmes/1.6.md","sha256":"144080b1183a66bec68d88a2198df9539627082a506cb6f7ae8798dc84ffb51e"},
-{"url":"version-readmes/1.7.md","sha256":"38fd1ad7652866d46aa271d58f83c5161644d2c8e1dbbe452a862259e8ef8fb8"},
+{"url":"version-readmes/1.7.md","sha256":"500aa9a0fe3d5445b4c1bef4eefa681e5643bb800fd81695b1e59a2cdf7a2128"},
 {"url":"version-readmes/2.0.md","sha256":"cee3a0a3b01eb609e467b1bcc06c7ef2b64ca183323c868bf65645fe82ab07eb"}
 ]};
 // </mp-precache>
