@@ -2927,7 +2927,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     - In the desktop project: with an init script that runs `delete Navigator.prototype.serviceWorker`, the page boots
       and the always-classic redirect still works, with a clean console.
 - [ ] **v1.7.3 — Storage tools** ★ (D4, B8) 🚩 CP-3a
-  - **Status (2026-12-25 11:32 UTC):** building on `v1.7.3-storage`: Parts 1 and 2 done (the unused-file rule and its two phases in the store; Settings › Data › Stored files); Part 3 running (the cleanup cases, the slow classic import race, the matrix scenes); then Integrate.
+  - **Status (2026-12-25 12:18 UTC):** built on `v1.7.3-storage` (Parts 1 to 3: the unused-file rule and its two phases, Settings › Data › Stored files, the cleanup cases with the slow classic import race, the new matrix scene); Integrate running (every suite, the matrix); then review.
   - **"Clean up unused files"** works in two phases:
     1. A scan records the candidates with a timestamp in `mp.cleanupCandidates` and shows their count and size.
        Candidates are files that no holder references; files written by v2 count only once they are older than 48 hours.
