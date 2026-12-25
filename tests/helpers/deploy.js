@@ -15,10 +15,15 @@
 //   stampedRepo(dest, { version, killSW })  -> { root, script }: what check-host takes as --repo and can serve: copyServer(dest),
 //     the first file under each private directory (the files its private-path probes name) and the stamped texts over them.
 //     killSW default: this checkout's own version.json, as --dev serves it, so the two agree on a tree stamped with --kill-sw
+//   await writeRef(dest, name, { cwd })  -> { root, hash, script }: the whole tree of an old commit (a name of gitref.mjs' REF_MAP,
+//     'cp2b' is the tag v1.3) as files in `dest`, through createRefStore (nothing of it is executed or rewritten). `script` is that
+//     tree's own server: swServer.restart({ script }) puts an older deploy on the test's port (v1.7.2). Throws, naming the tag,
+//     when this clone doesn't have it. `cwd` is the repository asked (default: this checkout).
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEV_ONLY, listSiteFiles } from '../../server/lib/allowlist.mjs';
+import { REF_MAP, createRefStore } from '../../server/lib/gitref.mjs';
 import { buildPrivateProbes, firstFileUnder } from '../../tools/check-host.mjs';
 import { readStamp, stampedFiles } from '../../tools/stamp.mjs';
 import { REPO_ROOT, copyServer } from './mpserver.js';
@@ -65,6 +70,23 @@ export async function deploy(swServer, dest, options = {}) {
   const site = writeSite(dest, options);
   await swServer.restart({ root: site.root });
   return site;
+}
+
+export async function writeRef(dest, name, { cwd = REPO_ROOT } = {}) {
+  fs.mkdirSync(dest, { recursive: true });
+  if (fs.readdirSync(dest).length > 0) throw new Error(`writeRef: ${dest} is not empty`);
+  const copy = await createRefStore(cwd).get(name);
+  if (copy === null) {
+    const { tag, commit } = REF_MAP[name] ?? {};
+    const what = tag ? `the tag ${tag} (git fetch --tags)` : commit ? `the commit ${commit}` : 'a name of REF_MAP';
+    throw new Error(`writeRef: no tree for "${name}": this clone needs ${what}`);
+  }
+  for (const [rel, bytes] of copy.files) {
+    const to = path.join(dest, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, bytes);
+  }
+  return { root: dest, hash: copy.hash, script: path.join(dest, 'server', 'mp-server.mjs') };
 }
 
 export function stampedRepo(dest, { version = repoVersion(), killSW = readStamp(REPO_ROOT).killSW === true } = {}) {

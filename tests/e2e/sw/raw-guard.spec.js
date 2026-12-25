@@ -11,7 +11,8 @@
 // host are what they would be in classic. The worker is a site file: /v1/js/app.js registered as a worker script of scope /v1/js/. It
 // uses the page's globals, so it throws a ReferenceError when a worker first runs it; no fault mode and no change to the tombstone
 // is needed. Mutations that fail here: attachGuard() made a no-op (both tests), an empty VIOLATION_REPORTER_SOURCE (the first),
-// watchWorkers() made a no-op (the second).
+// watchWorkers() made a no-op (the second). The first also shows that newPage's `initScript` runs before the page's own scripts
+// (v1.7.2): it fails with the option ignored, or its source run after the load.
 
 import { expect, test } from '../../helpers/swserver.js';
 import { createGuard, guard, PROBLEM_KINDS } from '../../helpers/guard.js';
@@ -29,7 +30,8 @@ test.describe('the guard feed of a raw page', () => {
     const raw = await launchRawChrome();
     try {
       const ctx = await raw.newContext();
-      const page = await ctx.newPage(`${swServer.url}/tests/harness/sw-page.html?id=guard`, { guard: g });
+      const page = await ctx.newPage(`${swServer.url}/tests/harness/sw-page.html?id=guard`, { guard: g, initScript: 'window.__early = typeof window.__sw' });
+      expect(await page.evaluate('[window.__early, typeof window.__sw]'), 'the initScript ran before the page made window.__sw').toEqual(['undefined', 'object']);
       expect(g.problems(), 'a quiet page is quiet').toEqual([]);
 
       await page.evaluate(`(() => {
