@@ -586,7 +586,7 @@ export async function processDueDeletes(held, env, options = {}) {
  * The keys as holders, read in one synchronous step in a fixed order, each read followed by its check: everything that stops a run but the
  * queue (v1.7.3: split out of `readStep`, so cleanup.js stops where the processor does). `seen` is the step before's (null for the first):
  * the list's string, verdict, references and computed seal, made again only when the string changed; the stored seal is read each time.
- * Throws when a read does. `{ stop: reason | null, seen }`, and with no stop also `{ protectedIds, tiles, settings, tilesRaw, settingsRaw }`.
+ * Throws when a read does. `{ stop: reason | null, seen }`, and with no stop also `{ protectedIds, tiles, settings }`.
  */
 export function readHolders(local, seen) {
   const stop = (reason) => ({ stop: reason, seen });
@@ -606,13 +606,11 @@ export function readHolders(local, seen) {
   }
   const protectedFiles = readProtected(local.get(KEYS.protectedFiles));
   if (!protectedFiles.ok) return stop('protected');
-  const tilesRaw = local.get(KEYS.tiles);
-  const tiles = tilesHolders(tilesRaw);
+  const tiles = tilesHolders(local.get(KEYS.tiles));
   if (!tiles.complete) return stop('tiles');
-  const settingsRaw = local.get(KEYS.settings);
-  const settings = settingsHolders(settingsRaw);
+  const settings = settingsHolders(local.get(KEYS.settings));
   if (!settings.complete) return stop('settings');
-  return { stop: null, seen, protectedIds: new Set(protectedFiles.ids), tiles, settings, tilesRaw, settingsRaw };
+  return { stop: null, seen, protectedIds: new Set(protectedFiles.ids), tiles, settings };
 }
 
 /**

@@ -111,6 +111,9 @@
 //             v1.4.4 adds src/ui/{tile-model,tiles}.js to both (and src/core/tiles.js to PREVIEW_FILES).
 //             v1.6.0 adds the theme editor's src/theme/{draft,library}.js and src/ui/settings/{theme-model,theme-editor,shadow-picker}.js to
 //             PREVIEW_FILES, and none of the five names `createObjectURL` (comment-stripped; a theme file is downloaded through download.js).
+//   cleanup   (v1.7.3) no file of src/ but src/core/cleanup.js has a `.set(` or `.remove(` call whose arguments name `cleanupCandidates`, or calls
+//             `.listFileIds(`; and cleanup.js (comment-stripped) names no `.delete(` (so not on a Set either), no `putFile` or `putBackup` and no lock
+//             call (`withTasksLock`, `locks.request`): it queues, and only refs.js' processor deletes. cleanup.js joins PREVIEW_FILES.
 //   task      (v1.3.7, brief "Changed, unit") the task dialog and its sequence make no URL and open no page: in src/ui/dialog-task.js, src/ui/task-model.js,
 //             src/ui/keyboard.js and src/core/tasksave.js (comment-stripped) no `createObjectURL`, `FileReader`, `readAsDataURL`, `new Blob(`, `window.open`,
 //             `.target =`, `location.assign`, `location.replace` or `location.href`, and no string or template literal that starts `blob:` or `data:`:
@@ -149,6 +152,7 @@ const ADAPTERS = 'src/core/adapters.js';
 const IDS = 'src/core/ids.js';
 const REFS = 'src/core/refs.js';
 const DB = 'src/core/db.js';
+const CLEANUP = 'src/core/cleanup.js';
 const STORE = 'src/core/store.js';
 const MIGRATE = 'src/core/migrate.js';
 const INLINE = 'src/core/inline.js';
@@ -642,6 +646,21 @@ function dynamicImports(sources) {
   return Object.entries(sources).filter(([, text]) => /\bimport\s*\(/.test(stripComments(text))).map(([file]) => ({ file }));
 }
 
+/** [{ file, text }] for every write of the cleanup's look and every listing of the file ids outside cleanup.js (v1.7.3). */
+function cleanupUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === CLEANUP) continue;
+    const code = stripComments(text);
+    for (const call of writeCalls(code)) if (/\bcleanupCandidates\b/.test(call.args)) found.push({ file, text: call.text + call.args });
+    for (const m of code.match(/\.\s*listFileIds\s*\(/g) ?? []) found.push({ file, text: m });
+  }
+  return found;
+}
+
+/** What cleanup.js may never name: a delete, a put of a record, a lock call. */
+const cleanupForbidden = (code) => stripComments(code).match(/\.\s*delete\s*\(|\bput(?:File|Backup)\b|\bwithTasksLock\b|\blocks\s*\.\s*request\b/g) ?? [];
+
 /** [{ file }] for every file but db.js and adapters.js with a `.batch(` call. */
 function batchCalls(sources) {
   return Object.entries(sources)
@@ -691,6 +710,8 @@ const PREVIEW_FILES = [
   'src/net/updates.js', 'src/ui/update-prompt.js',
   // v1.7.1: the page's side of the service worker
   'src/net/worker.js',
+  // v1.7.3: the cleanup of unused files
+  CLEANUP,
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1317,6 +1338,38 @@ describe('lifetime keys: only refs.js writes mp.pendingDeletes and mp.protectedF
     assert.deepEqual(plant("// local.set(KEYS.protectedFiles, '[]')\n/* local.remove(KEYS.pendingDeletes) */"), []);
     assert.deepEqual(plant('const raw = local.get(KEYS.protectedFiles); local.set(KEYS.tasks, raw);'), []);
     assert.deepEqual(plant('local.set(KEYS.protectedFiles, x);', REFS), []);
+  });
+});
+
+describe('cleanup: only cleanup.js writes mp.cleanupCandidates and lists the file ids, and it deletes nothing (v1.7.3)', () => {
+  test('no other file of src/ does either', () => {
+    assert.deepEqual(cleanupUses(readSources()), []);
+  });
+
+  test('cleanup.js itself writes, removes and lists (the rule is not vacuous), and names no delete, put or lock call', () => {
+    const code = stripComments(readSources()[CLEANUP]);
+    assert.match(code, /\.set\(KEYS\.cleanupCandidates\b/);
+    assert.match(code, /\.remove\(KEYS\.cleanupCandidates\)/);
+    assert.match(code, /\.listFileIds\(/);
+    assert.deepEqual(cleanupForbidden(code), []);
+    assert.ok(PREVIEW_FILES.includes(CLEANUP));
+  });
+
+  test('planted sources: each spelling of a write and a listing fails in store.js and in src/ui/; a comment, a read and cleanup.js pass', () => {
+    const plant = (text, file = STORE) => cleanupUses({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('local.set(KEYS.cleanupCandidates, x);'), [STORE]);
+    assert.deepEqual(plant("env.local.remove('mp.cleanupCandidates');"), [STORE]);
+    assert.deepEqual(plant('const ids = await files.listFileIds();', 'src/ui/settings/data.js'), ['src/ui/settings/data.js']);
+    assert.deepEqual(plant('// local.set(KEYS.cleanupCandidates, x); files.listFileIds()'), []);
+    assert.deepEqual(plant('local.get(KEYS.cleanupCandidates); local.set(KEYS.tasks, raw);'), []);
+    assert.deepEqual(plant('local.set(KEYS.cleanupCandidates, x); files.listFileIds();', CLEANUP), []);
+  });
+
+  test('planted sources: a delete, a put or a lock call in cleanup.js is found; a comment and the word delete are not', () => {
+    for (const text of ['await env.files.delete(id);', 'seen.delete(id);', 'files.putFile(r);', 'files.putBackup(r);', 'withTasksLock(fn, { local });', 'locks.request(NAME, fn);']) {
+      assert.equal(cleanupForbidden(text).length, 1, text);
+    }
+    assert.deepEqual(cleanupForbidden('// files.delete(id)\nconst deleted = queueFileDeletes(held, env, ids);'), []);
   });
 });
 
