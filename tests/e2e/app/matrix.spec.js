@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`): every preset in thirty-eight scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-eight PNGs per preset per project: 1140), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`): every preset in thirty-nine scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-nine PNGs per preset per project: 1170), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -34,14 +34,17 @@
 // What changes by design in v1.4.4 and is for Finalize's look review: every task and event dialog (the Color field takes a full row, with **+ Save current**; the Icon field has its own), `settings-general` (Default task color,
 // Default icon, the note under them and the new shortcuts line) and `bulk-color` (the saved colors under the swatches).
 //
-// The fourth (`... in the data scenes`, v1.3.8) has four, at `/`, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
+// The fourth (`... in the data scenes`, v1.3.8; `data-files` v1.7.3) has five, at `/`, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
 // of its own but the `shadow` copy, dated by the fixed clock): `data-top` (the same seed as `data-tab`, the panel as it opens: Storage with its meter, the persistent-storage
-// row and the Safari line, Export with its switch, Import), `data-tab` (Settings › Data scrolled to Backups: three backups seeded with `seedBackup`, a preview copy row from
+// row and the Safari line, Export with its switch, Import), `data-tab` (Settings › Data scrolled so that the Backups heading is at the panel's top: three backups seeded with `seedBackup`, a preview copy row from
 // `seedPreviewDb` with its deletion date, the storage readout of `fakeStorage` with 12,345,678 of 1,000,000,000 bytes, not persistent, and the switch), `data-import` (the import
 // dialog of `v2-export-v2.json` over the eight tasks of `v2-classic-edited`) and `data-notices` (the list of `v1-classic-legacy-inline` under `putFail: 'files'` with three notices at
 // once: the inline one, the group notice of a malformed `mp.tiles` seeded raw, and the marker notice of a seeded `hw.tasksSealBroken` beside a `shadow` record). A notice that one
 // deterministic seed can not reach beside those three is left out: the first-load, read-only, write-failed, `backup-failed` and old-tab notices (data-notices.spec.js and
-// data-foreign.spec.js have them).
+// data-foreign.spec.js have them). v1.7.3's `data-files` is `data-tab`'s seed with files added that nothing uses, two of them in `mp.pendingDeletes`, and a recorded look two hours
+// old, the panel scrolled to its end: both Stored files rows, the disabled Delete unused files with its date, and the preview copy row. `data-tab` and `data-files` wait for the two
+// rows before they scroll, since they appear after the panel is built. What changes by design in v1.7.3 and is for Finalize's look review: `data-tab` (the Backups heading at the top
+// of the panel, the Stored files section under the backups).
 //
 // The fifth (`... in the event scenes`, v1.4.0; `rail` v1.5.3, below) has four, three at `/` on `v2-events` (dated around the matrix's own clock, 2026-12-19 10:00): `event-cards` (the list with the Past & dismissed events section opened: the event
 // cards, their badge, tag and ◷ or ⊘, the over, dismissed and undated ones), `event-new` (＋ Event, the title `Team sync`, the date cleared, Save pressed: the date's error under the date) and `event-filter` (a stored
@@ -103,6 +106,7 @@ import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { NOTES_MINORS, compareMinors, minorOf } from '../../../src/core/whatsnew.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
+import { DATA_WORDS, backupWhen } from '../../../src/ui/data-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { THEME_WORDS } from '../../../src/ui/settings/theme-model.js';
 import { EDGE } from '../../../src/ui/pointer-drag.js';
@@ -541,6 +545,15 @@ const seedDataTab = async (page, id) => {
   await fakeStorage(page, { usage: 12_345_678, quota: 1_000_000_000, persisted: false });
 };
 
+/** The two rows of Settings › Data's Stored files, which are shown once `cleanupInfo()` has answered. */
+const filesRows = (dialog) => [dialog.locator('[data-row="waiting"]'), dialog.locator('[data-row="unused"]')];
+
+/** `data-files`' files (v1.7.3): three that nothing uses, which the recorded look names, and two that wait for deletion. None has an `addedAt` (classic's). */
+const UNUSED_FILES = [['f_mxunused1', 812_000], ['f_mxunused2', 420_000], ['f_mxunused3', 33_000]];
+const WAITING_FILES = [['f_mxwaiting1', 250_000], ['f_mxwaiting2', 4_000]];
+const HOUR = 3_600_000;
+const LOOKED_AT = NOW.getTime() - 2 * HOUR;
+
 const DATA_SCENES = [
   {
     // the panel's top, as it opens: Storage (the readout, the meter, the persistent-storage row, the Safari line), Export with its switch, Import (FX8-8)
@@ -570,7 +583,37 @@ const DATA_SCENES = [
       await expect(dialog).toContainText('Persistent storage: not granted');
       // the backups' counts are in, and the panel is scrolled so that Backups and the copy row are in the shot
       await expect(dialog.locator('.backup-count')).toHaveText(['3 tasks', '3 tasks', '2 tasks', '1 task']); // newest first: the automatic copy, daily, prerelease, pre2
-      await dialog.locator('.copy-text').scrollIntoViewIfNeeded(); // the end of the panel: the backups above it, then the copy row
+      for (const row of filesRows(dialog)) await expect(row).toBeVisible();
+      await dialog.locator('#data-backups').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await expect(dialog.locator('.backup-row').first()).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    name: 'data-files',
+    seedIt: async (page, id) => {
+      await seedDataTab(page, id);
+      await seed(page, {
+        local: {
+          'mp.pendingDeletes': WAITING_FILES.map(([file], i) => ({ id: file, notBefore: NOW.getTime() + (5 + 15 * i) * HOUR })),
+          'mp.cleanupCandidates': { scannedAt: LOOKED_AT, bytes: UNUSED_FILES.reduce((sum, [, size]) => sum + size, 0), ids: UNUSED_FILES.map(([file]) => file) },
+        },
+        files: [...UNUSED_FILES, ...WAITING_FILES].map(([file, size]) => ({ id: file, name: `${file}.txt`, type: 'text/plain', text: 'x'.repeat(size) })),
+        clear: false,
+      });
+    },
+    reach: async (page) => {
+      const dialog = await openData(page, 'files');
+      const [waiting, unused] = filesRows(dialog);
+      await expect(waiting).toHaveText(`Files waiting to be deleted: 2 (248 KB). The last of them goes after ${backupWhen(NOW.getTime() + 20 * HOUR)}, unless something uses them again.`);
+      await expect(unused).toHaveText(`Unused files: 3 (1.2 MB), found ${backupWhen(LOOKED_AT)}. You can delete them after ${backupWhen(LOOKED_AT + 24 * HOUR)}.`);
+      const remove = dialog.getByRole('button', { name: DATA_WORDS.deleteUnused, exact: true });
+      await expect(remove).toHaveAttribute('aria-disabled', 'true');
+      await expect(dialog.locator('.copy-text')).toBeVisible();
+      await expect(dialog.locator('.backup-count')).toHaveText(['3 tasks', '3 tasks', '2 tasks', '1 task']);
+      await dialog.locator('.spanel:has(.data-panel)').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      for (const [what, shown] of [['the waiting row', waiting], ['the unused row', unused], ['Delete unused files', remove], ['the copy row', dialog.locator('.copy-text')]]) {
+        await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
+      }
     },
   },
   {
@@ -1132,8 +1175,8 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {
-    // four scenes of one load each (Settings › Data at its top, Settings › Data with its backups and copy row, the import dialog, and the list with three notices)
-    test.setTimeout(140_000);
+    // five scenes of one load each (Settings › Data at its top, at its backups, at its end with the Stored files rows, the import dialog, and the list with three notices)
+    test.setTimeout(175_000);
     await prepare(page);
     for (const scene of DATA_SCENES) await appScene(page, testInfo, id, scene);
   });
