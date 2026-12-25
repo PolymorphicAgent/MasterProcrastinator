@@ -430,8 +430,9 @@ async function reset() {
 
 /**
  * Reload. In real mode the page takes no input from here on: the browser leaves it usable until the new document comes, and what was begun then would be
- * lost. `S.dead` stops the keys and the listeners, the blur a key press on the focused button, `inert` the rest. An open dialog stays as it is (Settings,
- * at About's Reload).
+ * lost. `S.dead` stops the keys and the listeners, the blur a key press on the focused button, `inert` the rest. An Undo toast's Ctrl+Z (Cmd+Z) asks none of
+ * these, so it is stopped here, outside a dialog; no other key is, and nothing is prevented (F5, Ctrl+R and Ctrl+S work). An open dialog stays as it is
+ * (Settings, at About's Reload).
  */
 function reloadPage() {
   S.releaseLock();
@@ -440,6 +441,9 @@ function reloadPage() {
     const focused = document.activeElement;
     if (focused !== null && focused.closest('dialog') === null) focused.blur();
     document.body.inert = true;
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.target.closest?.('dialog') === null) e.stopImmediatePropagation();
+    }, true);
   }
   location.reload();
 }

@@ -21,7 +21,7 @@
 //   R5   `start()` not acting on a retire that came during the load
 //   R6   no 30 s reload; no `S.dead` look after the load; no offline wait
 //   R7   a spent guard not looked at
-//   R8   `reloadPage()` without `S.dead`, without the blur, without `inert`, each alone
+//   R8   `reloadPage()` without `S.dead`, without the blur, without `inert`, without its Ctrl+Z listener, each alone
 //   R9   no `gone()`; no notice rule
 
 import { execFileSync } from 'node:child_process';
@@ -517,14 +517,24 @@ test('R7. a tab whose boot failed and whose one reload is spent does not answer:
 });
 
 // Between `location.reload()` and the new document the browser leaves the old page usable. The focus is on ⚙️, not on ＋ New: its press asks `S.dead` too, so
-// it would not show that the focused button is left.
-test('R8. from the reload on the page takes no input: Enter on the focused button, `N`, a click on ＋ New, on a card and on ⚙️ open nothing; then the new page', { tag: '@timing' }, async ({ page, context, swServer }, testInfo) => {
+// it would not show that the focused button is left. An Undo toast is still there: the pointer rests on it, which stops its clock, so the reload comes when
+// the safe path gives up on it, 30 s of the page's time after the retire.
+test('R8. from the reload on the page takes no input: Ctrl+Z leaves a held Undo toast\'s task, Enter on the focused button, `N`, a click on ＋ New, on a card and on ⚙️ open nothing; then the new page', { tag: '@timing' }, async ({ page, context, swServer }, testInfo) => {
   test.setTimeout(120_000);
   await logTab(context);
   await deploy(swServer, testInfo.outputPath('b0'));
+  await page.clock.install();
   await seedList(page, TASKS);
   await openControlled(page);
   await storeIdle(page);
+  const other = await context.newPage(); // a page of the origin that runs no app, for the lock
+  await other.goto('/version.json');
+  await cardOfApp(page, 'Bravo').getByRole('checkbox', { name: 'Mark complete: Bravo', exact: true }).click();
+  await page.locator('.toast').getByRole('button', { name: 'Undo', exact: true }).hover();
+  await storeIdle(page);
+  const done = await storedList(page);
+  expect(done[1].completed).toBe(true);
+  await page.evaluate(() => sessionStorage.removeItem('__tabLog')); // the check-off's own press
   const button = page.getByRole('button', { name: 'Open settings', exact: true });
   const spots = [];
   for (const target of [page.locator('#new-button'), cardOfApp(page, 'Alpha').getByRole('heading'), button]) {
@@ -536,29 +546,31 @@ test('R8. from the reload on the page takes no input: Enter on the focused butto
   expect(await tabLog(page), 'nothing yet').toEqual([]);
 
   // The new document waits until the old page has had its input.
-  let asked;
-  let release;
-  const requested = new Promise((resolve) => { asked = resolve; });
-  const held = new Promise((resolve) => { release = resolve; });
-  await page.route((url) => url.pathname === REAL_URL, async (route) => {
-    asked();
-    await held;
-    await route.continue();
-  });
+  const hold = await holdDocument(page);
   const went = navigationsOf(page);
   const loaded = page.waitForEvent('load');
   await swServer.fault('tombstone', true);
   await bringTombstone(page);
-  await requested;
-  await page.keyboard.press('Enter');
+  await expect(promptOf(page), 'mp-retire reached the app').toHaveText(UPDATE_WORDS.ready);
+  expect(went, 'the held toast holds the reload').toEqual([]);
+  const ran = page.clock.runFor(31_000);
+  await hold.requested;
+  await page.keyboard.press('Enter'); // first: in time, `inert` takes the focus from the button by itself
+  await page.keyboard.press('Control+z');
+  // An Undo writes only once it has the lock, and the unload could drop it unseen. The lock is granted in the order it is asked for, so once another page has
+  // had it, an Undo of the old page has had it too. (The old page itself can't be asked: it is between two documents.)
+  await (await holdTasksLock(other))();
   await page.keyboard.press('n');
   for (const [x, y] of spots) await page.mouse.click(x, y);
-  release();
+  hold.release();
   await loaded;
+  await ran.catch(() => {}); // the old document's clock is gone with it
   expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
   const log = await tabLog(page);
-  expect(log.filter(([what]) => what === 'key' || what === 'press').map(([what, detail]) => what + detail), 'the old page got the input').toEqual(['keyEnter', 'keyn', 'press', 'press', 'press']);
+  expect(log.filter(([what]) => what === 'key' || what === 'press').map(([what, detail]) => what + detail), 'the old page got the input').toEqual(['keyEnter', 'keyControl', 'keyz', 'keyn', 'press', 'press', 'press']);
   expect(log.filter(([what]) => what === 'dialog'), 'and opened nothing').toEqual([]);
+  expect(await storedList(page), 'Ctrl+Z ran no Undo').toEqual(done);
   expect(went.length).toBe(1);
   await expect(page.locator('dialog')).toHaveCount(0);
   await page.keyboard.press('n');
