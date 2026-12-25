@@ -17,9 +17,27 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 ### The CP-3a candidate (roadmap §8)
 
 - **2026-12-25:** v1.7.3 (Storage tools) is done in its Finalize (branch `v1.7.3-storage`; stamp 1.7.3), and its merge is the
-  **CP-3a candidate** (build `67697c6ac5dbd632`). Finalize's checks: unit 6959, server 540, e2e 4922 passed and 380 skipped
+  **CP-3a candidate** (build `67697c6ac5dbd632`; after the Windows fixes, `main` at 2c0db52, build `b7d67495b8c76dbd`). Finalize's checks: unit 6959, server 540, e2e 4922 passed and 380 skipped
   with 3 load failures that pass alone, the timing pass 87 passed and 2 skipped, the matrix 1170 PNGs, `test:sw-prod` ok
   (`docs/progress/v1.7.3.md`). Before the message: one `npm test` on the Windows side of the merged commit (§2.4 step 5).
+- **2026-12-25, the Windows-side `npm test`** of the CP-3a candidate, in the Windows clone (`docs/agents/new-machine.md` section 8),
+  Node 24.21.0 for Windows, PowerShell, `MP_WORKERS=10`. No download: `package-lock.json` is unchanged since CP-2b's run.
+  - The first run, on v1.7.3's merge 5b08c1c, failed one server test: `live.test.js` "gives null without the tool" used
+    `file:///mp-no-such-folder/stamp.mjs`, a URL with no drive letter, which `fileURLToPath` refuses on Windows. Fixed on
+    `fix/v1.7.3-windows-live-test` (merge 6685f4a; test only).
+  - The second run, on 6685f4a: unit 6948 passed and 4 skipped, server 524 passed and 2 skipped, e2e 4919 passed, 380 skipped
+    and 6 failed (36.9 min). Four passed alone (load); two failed on Windows alone every time: S3 in WebKit (the General default
+    color input fires `change` with a value that is not a hex color on Enter or Space, and `setDefaultColor` threw) and CD6 in
+    mobile (its precondition's room to scroll was 192 px against 200, Windows font metrics). Fixed on `fix/v1.7.3-windows`
+    (merge 2c0db52): the input ignores a value that is not a color (new `ui-settings` case), CD6 seeds 50 undated rows;
+    re-stamped 1.7.3, build **b7d67495b8c76dbd**, `check:stamp` and `test:sw-prod` ok.
+  - The third run, on 2c0db52: unit 6808 passed, 2 failed (`check-container`'s precache clean-up, an `EPERM` on a temporary
+    folder, and `ui-task-dialog.test.js` as a whole file with no failing case); both passed alone 3 of 3. That stopped the
+    chain, so `test:server` and `test:e2e` ran on their own: server 524 passed and 2 skipped; e2e 4916 passed, 380 skipped and
+    9 failed (55.1 min; N9 in three projects, UP6, DF3 with `ERR_NO_BUFFER_SPACE`, a classic fixture, S3 in Firefox and WebKit
+    by timeout, UP1 in Firefox), all 9 passing alone 3 of 3: load. The timing pass, run alone: 87 passed and 2 skipped (20.2 min).
+  - Deferred, intermittent: `ui-task-dialog.test.js` failing as a file in a full unit run (seen once on Windows and once,
+    uncaptured, in WSL), and `check-container`'s `EPERM` clean-up on Windows.
 - **Rollback: the tag `v1.3`** (08806ed, CP-2b's commit), read with the Rollback section of `main`'s `deploy/README.md`;
   then refresh once any page that didn't start.
 - **Step 5 (Stored files), the owner's late result:** not yet reported. The sign-off does not wait for it. Record here, for each
