@@ -7,10 +7,11 @@
 // and Firefox's own never-settling `persist()` is simulated by the fake).
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   T1  `SECTION_TITLES` reordered; the copy row drawn with no copy; the switch's label changed
+//   T1  `SECTION_TITLES` reordered; the copy row drawn with no copy; the switch's label changed; the Stored files section left out (v1.7.3)
 //   T2  `persist()` called on open (the counter is not 0 before the click); the meter's width not set; the 5 s deadline's sentence not shown; the Safari line dropped
 //   T3  the targets taken from every `clearable` view (the repeated ids go too and Undo can not bring them back); the kept count dropped; Clear enabled at 0
-//   T4  Import enabled under `schema-newer`; Export enabled over an unreadable list with no shown list; the switch not gated
+//   T4  Import enabled under `schema-newer`; Export enabled over an unreadable list with no shown list; the switch not gated; Find unused files enabled
+//       in a read-only store (v1.7.3)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -40,6 +41,8 @@ const titlesOf = (dialog) => dialog.locator('.data-panel h3.sec-title:visible').
 const exportButton = (dialog) => dialog.getByRole('button', { name: /^(Export all tasks|Exporting…)/ });
 const clearButton = (dialog) => dialog.getByRole('button', { name: 'Clear completed', exact: true });
 const importButton = (dialog) => dialog.getByRole('button', { name: 'Import a file…', exact: true });
+// v1.7.3: the Stored files section's button (with no recorded look, "Find unused files"; "Delete unused files" is hidden)
+const findButton = (dialog) => dialog.getByRole('button', { name: 'Find unused files', exact: true });
 const attachSwitch = (dialog) => dialog.getByRole('switch', { name: 'Include attachments in exports', exact: true });
 // v1.4.0: two rows share the class (Completed tasks, then Past & dismissed events)
 const completedRow = (dialog) => dialog.locator('.completed-text').first();
@@ -62,7 +65,8 @@ const expectEnabled = async (button) => {
   await expect(button).toHaveCSS('opacity', '1');
 };
 
-test('T1. the Data tab shows Storage, Export, Import, Completed tasks and Backups in that order, and Preview copy last only when a copy exists @smoke', async ({ page, context, browserName }, testInfo) => {
+// Changes on purpose in v1.7.3: the Stored files section, after Backups and before Preview copy
+test('T1. the Data tab shows Storage, Export, Import, Completed tasks, Backups and Stored files in that order, and Preview copy last only when a copy exists @smoke', async ({ page, context, browserName }, testInfo) => {
   await seedApp(page, 'v1-classic-shared-files');
   if (browserName === 'webkit') untestable(testInfo, NO_BLOB); // the store is read-only here; the sections are drawn all the same
   await page.goto(REAL_URL);
@@ -70,8 +74,8 @@ test('T1. the Data tab shows Storage, Export, Import, Completed tasks and Backup
   const dialog = await openData(page);
   await expect(dialog.getByRole('tab', { name: 'Data', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.locator('h3#data-backups')).toBeVisible();
-  expect(await titlesOf(dialog)).toEqual(['Storage', 'Export', 'Import', 'Completed tasks', 'Backups']);
-  for (const id of ['storage', 'export', 'import', 'completed', 'backups']) await expect(dialog.locator(`h3#data-${id}`)).toHaveAttribute('tabindex', '-1');
+  expect(await titlesOf(dialog)).toEqual(['Storage', 'Export', 'Import', 'Completed tasks', 'Backups', 'Stored files']);
+  for (const id of ['storage', 'export', 'import', 'completed', 'backups', 'files']) await expect(dialog.locator(`h3#data-${id}`)).toHaveAttribute('tabindex', '-1');
   await expect(dialog.locator('h3#data-copy')).toBeHidden();
   // the Export row, the switch (a switch role, labelled, on by default) and the Import row
   await expect(exportButton(dialog)).toContainText(/^Export all tasks\s*todo-list-\d{4}-\d{2}-\d{2}\.json$/);
@@ -80,7 +84,7 @@ test('T1. the Data tab shows Storage, Export, Import, Completed tasks and Backup
   await expect(dialog.locator('.safari-line, .hint-line').filter({ hasText: "Safari may delete this site's data after 7 days" })).toBeVisible();
   await page.close();
 
-  // a preview copy from an earlier visit to /next.html: a sixth section, last
+  // a preview copy from an earlier visit to /next.html: a seventh section, last
   const copyPage = await context.newPage();
   await noWebGL(copyPage);
   await seedApp(copyPage, 'v1-classic-shared-files');
@@ -90,7 +94,7 @@ test('T1. the Data tab shows Storage, Export, Import, Completed tasks and Backup
   expect(await waitBooted(copyPage)).toBe('ready');
   const withCopy = await openData(copyPage);
   await expect(withCopy.locator('h3#data-copy')).toBeVisible();
-  expect(await titlesOf(withCopy)).toEqual(['Storage', 'Export', 'Import', 'Completed tasks', 'Backups', 'Preview copy']);
+  expect(await titlesOf(withCopy)).toEqual(['Storage', 'Export', 'Import', 'Completed tasks', 'Backups', 'Stored files', 'Preview copy']);
   await expect(withCopy.locator('.copy-text')).toContainText('Your copy from trying the new version at /next.html. It is deleted automatically on ');
   await expect(withCopy.getByRole('button', { name: 'Delete now', exact: true })).toBeVisible();
 });
@@ -271,6 +275,7 @@ test('T4. each control is disabled with its reason in a read-only store: a newer
   await expectDisabled(importButton(dialog), newer);
   await expectDisabled(clearButton(dialog), newer);
   await expectDisabled(clearEventsButton(dialog), newer); // v1.4.0: the second row has the same reason
+  await expectDisabled(findButton(dialog), newer); // v1.7.3: and the cleanup
   await expectDisabled(attachSwitch(dialog), DATA_WORDS.includeAttachmentsReadOnly);
   await expectEnabled(exportButton(dialog)); // an export writes nothing
   const seeded = await rawOf(page, 'hw.tasks');
@@ -294,6 +299,7 @@ test('T4. each control is disabled with its reason in a read-only store: a newer
   await expectDisabled(exportButton(dialog), DATA_WORDS.exportUnreadableReason);
   await expectDisabled(clearButton(dialog), readOnlyText('unreadable'));
   await expectDisabled(clearEventsButton(dialog), readOnlyText('unreadable'));
+  await expectDisabled(findButton(dialog), readOnlyText('unreadable'));
   await expectDisabled(attachSwitch(dialog), DATA_WORDS.includeAttachmentsReadOnly);
   await expectEnabled(importButton(dialog));
   await exportButton(dialog).click({ force: true });

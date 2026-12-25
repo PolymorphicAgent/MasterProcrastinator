@@ -3,7 +3,7 @@
 //
 //   await seed(page, {
 //     local: { 'hw.tasks': [ ...tasks ], noFirstVisit: '1' },        // non-strings are JSON.stringify'd
-//     files: [{ id: 'f_1', name: 'a.txt', type: 'text/plain', text: 'hello' }],   // or base64: '...' / bytes: [..]
+//     files: [{ id: 'f_1', name: 'a.txt', type: 'text/plain', text: 'hello' }],   // or base64: '...' / bytes: [..]; `addedAt` is kept when given
 //   });
 //   await page.goto(CLASSIC_URL);                                      // the app boots on the seeded storage
 //
@@ -34,7 +34,9 @@ function encodeFile(f) {
   else if (typeof f.dataURL === 'string') base64 = f.dataURL.slice(f.dataURL.indexOf(',') + 1);
   else base64 = '';
   const type = f.type ?? (typeof f.dataURL === 'string' ? /^data:([^;,]*)/.exec(f.dataURL)?.[1] : undefined) ?? 'application/octet-stream';
-  return { id: f.id, name: f.name ?? f.id, type, base64 };
+  const rec = { id: f.id, name: f.name ?? f.id, type, base64 };
+  if (f.addedAt !== undefined) rec.addedAt = f.addedAt; // the new app's records carry it (v1.7.3: the cleanup reads it); classic's don't
+  return rec;
 }
 
 /** Runs in the page. */
@@ -55,7 +57,9 @@ async function seedInPage({ local, files, clear, db: { name, version, store } })
     if (clear) os.clear();
     for (const f of files) {
       const bytes = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0));
-      os.put({ id: f.id, blob: new Blob([bytes], { type: f.type }), name: f.name, type: f.type });
+      const record = { id: f.id, blob: new Blob([bytes], { type: f.type }), name: f.name, type: f.type };
+      if (f.addedAt !== undefined) record.addedAt = f.addedAt;
+      os.put(record);
     }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);

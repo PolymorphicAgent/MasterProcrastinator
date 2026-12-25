@@ -215,7 +215,8 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `tests/helpers/js-code.js` (`stripComments`) reads classic's source for the unit tests of what `js/` writes (`classic-settings.test.js`,
   `classic-paths.test.js`): comments blanked, strings kept.
 - `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
-  `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you.
+  `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you. A file's `addedAt` is stored only when given
+  (v1.7.3): the new app's records carry it, classic's don't, and the cleanup of unused files reads it.
 - `readLocal(page, keys?)` returns the raw localStorage strings; `readFiles(page)` returns
   `[{ id, name, type, size, base64 }]` sorted by id. Both need the page on the app's origin (after `seed` or `goto`).
 - `readFiles` retries a blob read that fails with a `NotReadableError` (v1.1.1; it happened once when two suites ran at
