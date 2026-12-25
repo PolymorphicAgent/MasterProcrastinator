@@ -340,10 +340,16 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
      - Only visible pages that don't answer within 10 s (an app that failed to boot) are navigated. Hidden or frozen
        pages are left alone and get the message when they resume. Pages the old worker didn't control are never
        touched.
-   - **What a rollback does in a served browser (from v1.7.1).** A refresh never moves it: it moves when Reload is
-     pressed or all the site's tabs were closed. A target without `sw.js` and without `version.json` but with a page
-     (classic 1.0 on the Oracle host) makes the cached app drop its worker at its first check, without a message; the
-     next load gets that page.
+   - **What a rollback does in a served browser (from v1.7.1).** To a target that has its own `sw.js`, a refresh
+     never moves it: it moves when Reload is pressed or all the site's tabs were closed.
+     - A checkpoint without `sw.js` (every one before v1.7.1) moves it by itself, through the tombstone above: at the
+       running app's next check or at a refresh. Until v1.7.2 a visible tab is navigated after 10 s, even over an open
+       dialog, so save and close other tabs first.
+     - A host without `sw.js` and without `version.json` but with a page (classic 1.0 on the Oracle host) makes the
+       cached app drop its worker at its first check, without a message; the next load gets that page.
+     - A browser with "Always open classic" is sent to `/v1/` before any check runs: on the Oracle host it lands on a
+       404 and keeps its worker, and `--kill-sw` does not reach it either. Opening `/?v2` once, waiting a few seconds,
+       then `/` frees it.
    - **A release that fails to boot is rolled back**, not fixed forward. A forward fix's worker would wait behind the
      broken one; from v1.7.2 the boot watchdog activates it anyway, but rollback is the documented path.
    - Afterwards a revert sub-version brings `main` to the same state, keeping the version order (roll forward).
@@ -2826,7 +2832,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     (byte for byte as committed for a stamped tree) and byte for byte as committed in production.
   - **Deploy checks:**
     - `check-host --public` also requests `/sw.js`, `/version.json` and `/` twice each, and fails if `cf-cache-status`
-      is ever HIT or `Cache-Control` isn't `no-cache`;
+      is ever HIT, STALE or UPDATING or `Cache-Control` isn't `no-cache`;
     - `check-host` (both modes) re-hashes every precache entry as delivered against the list in the served `/sw.js`,
       which also catches any edge transform of a precached file, and compiles that `/sw.js` as a classic script
       (`new vm.Script`). It fails on the placeholder block or an empty list;

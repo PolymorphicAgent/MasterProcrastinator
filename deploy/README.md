@@ -231,9 +231,14 @@ A release that fails to boot is rolled back, not fixed forward. There are two ro
 **To the previous checkpoint's commit, on the homelab** (the usual one): `git checkout <that commit>` and redeploy as in
 the next section. It serves the same origin, and every release reads and writes the data of the next one without loss.
 Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes), because these targets serve a
-`version.json`; older tabs move on their next load. To a checkpoint: a browser with a worker moves when Reload is pressed or
-all its tabs were closed, never by a refresh. A target with no service worker retires installed ones through the server's
-built-in `/sw.js`.
+`version.json`; older tabs move on their next load. To a checkpoint that has its own `sw.js`: a browser with a worker moves
+when Reload is pressed or all its tabs were closed, never by a refresh.
+
+**To a target without `sw.js`** (v1.3 and `eb736a3` among them) the server's built-in `/sw.js` retires installed workers, and
+that moves a browser by itself, with nobody pressing anything: at the running app's next check, or after a refresh or two.
+Until v1.7.2 a visible tab is then navigated about 10 s later, even over an open dialog, and what was typed in it is lost. So
+**save and close every other tab of the site before you deploy such a rollback**, and close its open dialogs in the one tab you
+keep.
 
 **Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of
 the site first. That host has no `version.json`, so no open tab learns of the rollback or stops its background work:
@@ -255,6 +260,10 @@ the edge, so the edge may hold 1.1's copies, and a 1.0 page running a 1.1 script
 message, and gets classic 1.0 at the next load. So after the purge, open the site, wait a few seconds and reload, once in each
 browser, before you judge or use it.
 
+**A browser with "Always open classic" on** goes to `/v1/` instead, which that host answers with a 404, and it keeps its
+worker: open `/?v2` there once, wait a few seconds, then open `/`. `--kill-sw` does not reach such a browser either: it is
+sent to `/v1/` before anything checks.
+
 Coming back from the fallback, to the homelab:
 the first 1.1 load after the fallback shows the seal-broken notice and deletes no file for 24 h; that is expected.
 
@@ -267,8 +276,9 @@ in that run). Then Purge Everything in Cloudflare as a precaution, so that nothi
 
 - **What comes back.** Classic 1.1 is at `/` again and the preview is at `/next.html` again. `/v1/` is still classic's copy,
   byte for byte the root. Tabs of v1.7.0 or later offer Reload at their next check (at a focus, else within 20 minutes),
-  because these targets serve a `version.json`; older tabs move on their next load. A browser with a service worker moves when
-  Reload is pressed or all its tabs were closed, never by a refresh.
+  because these targets serve a `version.json`; older tabs move on their next load. `eb736a3` has no `sw.js`, so a browser
+  with a service worker moves by itself, as above ("To a target without `sw.js`"): save and close every other tab of the site
+  first.
 - **Data.** The new app's data is read and edited by classic 1.1 without loss (tested: classic 1.1 boots over data the new app
   wrote, renders it and edits it). Backups the new app took (the `pre2` backup and the prerelease ones) stay in IndexedDB, in the
   `files` store, and classic never lists them.

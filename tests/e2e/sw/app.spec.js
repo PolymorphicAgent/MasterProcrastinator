@@ -12,6 +12,7 @@
 //   W7   `killSW` not barring the page from registering
 //   W8   `gone` never true
 //   W8b  a retire without the look at `/`
+//   W8c  `gone` never true; classic.js not leaving
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +39,7 @@ const gone404 = { match: /status of 404|bad HTTP response code \(404\)/, reason:
 guard({
   allow: (testInfo) => {
     if (testInfo.title.startsWith('W4. ')) return [beaconBlocked];
-    if (/^W(6|8|8b)\. /.test(testInfo.title)) return [gone404];
+    if (/^W(6|8|8b|8c)\. /.test(testInfo.title)) return [gone404];
     return [];
   },
 });
@@ -290,6 +291,34 @@ test('W8. a host that has a page but no longer the app: the kept app opens once 
   await page.reload();
   await expect(page).toHaveTitle('The host');
   expect(await readLocal(page, ['hw.tasks'])).toEqual(stored);
+});
+
+// What deploy/README.md tells the operator (review O22-1): the kept page leaves for /v1/ before anything checks, so /?v2 is the way out.
+test('W8c. the same host, for a browser with "Always open classic": every visit ends on its 404 at /v1/ with the worker kept, until /?v2 is opened once', { tag: '@timing' }, async ({ page, swServer }, testInfo) => {
+  test.setTimeout(120_000);
+  const site = await deploy(swServer, testInfo.outputPath('b0'));
+  await seedList(page, [item('t_a', 'Alpha')], { local: { 'mp.classic': '1' } });
+  await openReady(page, withQuery(REAL_URL, 'v2'));
+  await waitActive(page);
+
+  fs.rmSync(path.join(site.root, 'version.json'));
+  fs.rmSync(path.join(site.root, 'v1'), { recursive: true });
+  fs.writeFileSync(path.join(site.root, APP_PAGE), HOST_PAGE);
+  await swServer.fault('sw-404', true);
+
+  const at = () => new URL(page.url()).pathname;
+  for (const visit of [1, 2]) {
+    await page.goto(REAL_URL);
+    await page.waitForURL((url) => url.pathname === CLASSIC_URL);
+    expect((await fetch(`${swServer.url}${CLASSIC_URL}`)).status, `visit ${visit}: the host has no /v1/`).toBe(404);
+    expect(at(), `visit ${visit}`).toBe(CLASSIC_URL);
+    expect((await workerOf(page)).registered, `visit ${visit}: the worker stays`).toBe(true);
+  }
+
+  await openReady(page, withQuery(REAL_URL, 'v2'));
+  await expect.poll(() => workerOf(page)).toMatchObject({ registered: false, caches: [] });
+  await page.goto(REAL_URL);
+  await expect(page).toHaveTitle('The host');
 });
 
 test('W8b. a host that is down, every path a 404: the worker and its cache stay after two checks, and the app opens with the task', { tag: '@timing' }, async ({ page, swServer }, testInfo) => {

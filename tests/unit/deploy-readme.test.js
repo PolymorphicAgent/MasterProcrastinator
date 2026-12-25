@@ -237,7 +237,16 @@ describe('the README\'s phrases', () => {
     assert.match(worker, /restores three files, not two: `git restore src\/version\.js version\.json sw\.js`/);
     const rollback = section('Rollback').replace(/\s+/g, ' ');
     assert.ok(rollback.includes("a browser with a worker opens the kept new app once more**, drops the worker at that page's first check without a message, and gets classic 1.0 at the next load. So after the purge, open the site, wait a few seconds and reload, once in each browser, before you judge or use it."), 'the Oracle host');
-    assert.ok(rollback.includes('a browser with a worker moves when Reload is pressed or all its tabs were closed, never by a refresh'), 'a checkpoint');
+    assert.ok(rollback.includes('To a checkpoint that has its own `sw.js`: a browser with a worker moves when Reload is pressed or all its tabs were closed, never by a refresh.'), 'a checkpoint with a worker');
+    // Review W22-1: a target without sw.js moves the browser by itself (the built-in /sw.js).
+    assert.ok(rollback.includes("**To a target without `sw.js`** (v1.3 and `eb736a3` among them) the server's built-in `/sw.js` retires installed workers, and that moves a browser by itself"), 'a target without one');
+    assert.ok(rollback.includes('Until v1.7.2 a visible tab is then navigated about 10 s later, even over an open dialog'));
+    assert.ok(rollback.includes('**save and close every other tab of the site before you deploy such a rollback**'));
+    // Review O22-1: the kept page leaves for /v1/ before anything checks (e2e W8c).
+    assert.ok(rollback.includes('**A browser with "Always open classic" on** goes to `/v1/` instead, which that host answers with a 404, and it keeps its worker: open `/?v2` there once, wait a few seconds, then open `/`. `--kill-sw` does not reach such a browser either'), 'always classic on the Oracle host');
+    const back = section('Back to classic \\(rollback of the switch-over\\)').replace(/\s+/g, ' ');
+    assert.ok(back.includes('`eb736a3` has no `sw.js`, so a browser with a service worker moves by itself'), 'the switch-over rollback');
+    assert.ok(!back.includes('never by a refresh'));
     for (const row of ["| `check-host`'s `precache` fails:", "| `check-host --public`'s `edge-cache` fails", "| `check-container`'s `precache` fails |"]) assert.ok(flat.includes(row), row);
   });
 
