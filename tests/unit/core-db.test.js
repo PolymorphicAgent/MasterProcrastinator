@@ -3,7 +3,7 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): `fresh: false` in putFile; `fresh: true`
 // on a kv put; `addedAt` left out; a preview putFile into masterProcrastinator; `abortOnDeadline: true` for a clean-up delete; Math.ceil in
 // putDeadlineMs. v1.3.1 (brief item 10): `replacePreview` without the `files` clear (the b_ record stays); `kv.write` as one transaction per key
-// (the atomic case fails).
+// (the atomic case fails). v1.7.3: `listFileIds` without its `isFileId` filter, with the prefix 'b_', and without its deadline.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -96,7 +96,8 @@ describe('openFileStore', () => {
     assert.equal(files.kv, null);
     assert.equal(Object.isFrozen(files), true);
     // Changes on purpose in v1.3.1: `replacePreview` joins the members (null in real mode, like `kv`); v1.2.2 listed `kv` and `close` only.
-    assert.deepEqual(Object.keys(files), ['mode', 'get', 'putFile', 'putBackup', 'delete', 'listBackupIds', 'kv', 'replacePreview', 'close']);
+    // Changes on purpose in v1.7.3: `listFileIds` joins them (cleanup.js' listing).
+    assert.deepEqual(Object.keys(files), ['mode', 'get', 'putFile', 'putBackup', 'delete', 'listBackupIds', 'listFileIds', 'kv', 'replacePreview', 'close']);
     assert.equal(files.replacePreview, null);
     assert.equal(fake.connections(FILES_DB).length, 1);
   });
@@ -877,10 +878,44 @@ describe('listBackupIds', () => {
     await settle(OP_DEADLINE_MS - 100);
     assert.equal(t.error.name, 'TimeoutError');
   });
+});
 
-  test('nothing lists f_ records: the store has no such method', async () => {
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('listFileIds (v1.7.3)', () => {
+  // Changes on purpose in v1.7.3: "nothing lists f_ records" until then.
+  test('only listFileIds lists f_ records, and it is the one method beside listBackupIds that lists', async () => {
     const { files } = await setup('real');
-    assert.equal(Object.keys(files).some((k) => /list|keys|all/i.test(k) && k !== 'listBackupIds'), false);
+    assert.deepEqual(Object.keys(files).filter((k) => /list|keys|all/i.test(k)), ['listBackupIds', 'listFileIds']);
+  });
+
+  test('it lists the file ids and no other key: not a backup, not a key that only starts with f_', async () => {
+    const { fake, files } = await setup('real', {
+      seedReal: [{ id: 'f_a' }, { id: 'f_odd_x' }, { id: 'f_' }, { id: 'f_UP' }, { id: 'b_daily_1' }, { id: 'c_f_y' }, { id: '__proto__' }, { id: 'f_zz9' }],
+    });
+    const before = fake.log.length;
+    assert.deepEqual(await done(files.listFileIds()), ['f_a', 'f_zz9']);
+    assert.deepEqual(fake.log.slice(before).map((e) => [e.mode, e.ops]), [['readonly', ['getAllKeys']]], 'keys only: no record is read');
+  });
+
+  test('preview mode lists the ids of its own database only', async () => {
+    const { files } = await setup('preview', { seedReal: [{ id: 'f_real' }] });
+    await done(files.putFile({ id: 'f_own', blob: new Blob(['x']), name: 'x', type: '' }));
+    assert.deepEqual(await done(files.listFileIds()), ['f_own']);
+  });
+
+  test('a getAllKeys fault rejects; one that never settles rejects TimeoutError at 10 s; deadlineMs overrides', async () => {
+    const { fake, files } = await setup('real');
+    fake.onRequest = ({ op }) => (op === 'getAllKeys' ? { kind: 'error', name: 'NotReadableError' } : undefined);
+    await assert.rejects(done(files.listFileIds()), (e) => e.name === 'NotReadableError');
+    fake.onRequest = ({ op }) => (op === 'getAllKeys' ? { kind: 'never' } : undefined);
+    const t = track(files.listFileIds());
+    const s = track(files.listFileIds({ deadlineMs: 100 }));
+    fake.onRequest = null;
+    await settle(100);
+    assert.equal(s.error.name, 'TimeoutError');
+    assert.equal(t.state, 'pending');
+    await settle(OP_DEADLINE_MS - 100);
+    assert.equal(t.error.name, 'TimeoutError');
   });
 });
 

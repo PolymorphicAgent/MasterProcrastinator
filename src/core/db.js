@@ -5,7 +5,7 @@
 // What it holds:
 //   - openFileStore(adapters, { timeoutMs }): the open, with the 5 s timeout (a rejection is a failure the caller turns into
 //     `files: null`), and the frozen store it resolves with:
-//     { mode, get, putFile, putBackup, delete, listBackupIds, kv, replacePreview, close }.
+//     { mode, get, putFile, putBackup, delete, listBackupIds, listFileIds, kv, replacePreview, close }.
 //   - putFile and putBackup write one record each, with `addedAt` (§4.12), always as a fresh put: a put that passes its deadline is
 //     aborted and the adapter starts a clean-up delete of its id in the same synchronous step (§4.4, "A write that timed out never
 //     lingers"). `delete` is aborted at its deadline unless it is a clean-up, which has no deadline and is never aborted.
@@ -29,9 +29,10 @@
 // storage failure is the browser's error, unchanged, and a ReadOnlyError of a read-only adapter is thrown as it is.
 //
 // It must never: write `masterProcrastinator` in preview mode (every write goes to the mode's own database), create a database in
-// preview mode that the real side lacks, list `f_` records (classic never enumerates the store; only `b_` keys are listed), check that
-// an id is unused before a put (ids are random or unique per kind, and a get-then-put would race), read a blob, log, or put a stored
-// value or an id into an error message. Timers and the clock are the globals, looked up at call time.
+// preview mode that the real side lacks, list `f_` records for anything but cleanup.js (`listFileIds`, v1.7.3: the file ids of the mode's own
+// database, never another key; classic never enumerates the store), check that an id is unused before a put (ids are random or unique per
+// kind, and a get-then-put would race), read a blob, log, or put a stored value or an id into an error message. Timers and the clock are
+// the globals, looked up at call time.
 
 import { FILES_DB, FILES_STORE, KV_STORE, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB } from './adapters.js';
 import { isFileId, parseBackupId } from './ids.js';
@@ -197,6 +198,12 @@ export async function openFileStore(adapters, { timeoutMs = OPEN_TIMEOUT_MS } = 
     return own.keys(FILES_STORE, { prefix: 'b_', deadlineMs: limit(options, OP_DEADLINE_MS) });
   }
 
+  // The file ids of the store, for cleanup.js only (v1.7.3). A key that starts with f_ and is no file id is never handed out.
+  async function listFileIds(options = {}) {
+    const keys = await own.keys(FILES_STORE, { prefix: 'f_', deadlineMs: limit(options, OP_DEADLINE_MS) });
+    return keys.filter(isFileId);
+  }
+
   const kv = mode === 'preview'
     ? Object.freeze({
       async get(key, options = {}) {
@@ -290,7 +297,7 @@ export async function openFileStore(adapters, { timeoutMs = OPEN_TIMEOUT_MS } = 
     for (const h of handles) h.close();
   }
 
-  return Object.freeze({ mode, get, putFile, putBackup, delete: del, listBackupIds, kv, replacePreview, close });
+  return Object.freeze({ mode, get, putFile, putBackup, delete: del, listBackupIds, listFileIds, kv, replacePreview, close });
 }
 
 /**

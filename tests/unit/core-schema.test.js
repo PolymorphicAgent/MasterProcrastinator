@@ -105,7 +105,10 @@ describe('KEYS and KEY_RULES', () => {
       lastBackupBuild: 'mp.lastBackupBuild', lastBackupVersion: 'mp.lastBackupVersion', lastRollOff: 'mp.lastRollOff',
       // Changes on purpose in v1.3.3: the seen keys (§4.5; one scalar string each, written whole by store.js's tx.markSeen; neither is read-modify-write)
       welcomed: 'mp.welcomed', lastSeenVersion: 'mp.lastSeenVersion',
+      // Changes on purpose in v1.7.3: the cleanup's look (§4.5; written whole by cleanup.js; not read-modify-write)
+      cleanupCandidates: 'mp.cleanupCandidates',
     });
+    assert.equal(Object.hasOwn(KEY_RULES, KEYS.cleanupCandidates), false);
     assert.equal(Object.hasOwn(KEY_RULES, KEYS.welcomed), false);
     assert.equal(Object.hasOwn(KEY_RULES, KEYS.lastSeenVersion), false);
     assert.equal(Object.isFrozen(KEYS), true);
