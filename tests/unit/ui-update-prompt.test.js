@@ -633,7 +633,41 @@ describe('the safe path', () => {
     await settle();
     end();
     await settle();
-    assert.equal(s.text(), UPDATE_WORDS.waiting);
+    assert.equal(s.text(), 'Update ready');
+    assert.equal(s.prompt.status(), 'Update ready');
+  });
+
+  // Review U22-1: nothing is being saved, so the text does not say so; and it is not the dialog line's own sentence, which would be read out twice.
+  test('while only a dialog holds, or only a held toast, the text says no more than that the update is ready', async () => {
+    for (const hold of [(s) => s.openDialog(), (s) => s.showToast({ error: true }), (s) => s.showToast({ action: true })]) {
+      const s = setup();
+      const held = hold(s);
+      s.prompt.taken();
+      assert.equal(await reloaded(s), 0);
+      assert.equal(s.prompt.status(), 'Update ready');
+      assert.equal(s.text(), 'Update ready');
+      assert.deepEqual(s.steps, ['Update ready'], 'never "when your changes are saved"');
+      held.remove();
+      assert.equal(await reloaded(s), 1);
+      assert.deepEqual(s.steps, ['Update ready'], 'and not again once it is gone');
+    }
+  });
+
+  test('a save begun from the holding dialog is named, and the toast after it is not a save', async () => {
+    const s = setup();
+    const dialog = s.openDialog();
+    s.prompt.taken();
+    await settle();
+    const end = s.store.busy('save');
+    dialog.remove();
+    await settle();
+    assert.equal(s.prompt.status(), UPDATE_WORDS.waiting);
+    const toast = s.showToast({ action: true });
+    end();
+    assert.equal(await reloaded(s), 0);
+    assert.equal(s.prompt.status(), 'Update ready');
+    toast.remove();
+    assert.equal(await reloaded(s), 1);
   });
 
   test('the user\'s work is waited for without limit; background work for 30 s at most, over the whole path', async () => {

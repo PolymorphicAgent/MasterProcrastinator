@@ -23,7 +23,8 @@
 // that failed; it never falls back to the network, or a broken release would get in that way. The running step always shows, whatever ✕ said; 'offline' and
 // 'failed' stand there with the buttons until the next `different` verdict.
 //
-// The safe path is the one way to `reloadPage()`, one at a time, pressed for or not. It waits for the user's own work (a save, an import, a restore, an
+// The safe path is the one way to `reloadPage()`, one at a time, pressed for or not. Its text names the work it waits for; while only a dialog or a toast
+// holds it, it says "Update ready" and no more. It waits for the user's own work (a save, an import, a restore, an
 // export) without limit and for background work for 30 s at most (it may wait for another tab's lock without end; each of its steps survives a reload), lets
 // one task go by (the code that waited for the same work runs first: an export then opens its question, a save shows its toast), and then looks and reloads
 // in one step, without an await. Work again, a dialog, or a toast that has an Undo or an error in it: it waits for the end of that and starts over.
@@ -53,6 +54,7 @@ export const UPDATE_WORDS = Object.freeze({
   waitingImport: 'Reloading when the import is finished…',
   waitingRestore: 'Reloading when the restore is finished…',
   waitingExport: 'Reloading when the export is finished…',
+  ready: 'Update ready',
   note: 'Update ready — reloads when you close this',
   notDownloaded: "The new version couldn't be downloaded. The app will keep trying.",
   offline: "This device is offline. Reload when it's connected again.",
@@ -364,24 +366,29 @@ export function createUpdatePrompt(doc, options) {
   async function walk() {
     let forBackground = HOLD_MS;
     let forToasts = HOLD_MS;
-    tell(pendingWork()?.[1] ?? UPDATE_WORDS.waiting);
+    const held = dialogsInTheWay().length > 0 || toastHolds();
+    tell(pendingWork()?.[1] ?? (held ? UPDATE_WORDS.ready : UPDATE_WORDS.waiting));
     for (;;) {
       await nextTask();
       for (let work = pendingWork(); work !== undefined; work = pendingWork()) {
         tell(work[1]);
         await store.idle({ kinds: [work[0]] });
       }
-      tell(UPDATE_WORDS.waiting);
-      if (forBackground > 0) forBackground = await spend(forBackground, (ms) => within(store.idle({ kinds: ['background'] }), ms));
+      if (forBackground > 0) {
+        if (store.pending().background > 0) tell(UPDATE_WORDS.waiting);
+        forBackground = await spend(forBackground, (ms) => within(store.idle({ kinds: ['background'] }), ms));
+      }
       await nextTask();
       // No await from here to the reload: what is looked at is what is reloaded over.
       if (pendingWork() !== undefined) continue;
       if (noticeHolds()) return standBy();
       if (dialogsHold()) {
+        tell(UPDATE_WORDS.ready); // nothing is being saved
         await until(dialogsHold);
         continue;
       }
       if (forToasts > 0 && toastHolds()) {
+        tell(UPDATE_WORDS.ready);
         forToasts = await spend(forToasts, (ms) => until(toastHolds, ms));
         continue;
       }
