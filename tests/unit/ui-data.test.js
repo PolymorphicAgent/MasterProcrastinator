@@ -1126,6 +1126,7 @@ describe('Stored files (v1.7.3)', () => {
     assert.equal(b.textContent, 'Checking…');
     assert.equal(off(b), true);
     assert.equal(b.getAttribute('title'), 'Checking…');
+    assert.equal(w.dom.doc.activeElement, b, 'the focus stays on it');
     assert.deepEqual(w.log.presses, [NOW], 'the scannedAt the row showed');
     b.click();
     assert.equal(w.log.confirms.length, 2);
@@ -1220,6 +1221,51 @@ describe('Stored files (v1.7.3)', () => {
     assert.equal(waitingLine(data).textContent, 'Files waiting to be deleted: 0');
   });
 
+  test('an import and a restore ask again after their apply, with no change event of the store', async () => {
+    const { w, data } = await open({ backups: { complete: true, backups: [rec()], unreadable: [] } });
+    const groupOk = { state: 'ok', sizeOk: true };
+    const side = { files: { count: 0, bytes: 0 }, sizeOk: true, groupsOk: {} };
+    const counts = { new: 1, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, skippedUnprintable: 0 };
+    const absent = { inFile: false, inBackup: false, ...groupOk };
+    w.io.previewImport = async () => ({
+      status: 'ok', plan: {}, preview: {
+        shape: 'v2', app: '1.7.3', exportedAt: null, markers: 0, invalid: 0, local: { readable: true, count: 0 },
+        merge: { counts, ...side }, replace: { count: 1, keptInline: 0, skippedInline: 0, ...side }, groups: { themes: absent, tiles: absent, settings: absent },
+      },
+    });
+    w.io.previewRestore = async () => ({
+      status: 'ok', plan: {}, preview: {
+        backup: rec(), local: { readable: true }, groups: { themes: absent, tiles: absent, settings: absent },
+        tasks: { count: 0, changedSince: 0, comeBack: 0, inline: 0, inlineKept: 0, keptInline: 0, skippedInline: 0, missingFiles: [] },
+      },
+    });
+    w.io.applyImport = async () => ({ status: 'noop' });
+    w.io.applyRestore = async () => ({ status: 'noop' });
+    w.dialogs.openDialog = (doc, opts) => {
+      w.log.dialogs.push(opts);
+      return { result: new Promise(() => {}), close() {}, setAction() {}, setBusy() {} };
+    };
+    const before = w.log.infos;
+
+    btn(data, 'Import').click();
+    const input = w.dom.doc.body.byTag('input').find((i) => i.type === 'file');
+    input.files = [{ name: 'a.json', size: 2, text: async () => '{}' }];
+    input.fire('change');
+    await settle();
+    assert.equal(w.log.infos, before, 'a preview asks nothing');
+    w.log.dialogs.at(-1).onAction('merge');
+    await settle();
+    assert.equal(w.log.infos, before + 1, 'after the import');
+
+    btn(data, 'Restore').click();
+    await settle();
+    assert.equal(w.log.infos, before + 1);
+    w.log.dialogs.at(-1).onAction('restore');
+    await settle();
+    assert.equal(w.log.infos, before + 2, 'after the restore');
+    data.dispose();
+  });
+
   test('disposed during the question: nothing is pressed; during a look or a press: said, and nothing is drawn or focused', async () => {
     const asked = await open({ info: info({ found: look() }) }, LATER);
     const answer = deferred();
@@ -1252,7 +1298,7 @@ describe('Stored files (v1.7.3)', () => {
   test('a rejection of the look or the press is a failure toast, rethrown from a timer, and the buttons work again', async () => {
     const thrown = [];
     const real = globalThis.setTimeout;
-    const { w, find } = await open();
+    const { w, find, del } = await open();
     globalThis.setTimeout = (fn, ms) => { if (ms === 0) { thrown.push(fn); return 0; } return real(fn, ms); };
     try {
       w.gate.find = () => Promise.reject(new TypeError('boom'));
@@ -1263,6 +1309,21 @@ describe('Stored files (v1.7.3)', () => {
       assert.throws(() => thrown.at(-1)(), /boom/);
       assert.equal(off(b), false);
       assert.equal(b.textContent, 'Find unused files');
+
+      // the press's rejection goes the same way
+      w.w.info = info({ found: look(NOW - 3 * 24 * 3600 * 1000) });
+      w.emit('change');
+      await settle();
+      const before = thrown.length;
+      w.gate.press = () => Promise.reject(new TypeError('press boom'));
+      const d = del();
+      d.click();
+      await settle();
+      assert.equal(w.log.toasts.at(-1).text, "Nothing was changed: storage didn't respond.");
+      assert.equal(thrown.length, before + 1);
+      assert.throws(() => thrown.at(-1)(), /press boom/);
+      assert.equal(off(d), false);
+      assert.equal(d.textContent, 'Delete unused files');
     } finally {
       globalThis.setTimeout = real;
     }
