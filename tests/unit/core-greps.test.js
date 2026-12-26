@@ -42,7 +42,7 @@
 //   keys      `KEYS.lastBackupBuild`, `KEYS.lastBackupVersion`, `KEYS.lastRollOff` or one of their literal key names: v1.2.4's migrate.js is the
 //             writer of `hw.schema` and the build keys (and of the roll-off's record). `local.get(KEYS.schema)` is a read and passes. Accepted
 //             limit: a key held in another name passes; review catches that.
-//   lock callers (v1.2.4, item 24) only adapters.js, refs.js and store.js call `withTasksLock` (the identifier followed by `(` in comment-stripped
+//   lock callers (v1.2.4, item 24) only adapters.js, refs.js, store.js and (v1.8.2) reminders.js call `withTasksLock` (the identifier followed by `(` in comment-stripped
 //             text): migrate.js, inline.js and undo.js work inside a hold that the store or refs.js took, and never take one. An import line and a
 //             comment pass.
 //   active    (v1.2.5, item 23) the store-keys rule above also names `KEYS.activeTheme` and `'hw.mp_active_theme_v1'`: only store.js writes the active
@@ -1645,8 +1645,8 @@ describe('first-load keys: only migrate.js writes hw.schema, mp.lastBackupBuild,
   });
 });
 
-describe('lock callers: only adapters.js, refs.js and store.js call withTasksLock (item 24)', () => {
-  test('the real tree: exactly those three, so the rule is not vacuous', () => {
+describe('lock callers: only adapters.js, refs.js, store.js and core/reminders.js call withTasksLock (item 24; v1.8.2)', () => {
+  test('the real tree: exactly those four, so the rule is not vacuous', () => {
     assert.deepEqual(lockCallers(readSources()), LOCK_CALLERS);
   });
 
