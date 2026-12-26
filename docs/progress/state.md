@@ -241,6 +241,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.7.3's Finalize | 28 logical | about 62 GB | 8 (`MP_WORKERS`) | v1.7.3 0bdaccd | 6959 | 540 | 4922 passed, 380 skipped, 3 load failures (`[desktop]` and `[tablet] data-notices` N9 and `[webkit] events-list` EL1, each a 60 s timeout, each 3 of 3 alone; another project's tests on the machine, load up to about 80); timing pass 87 passed, 2 skipped (run alone); the matrix (at 7 workers) 270 passed, 1170 PNGs | e2e first pass 26.3 min, timing pass 12.1 min |
 | New machine, v1.8.0's integrate | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.0 3a06e14 (server with Finalize's two: 631) | 6960 | 629 | 4922 passed, 380 skipped, 3 load failures (`[mobile] task-keys` K7, `[webkit] events-list` EL1, `[webkit] bugs-b21` B21; each 3 of 3 alone); timing pass 87 passed, 2 skipped (run alone); no matrix (server only) | e2e first pass 24 min, timing pass 14 min |
 | New machine, v1.8.1's integrate | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.1 891e21b (server with Finalize's two: 836) | 6960 | 834 | 4922 passed, 380 skipped, 3 load failures (`[tablet] data-notices` N9, `[tablet] move-swap` MS8, `[webkit] events-list` EL1; each a 60 s timeout, each 3 of 3 alone; another project's suite on the machine, load up to 115); timing pass 87 passed, 2 skipped (run alone); no matrix (server only) | e2e first pass 23 min, timing pass 12 min |
+| New machine, v1.8.2's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.2 3bff8d9 | 7256 | 836 | 4988 passed, 453 skipped, 1 load failure (`[webkit] events-list` EL1); timing, run alone, 88 passed, 2 skipped | first pass 21.1 min, timing 18.6 min (another project's tests on the machine); matrix 1290 PNGs in 4.8 min at 7 workers |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -371,6 +372,8 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
 - **v1.8.1 (integrate, a server-only branch), at 10 workers:** another project's suite ran on the machine (load up to 115):
   `[tablet] data-notices` N9, `[tablet] move-swap` MS8 and `[webkit] events-list` EL1, all 60 s test timeouts, each 3 of 3
   alone; no test changed.
+- **v1.8.2 (integrate and Finalize), at 10 workers:** `[webkit] events-list` EL1 again (60 s test timeout; 3 of 3 alone at 12 s); no test changed. Another
+  project's suite ran on the machine during Finalize (load averages up to about 200).
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.
