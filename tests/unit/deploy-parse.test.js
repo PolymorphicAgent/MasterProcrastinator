@@ -7,11 +7,13 @@ import {
   DeployParseError,
   contextFiles,
   dockerignoreIncludes,
+  interpolate,
   jsonForm,
   parseArg,
   parseCopy,
   parseDockerfile,
   parseDockerignore,
+  parseDotenv,
   parseEnv,
   parseYaml,
 } from '../helpers/deploy-parse.js';
@@ -190,5 +192,50 @@ describe('parseYaml', () => {
     assert.deepEqual(parseYaml('bind: { create_host_path: false, n: 2 }'), { bind: { create_host_path: false, n: 2 } });
     refuses(() => parseYaml('bind: { "a": 1 }'), /quoted item/);
     refuses(() => parseYaml('bind: { x }'), /cannot read a flow mapping entry/);
+  });
+});
+
+describe('parseDotenv', () => {
+  test('NAME=value and NAME=\'value\' between comments and blank lines; spaces and apostrophes inside an unquoted value stay', () => {
+    const text = ['# a comment', '', 'A=1', '  B=two words  ', "C='x # y $z'", "D=https://<this site's address>/", 'E=', "F=''", '# G=commented'].join('\r\n');
+    assert.deepEqual(parseDotenv(`\uFEFF${text}\n`), { A: '1', B: 'two words', C: 'x # y $z', D: "https://<this site's address>/", E: '', F: '' });
+  });
+  test('refuses what Compose would read by other rules, and a name given twice', () => {
+    refuses(() => parseDotenv('A=1\nA=2'), /line 2: duplicate key/);
+    refuses(() => parseDotenv('A="x"'), /double quote/);
+    refuses(() => parseDotenv('A=x"y'), /double quote/);
+    refuses(() => parseDotenv("A='x\"y'"), /double quote/);
+    refuses(() => parseDotenv('export A=1'), /not a NAME=value line/);
+    refuses(() => parseDotenv('A = 1'), /not a NAME=value line/);
+    refuses(() => parseDotenv('A'), /not a NAME=value line/);
+    refuses(() => parseDotenv('A=abc#def'), /holds "#" or "\$"/);
+    refuses(() => parseDotenv('A=x # a comment'), /holds "#" or "\$"/);
+    refuses(() => parseDotenv('A=$HOME'), /holds "#" or "\$"/);
+    refuses(() => parseDotenv('A= x'), /starts with a space/);
+    refuses(() => parseDotenv("A='open"), /single-quoted/);
+    refuses(() => parseDotenv("A='"), /single-quoted/);
+    refuses(() => parseDotenv("A='x' # a comment"), /single-quoted/);
+    refuses(() => parseDotenv("A='it's'"), /single-quoted/);
+    refuses(() => parseDotenv("A='x\\'"), /single-quoted/);
+    refuses(() => parseDotenv('__proto__=1'), /refused/);
+    refuses(() => parseDotenv(null), /not a string/);
+  });
+});
+
+describe('interpolate', () => {
+  test('${NAME:-default}: the value when set, the default when unset or empty; a value without "$" is itself', () => {
+    assert.equal(interpolate('${A:-d}', { A: 'x y' }), 'x y');
+    assert.equal(interpolate('${A:-d}', {}), 'd');
+    assert.equal(interpolate('${A:-d}', { A: '' }), 'd');
+    assert.equal(interpolate('${A:-}', {}), '');
+    assert.equal(interpolate('${A:-./data}', { B: 'other' }), './data');
+    assert.equal(interpolate('${constructor:-d}', {}), 'd');
+    assert.equal(interpolate('0.0.0.0', {}), '0.0.0.0');
+  });
+  test('refuses every other form', () => {
+    for (const value of ['${A}', '$A', '${A-d}', '${A:?set it}', '${A?x}', '${A:+x}', 'x${A:-}', '${A:-}y', '${A:-${B:-}}', '${A:-}${B:-}', '$$A']) {
+      refuses(() => interpolate(value, { A: 'x' }), /only \$\{NAME:-default\} is read/);
+    }
+    refuses(() => interpolate(8080, {}), /not a string/);
   });
 });

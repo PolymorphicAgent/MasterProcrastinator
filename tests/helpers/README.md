@@ -899,10 +899,13 @@ list), and its `HEADERS` line must follow `server/lib/headers.mjs`.
 Nothing here needs Docker, a browser or the network. Run them with `npm run test:unit` and `npm run test:server`.
 
 - **`deploy-parse.js`** reads the three deploy files for `tests/unit/deploy-agreement.test.js`, `deploy-compose.test.js`,
-  `deploy-readme.test.js` and `tests/server/deploy-image.test.js`: `readDockerfile()` (instructions in order, upper-cased, with
+  `deploy-readme.test.js`, `tests/server/deploy-image.test.js` and `tests/server/deploy-reminders.test.js`: `readDockerfile()` (instructions in order, upper-cased, with
   continuations joined and comments dropped; `parseCopy`, `jsonForm`, `parseEnv`, `parseArg` read one instruction's
   arguments), `readDockerignore()` with `contextFiles(rules, files)` (an emulated build context: the last matching rule wins),
-  and `readCompose()` over `parseYaml`, which reads only the YAML the compose file uses. **Every parser throws
+  and `readCompose()` over `parseYaml`, which reads only the YAML the compose file uses. `parseDotenv(text)` reads a
+  `deploy/.env` text (comments, blank lines, `NAME=value`, `NAME='value'`; a repeated name, a double quote, `export`, and a
+  `#` or `$` in an unquoted value are refused), and `interpolate(value, env)` resolves `${NAME:-default}`, the one form of
+  the compose file's environment (unset and empty both give the default; a value without `$` is itself). **Every parser throws
   `DeployParseError` on what it doesn't know** (an unknown instruction, a here-document, an anchor, a duplicate key, a bracket
   pattern in the `.dockerignore`), so a file the test can't read fails and never passes. Every test that uses it also asserts
   that it read a `FROM`, a `COPY` and a `CMD`: a parser that reads nothing must fail. Paths come from `SITE` and `DEV_ONLY` in
