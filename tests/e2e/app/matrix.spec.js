@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`): every preset in thirty-nine scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-nine PNGs per preset per project: 1170), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes): every preset in forty-three scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, forty-three PNGs per preset per project: 1290), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -88,6 +88,13 @@
 // 1200 px the list stands left of the middle, with the rail beside it; below, the closed block is above the list, so the cards are lower) and every calendar shot
 // at 1440 px (the calendar is as wide as the list and the rail). On a phone `drag-cards` scrolls its last card out of the engine's edge zone before the drag.
 //
+// The tenth (`... in the reminder scenes`, v1.8.2) has four, at `/`, each with `mockReminders` (reminders-support.js) on the context's route, its clock the matrix's, so
+// nothing leaves the machine: `notify-locked` (Settings › Notifications on a browser that never unlocked: what is sent, the topic and the access key), `notify-on` (unlocked,
+// the panel at its top: the status with the server's lines), `notify-paused` (paused, a key with two devices, the panel scrolled to its end: Include titles, the devices and
+// Turn reminders off) and `notify-ask` (About's "Always open classic" pressed while reminders run: the question). Each waits for the load's send, the drawn status and the
+// device rows before it scrolls. What changes by design in v1.8.2 and is for Finalize's look review: every task and event dialog (Remind me's hint), `about`, `settings-about`
+// (the Privacy section and the Reminders section) and `whatsnew`.
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
@@ -111,6 +118,9 @@ import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { THEME_WORDS } from '../../../src/ui/settings/theme-model.js';
 import { EDGE } from '../../../src/ui/pointer-drag.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
+import { DEVICE, mockReminders, remindersState, seedReminders } from './reminders-support.js';
+import { REMINDER_WORDS } from '../../../src/ui/reminders-model.js';
+import { ALWAYS_CLASSIC_TEXT, CLASSIC_REMINDER_WORDS } from '../../../src/ui/settings/about.js';
 import {
   bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
   cellOf, chipOf, dayOf, dragChip, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
@@ -1084,6 +1094,94 @@ const CALENDAR_SCENES = [
   },
 ];
 
+/**
+ * The reminder scenes (v1.8.2), at `/`: Settings › Notifications locked, on (its top) and paused (two devices, its end), and About's question. Two items with lead
+ * times (three reminders) after the matrix's clock; `server` is the scene's own mock.
+ */
+const remindList = () => [
+  plain('t_remind_report', 'Write the lab report', { due: '2026-12-21', dueTime: '10:00', reminders: [60, 1440] }),
+  plain('t_remind_standup', 'Team standup', { kind: 'event', due: '2026-12-22', dueTime: '14:00', reminders: [15] }),
+];
+let server = null;
+const seedRemind = async (page, id, mode, devices = []) => {
+  server = await mockReminders(page.context(), { now: NOW.getTime() });
+  for (const [token, device] of devices) server.devices.set(token, device);
+  await seedReminders(page, { mode, list: remindList(), settings: { defaults: [1440], allDayTime: '08:30' }, device: DEVICE, local: { [ACTIVE]: id } });
+};
+/** The load's send has landed and nothing is under way. */
+const loadSent = async (page) => {
+  await expect.poll(() => server.count('schedule')).toBe(1);
+  await expect.poll(async () => (await remindersState(page)).running).toBe(false);
+};
+const notifications = async (page) => (await openSettingsTab(page, 'Notifications')).getByRole('tabpanel', { name: 'Notifications', exact: true });
+const OTHER_DEVICE = ['o'.repeat(43), { id: '1111111111111111', created: NOW.getTime() - 40 * DAY, lastSync: NOW.getTime() - 2 * DAY }];
+
+const REMINDER_SCENES = [
+  {
+    name: 'notify-locked',
+    seedIt: (page, id) => seedRemind(page, id, 'locked'),
+    reach: async (page) => {
+      const panel = await notifications(page);
+      await expect(panel.getByRole('button', { name: REMINDER_WORDS.unlock, exact: true })).toBeVisible();
+      await expect(panel.getByRole('textbox', { name: REMINDER_WORDS.topicLabel, exact: true })).toHaveValue('');
+      expect(server.calls).toEqual([]);
+    },
+  },
+  {
+    name: 'notify-on',
+    seedIt: (page, id) => seedRemind(page, id, 'on'),
+    reach: async (page) => {
+      await loadSent(page);
+      const panel = await notifications(page);
+      await expect(panel.getByText(REMINDER_WORDS.on, { exact: true })).toBeVisible();
+      await expect(panel.getByText(/^3 reminders on the server, last sent to it Dec 19, 2026, 10:00\sAM\.$/)).toBeVisible();
+      await expect(panel.locator('.notify-device-row')).toHaveCount(1);
+      await expect(panel.getByText(REMINDER_WORDS.on, { exact: true })).toBeInViewport({ ratio: 1 });
+      expect(server.problems).toEqual([]);
+    },
+  },
+  {
+    name: 'notify-paused',
+    seedIt: (page, id) => seedRemind(page, id, 'paused', [OTHER_DEVICE]),
+    reach: async (page) => {
+      await loadSent(page);
+      const panel = await notifications(page);
+      await expect(panel.getByText(REMINDER_WORDS.paused, { exact: true })).toBeVisible();
+      await expect(panel.getByText(/^0 reminders on the server/)).toBeVisible();
+      const rows = panel.locator('.notify-device-row');
+      await expect(rows).toHaveCount(2);
+      await panel.evaluate((el) => {
+        for (let box = el; box !== null; box = box.parentElement) if (box.scrollHeight > box.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(box).overflowY)) {
+          box.scrollTop = box.scrollHeight;
+          return;
+        }
+      });
+      const off = panel.getByRole('button', { name: REMINDER_WORDS.turnOff, exact: true });
+      await expect(off).toBeInViewport({ ratio: 1 });
+      await expect(rows.last()).toBeInViewport({ ratio: 1 });
+      await expect(panel.getByRole('switch', { name: REMINDER_WORDS.titlesLabel, exact: true })).toBeInViewport();
+      await page.mouse.move(2, 2);
+      expect(server.problems).toEqual([]);
+    },
+  },
+  {
+    name: 'notify-ask',
+    seedIt: (page, id) => seedRemind(page, id, 'on'),
+    reach: async (page) => {
+      await loadSent(page);
+      const dialog = await openSettingsTab(page, 'About');
+      await expect(dialog.getByRole('tabpanel', { name: 'About', exact: true }).locator('.md-doc')).toHaveCount(2);
+      await dialog.getByRole('switch', { name: ALWAYS_CLASSIC_TEXT, exact: true }).click();
+      const question = dialogNamed(page, CLASSIC_REMINDER_WORDS.title);
+      await expect(question).toBeVisible();
+      await expect(question.getByRole('button', { name: CLASSIC_REMINDER_WORDS.cancel, exact: true })).toBeFocused();
+      await expect(question.getByRole('button', { name: CLASSIC_REMINDER_WORDS.keep, exact: true })).toBeVisible();
+      await page.mouse.move(2, 2);
+      expect(server.problems).toEqual([]);
+    },
+  },
+];
+
 /** The field's first frame: its texture is loaded and a frame was drawn (a static one under reduced motion). */
 async function fieldDrawn(page) {
   await expect.poll(async () => {
@@ -1179,6 +1277,13 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(175_000);
     await prepare(page);
     for (const scene of DATA_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the reminder scenes @matrix`, async ({ page }, testInfo) => {
+    // four scenes of one load each (Notifications locked, on and paused, and About's question), each with its own mock server
+    test.setTimeout(140_000);
+    await prepare(page);
+    for (const scene of REMINDER_SCENES) await appScene(page, testInfo, id, scene);
   });
 
   test(`the ${id} preset in the calendar scenes @matrix`, async ({ page }, testInfo) => {
