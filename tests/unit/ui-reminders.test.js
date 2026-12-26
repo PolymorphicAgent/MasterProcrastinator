@@ -37,6 +37,13 @@ describe('the words of the tab', () => {
     assert.equal(W.turnOffText, 'This deletes this device\'s data from the server: its topic, its schedule and any titles. To turn reminders on again you need your access key.');
     assert.equal(W.leaving, 'Reminders are off here. This device\'s data is deleted from the server as soon as it can be reached.');
     assert.equal(W.unknown, 'Your browser\'s storage can\'t be read right now.');
+    // what worked, for the status line (review U27-1)
+    assert.equal(W.pausedNow, 'Reminders paused.');
+    assert.equal(W.resumed, 'Reminders resumed.');
+    assert.equal(W.unlocked, 'Reminders are on now.');
+    assert.equal(W.unlockedPaused, 'This device is unlocked. Reminders are paused.');
+    assert.equal(W.turnedOff, 'Reminders are off.');
+    assert.equal(W.deviceForgotten, 'Device forgotten.');
   });
 
   test('a Retry-After is whole minutes rounded up, singular at 1; none without a valid one', () => {
@@ -74,6 +81,10 @@ describe('the words of the tab', () => {
     assert.equal(f('storage', 'resume'), 'Couldn\'t resume reminders. Try again in a moment; your storage may be full.');
     assert.equal(f('storage', 'off'), 'Couldn\'t turn reminders off. Try again in a moment; your storage may be full.');
     assert.equal(f('storage', 'save'), 'Couldn\'t save this in your browser. Try again in a moment; your storage may be full.');
+    // a test or a list writes nothing: a read that failed is not a save that failed (review O27-1)
+    assert.equal(f('storage', 'test'), 'Your browser\'s storage can\'t be read right now.');
+    assert.equal(f('storage', 'list'), 'Your browser\'s storage can\'t be read right now.');
+    assert.equal(testText({ status: 'failed', cause: 'storage' }), 'Your browser\'s storage can\'t be read right now.');
     assert.equal(f('offline', 'pause'), 'You\'re offline, so the server hasn\'t confirmed it yet.');
     assert.equal(f('failed', 'pause'), 'The server hasn\'t confirmed it yet.');
     assert.equal(f('refused', 'save'), 'The server didn\'t answer. Try again in a moment.', '403 words are the unlock\'s only');
@@ -320,7 +331,7 @@ describe('buildNotifications: unlock', () => {
     assert.deepEqual(t.reminders.named('unlock'), [['unlock', { key: KEY, topic: TOPIC }]]);
     assert.equal(key.value, '');
     assert.equal(topic.value, '');
-    assert.equal(t.status(), '');
+    assert.equal(t.status(), W.unlocked);
     assert.equal(t.doc.activeElement, t.heading('Reminders'), 'Unlock is gone: the focus is on the section\'s heading');
     assert.ok(t.button('Pause'));
     assert.equal(t.reminders.named('status').length, 1);
@@ -494,10 +505,11 @@ describe('buildNotifications: pause and resume', () => {
     assert.equal(button.textContent, 'Resume');
     assert.equal(t.doc.activeElement, button);
     assert.ok(t.text().includes('Paused.'));
-    assert.equal(t.status(), '');
+    assert.equal(t.status(), W.pausedNow);
     t.reminders.answers.resume = () => { t.reminders.set({ mode: 'on', quiet: false }); return { status: 'ok' }; };
     await t.press(button);
     assert.equal(button.textContent, 'Pause');
+    assert.equal(t.status(), W.resumed);
     assert.equal(t.reminders.named('pause').length, 1);
     assert.equal(t.reminders.named('resume').length, 1);
   });
@@ -768,7 +780,7 @@ describe('buildNotifications: devices and turning off', () => {
     await t.press(t.rows()[1].byTag('button')[0]);
     assert.deepEqual(t.reminders.named('forget'), [['forget', 'fedcba9876543210']]);
     assert.equal(t.rows().length, 1);
-    assert.equal(t.status(), '');
+    assert.equal(t.status(), W.deviceForgotten);
     assert.equal(t.doc.activeElement, t.heading('Devices with this key'));
   });
 
@@ -824,7 +836,7 @@ describe('buildNotifications: devices and turning off', () => {
     assert.equal(t.reminders.named('turnOff').length, 2);
     assert.ok(t.button('Unlock'));
     assert.equal(t.doc.activeElement, t.heading('Reminders'));
-    assert.equal(t.status(), '');
+    assert.equal(t.status(), W.turnedOff);
   });
 
   test('one question at a time', async () => {
@@ -846,5 +858,109 @@ describe('buildNotifications: devices and turning off', () => {
     release({ status: 'failed', cause: 'offline' });
     await settle();
     assert.equal(t.status(), '');
+  });
+});
+
+describe('buildNotifications: what worked is said, while it is true (review U27-1)', () => {
+  const unlockAs = async (state) => {
+    const t = setup();
+    t.reminders.answers.unlock = () => { t.reminders.set(state); return { status: 'ok' }; };
+    t.type(t.input('ntfy topic'), TOPIC);
+    t.type(t.input('Access key'), KEY);
+    await t.press(t.button('Unlock'));
+    return t;
+  };
+
+  test('each press that worked, and the sentence goes when the mode moves on', async () => {
+    const pausing = setup(on());
+    pausing.reminders.answers.pause = () => { pausing.reminders.set({ mode: 'paused' }); return { status: 'ok' }; };
+    await pausing.press(pausing.button('Pause'));
+    assert.equal(pausing.status(), W.pausedNow);
+    pausing.reminders.set({ report: report() });
+    assert.equal(pausing.status(), W.pausedNow, 'the same mode keeps it');
+    pausing.reminders.set({ mode: 'on' });
+    assert.equal(pausing.status(), '');
+
+    const resuming = setup(paused());
+    resuming.reminders.answers.resume = () => { resuming.reminders.set({ mode: 'on' }); return { status: 'ok' }; };
+    await resuming.press(resuming.button('Resume'));
+    assert.equal(resuming.status(), W.resumed);
+    resuming.reminders.set({ mode: 'paused' });
+    assert.equal(resuming.status(), '');
+
+    const unlocking = await unlockAs(on());
+    assert.equal(unlocking.status(), W.unlocked);
+    unlocking.reminders.set({ mode: 'paused' });
+    assert.equal(unlocking.status(), '');
+    const still = await unlockAs(paused()); // a device that was forgotten while paused: an unlock leaves `paused`
+    assert.equal(still.status(), W.unlockedPaused);
+    still.reminders.set({ mode: 'on' });
+    assert.equal(still.status(), '');
+
+    const off = setup(on());
+    off.reminders.answers.turnOff = () => { off.reminders.set({ mode: 'locked', topic: null }); return { status: 'ok' }; };
+    await off.press(off.button('Turn reminders off'));
+    assert.equal(off.status(), W.turnedOff);
+    off.reminders.set(on());
+    assert.equal(off.status(), '');
+
+    const forgetting = setup(on(), { answers: { devices: { status: 'ok', devices: DEVICES } } });
+    await settle();
+    forgetting.reminders.answers.forget = { status: 'ok', list: { status: 'ok', devices: [DEVICES[0]] } };
+    await forgetting.press(forgetting.rows()[1].byTag('button')[0]);
+    assert.equal(forgetting.status(), W.deviceForgotten);
+    forgetting.reminders.set({ mode: 'locked', topic: null });
+    assert.equal(forgetting.status(), '');
+  });
+
+  test('a Pause answered after another tab resumed says nothing', async () => {
+    const t = setup(on());
+    t.reminders.answers.pause = { status: 'ok' }; // the mode is `on` again when the answer comes
+    await t.press(t.button('Pause'));
+    assert.equal(t.status(), '');
+  });
+});
+
+describe('buildNotifications: a Turn off the server has not heard (review U27-2)', () => {
+  const failing = async (cause, mode) => {
+    const t = setup(on());
+    t.reminders.answers.turnOff = () => { t.reminders.set({ mode }); return { status: 'failed', cause }; };
+    await t.press(t.button('Turn reminders off'));
+    return t;
+  };
+
+  test('its sentence goes when the engine\'s own retry has deleted the device', async () => {
+    for (const cause of ['offline', 'failed']) {
+      const t = await failing(cause, 'leaving');
+      assert.equal(t.status(), failureText({ cause }, 'off'));
+      t.reminders.set({ waiting: true });
+      assert.equal(t.status(), failureText({ cause }, 'off'), 'still leaving: it stays');
+      t.reminders.set({ mode: 'locked', topic: null });
+      assert.equal(t.status(), '', cause);
+    }
+  });
+
+  test('a retry that landed before the answer leaves no sentence; a flag that could not be written keeps its own', async () => {
+    const late = await failing('failed', 'locked');
+    assert.equal(late.status(), '');
+    const unwritten = await failing('storage', 'on');
+    assert.equal(unwritten.status(), W.offStorage);
+    unwritten.reminders.set({ report: report() });
+    assert.equal(unwritten.status(), W.offStorage);
+  });
+});
+
+describe('buildNotifications: the buttons are filled like the other tabs\' (review U27-3)', () => {
+  test('section actions have no class of their own; Unlock is primary, Forget a small ghost, Turn off a ghost in danger', async () => {
+    const locked = setup();
+    assert.equal(locked.button('Generate').className, '');
+    assert.equal(locked.button('Unlock').className, 'primary-btn');
+    assert.equal(setup({ mode: 'leaving', topic: TOPIC }).button('Try again').className, '');
+    const t = setup(on(), { answers: { devices: { status: 'ok', devices: DEVICES } } });
+    await settle();
+    for (const text of ['Pause', 'Generate', 'Save topic', 'Send test notification']) assert.equal(t.button(text).className, '', text);
+    assert.equal(setup(paused()).button('Resume').className, '');
+    assert.equal(t.rows()[1].byTag('button')[0].className, 'ghost-btn small');
+    assert.equal(t.button('Turn reminders off').className, 'ghost-btn danger-btn');
   });
 });

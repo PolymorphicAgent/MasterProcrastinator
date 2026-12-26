@@ -806,10 +806,10 @@ function reloadStuck() {
 // continuation) and reloads when it is restored, so it never holds `mp.preview` while nobody can see it.
 // Real mode: a page that becomes visible or is restored looks at the stored list again, and re-reads the theme and the particle values
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
-function lookAgain() {
+function lookAgain({ restored = false } = {}) {
   S.store.resync();
   // v1.7.0: and asks about another build (a phone fires no `focus` when it comes back); the check writes nothing.
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh(), () => S.updates?.look(), () => S.reminders?.shown()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh(), () => S.updates?.look(), () => (restored ? S.reminders?.restored() : undefined), () => S.reminders?.shown()]) {
     try {
       refresh();
     } catch (error) {
@@ -852,7 +852,7 @@ window.addEventListener('pagehide', (e) => {
 window.addEventListener('pageshow', (e) => {
   if (!e.persisted) return;
   if (mode === 'preview') location.reload();
-  else if (!S.dead && S.store !== null) lookAgain();
+  else if (!S.dead && S.store !== null) lookAgain({ restored: true }); // the reminders don't trust keys that look as they were
 });
 
 window.addEventListener('mp-retire', onRetire);

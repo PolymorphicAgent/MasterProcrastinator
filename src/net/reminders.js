@@ -3,7 +3,7 @@
 //
 //   const reminders = createReminders({ local, locks, store, updates, attention, live, now });
 //     attention()   whether the page is shown and has the focus; live() false: the page is dead and starts nothing
-//   For main.js:     load()  tick()  shown()  hidden()  online()
+//   For main.js:     load()  tick()  shown()  restored()  hidden()  online()
 //   For the UI:      state()  onChange(fn)  fresh()  unlock({ key, topic })  setTopic(topic)  pause()  resume()  turnOff()
 //                    change({ includeTitles | defaults | allDayTime })  test()  status()  devices()  forget(id)
 //
@@ -531,7 +531,15 @@ export function createReminders({ local, locks, store, updates, attention, live,
     else if (!outdated() && beatDue()) go({ again: true });
   }
 
-  /** The page is shown again (or back from the back/forward cache, which got no events). A heartbeat only after an update check, whose verdict is read then. */
+  /**
+   * The page is back from the back/forward cache. It may have heard of no change while it was away, and the keys can look as they did after two of them (resumed
+   * and paused again), so they are read as changed: one send, a moment later, and nothing is quiet until it lands. A locked browser asks nothing.
+   */
+  function restored() {
+    if (live()) look(true);
+  }
+
+  /** The page is shown again (restored too, or back from a freeze). A heartbeat only after an update check, whose verdict is read then. */
   async function shown() {
     if (!live()) return;
     look();
@@ -670,7 +678,7 @@ export function createReminders({ local, locks, store, updates, attention, live,
         adoptOwn();
         return res.status === 'ok' ? ok() : failed('locked');
       }));
-      return result ?? failed('storage');
+      return result ?? failed('failed'); // the send lock never came: no request was made, and nothing of the browser's storage was tried
     } finally {
       topicGen += 1;
     }
@@ -735,6 +743,7 @@ export function createReminders({ local, locks, store, updates, attention, live,
     load,
     tick,
     shown,
+    restored,
     hidden,
     online,
     state,

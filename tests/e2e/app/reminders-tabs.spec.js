@@ -15,6 +15,7 @@
 //   RT6  an outdated tab not following
 //   RT7, RT8  another tab's Pause or Turn off not finished when that tab is closed offline
 //   RT9  another tab's Resume not making this page forget that its empty schedule landed
+//   RT10 a page restored from the back/forward cache trusting keys that look as they were
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -315,3 +316,24 @@ test('RT9. paused here, resumed and paused again by another tab whose send fails
   expect(await page.evaluate(() => localStorage.getItem('mp.classic'))).toBeNull();
   expect(server.problems).toEqual([]);
 });
+
+// A real back/forward cache can't be driven here: the other tab's two writes are made in this page, which so hears no event of them, and the restore's
+// `pageshow` is fired by hand.
+test('RT10. a page restored from the back/forward cache after a Resume and a Pause it did not hear sends the empty schedule again', async ({ page, context }) => {
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await seedReminders(page, { mode: 'paused', list: LIST() });
+  await openReady(page);
+  await landed(server, page, 1);
+  await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem('mp.reminders'));
+    for (const paused of [false, true]) localStorage.setItem('mp.reminders', JSON.stringify({ ...settings, paused }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await run(page, 4000);
+  expect(server.count('schedule'), 'a little later than the tab that changed them').toBe(1);
+  await run(page, 2000);
+  await landed(server, page, 2);
+  expect(server.schedules()[1]).toEqual([]);
+  expect(server.problems).toEqual([]);
+});
+

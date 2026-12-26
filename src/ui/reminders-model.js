@@ -56,6 +56,13 @@ export const REMINDER_WORDS = Object.freeze({
   nothingSent: 'nothing sent yet',
   forgetTitle: 'Forget this device?',
   forgetText: 'Its data is deleted from the server.',
+  // ---------- what worked, for the status line ----------
+  pausedNow: 'Reminders paused.',
+  resumed: 'Reminders resumed.',
+  unlocked: 'Reminders are on now.',
+  unlockedPaused: 'This device is unlocked. Reminders are paused.',
+  turnedOff: 'Reminders are off.',
+  deviceForgotten: 'Device forgotten.',
   turnOff: 'Turn reminders off',
   turnOffTitle: 'Turn reminders off?',
   turnOffText: 'This deletes this device\'s data from the server: its topic, its schedule and any titles. To turn reminders on again you need your access key.',
@@ -123,7 +130,8 @@ export function whenText(ms) {
 }
 
 const W = REMINDER_WORDS;
-const STORAGE_TEXT = Object.freeze({ unlock: W.unlockStorage, pause: W.pauseStorage, resume: W.resumeStorage, off: W.offStorage });
+// A test and a list write nothing: their storage failure is a read that failed, not a save.
+const STORAGE_TEXT = Object.freeze({ unlock: W.unlockStorage, pause: W.pauseStorage, resume: W.resumeStorage, off: W.offStorage, test: W.unknown, list: W.unknown });
 
 /**
  * The sentence for a press that failed, `result` being the engine's `{ status: 'failed', cause, retryAfter }`; '' when the tab itself says it (a state the

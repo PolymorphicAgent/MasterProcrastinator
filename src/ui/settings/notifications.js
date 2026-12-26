@@ -40,7 +40,7 @@ function el(doc, tag, className = '', text = null) {
   return e;
 }
 
-function button(doc, label, className = 'ghost-btn') {
+function button(doc, label, className = '') {
   const b = el(doc, 'button', className, label);
   b.type = 'button';
   return b;
@@ -217,6 +217,15 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
     holds = text === '' ? null : until;
     if (line.textContent !== text) line.textContent = text;
   }
+
+  /** Say `text` while `still(state)` answers true: not at all when the answer came after the state moved on. */
+  function sayWhile(text, still) {
+    say(text, still);
+    if (holds !== null && !holds(reminders.state())) say('');
+  }
+
+  /** A press worked: say so while the mode is the one it made. */
+  const done = (text, mode) => sayWhile(text, (state) => state.mode === mode);
 
   /** Run a redraw; a focused control that it takes away leaves the focus on its section's heading. */
   function keeping(redraw) {
@@ -479,10 +488,15 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
     }
     const result = await press(unlockBtn, () => reminders.unlock({ key, topic }));
     if (result === null) return;
-    if (result.status === 'ok') {
-      keyInput.value = '';
-      newTopic.value = '';
-    } else say(failureText(result, 'unlock'));
+    if (result.status !== 'ok') {
+      say(failureText(result, 'unlock'));
+      return;
+    }
+    keyInput.value = '';
+    newTopic.value = '';
+    // an unlock leaves `paused` as it was: a device that was forgotten while paused comes back paused
+    if (reminders.state().mode === 'paused') done(W.unlockedPaused, 'paused');
+    else done(W.unlocked, 'on');
   }
 
   async function toggle() {
@@ -499,11 +513,13 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
     }
     if (disposed) return;
     draw();
-    if (result.status !== 'ok') {
+    if (result.status === 'ok') {
+      if (resuming) done(W.resumed, 'on');
+      else done(W.pausedNow, 'paused');
+    } else {
       const unheard = !resuming && result.cause !== 'storage';
       // the sentence about a Pause the server hasn't heard of goes once it has
-      say(failureText(result, resuming ? 'resume' : 'pause'), unheard ? (state) => state.mode === 'paused' && !state.quiet : null);
-      if (unheard && holds !== null && !holds(reminders.state())) say('');
+      sayWhile(failureText(result, resuming ? 'resume' : 'pause'), unheard ? (state) => state.mode === 'paused' && !state.quiet : null);
     }
     pressed(since);
   }
@@ -545,7 +561,13 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
 
   async function turnOff(control) {
     const result = await press(control, () => reminders.turnOff());
-    if (result !== null && result.status !== 'ok') say(failureText(result, 'off'));
+    if (result === null) return;
+    if (result.status === 'ok') {
+      done(W.turnedOff, 'locked');
+      return;
+    }
+    // the sentence about a server that hasn't heard goes once it has (the engine tries again by itself); a flag that couldn't be written stays said
+    sayWhile(failureText(result, 'off'), result.cause === 'storage' ? null : (state) => state.mode === 'leaving');
   }
 
   /** A question first, one at a time; true when the answer is yes and Settings is still open. */
@@ -576,12 +598,10 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
     // it is gone, whether or not the list could be asked again
     devicesSeq += 1;
     const after = result.list;
-    if (after.status === 'ok') list = after.devices;
-    else {
-      list = (list ?? []).filter((d) => d.id !== deviceId);
-      say(failureText(after, 'list'));
-    }
+    list = after.status === 'ok' ? after.devices : (list ?? []).filter((d) => d.id !== deviceId);
     draw();
+    if (after.status === 'ok') done(W.deviceForgotten, reminders.state().mode);
+    else say(failureText(after, 'list'));
   }
 
   const generate = (input) => {

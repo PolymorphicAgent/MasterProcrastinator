@@ -1291,6 +1291,35 @@ describe('other tabs', () => {
     }
   });
 
+  test('restored from the back/forward cache: the keys are read as changed even if they are as they were, and one send goes (review D27-1)', async () => {
+    for (const [mode, away, back, sent] of [
+      ['paused', { enabled: true, paused: false }, { enabled: true, paused: true }, '[]'],
+      ['on', { enabled: true, paused: true }, { enabled: true, paused: false }, 'full'],
+    ]) {
+      const w = world(MODES[mode]);
+      const t = await loaded(w);
+      w.origin.delivery = 'hold'; // two changes of another tab, neither of them heard
+      otherTab(w, away);
+      otherTab(w, back);
+      t.r.shown();
+      await settle(10_000, 100);
+      assert.equal(calls.length, 0, `${mode}: being shown alone finds the same keys`);
+      t.r.restored();
+      assert.deepEqual([t.r.state().waiting, t.r.state().quiet], [true, false], mode);
+      t.r.shown(); // main.js looks again after it
+      await settle(4900, 100);
+      assert.equal(calls.length, 0, mode);
+      await settle(200, 100);
+      assert.deepEqual([kinds(), t.r.state().waiting], [[sent], false], mode);
+      calls = [];
+    }
+    const locked = world({}).tab();
+    locked.r.restored();
+    await long(60_000);
+    assert.equal(calls.length, 0, 'a locked browser asks nothing');
+    assert.equal(locked.r.state().waiting, false);
+  });
+
   test('shown again with a send waiting: at once', async () => {
     const w = world(ON);
     const t = w.tab();
@@ -1415,6 +1444,23 @@ describe('the topic, the status, the test and the devices', () => {
     assert.deepEqual(await finish(t.r.setTopic(TOPIC)), { status: 'failed', cause: 'failed' });
     assert.equal(t.r.state().topic, TOPIC_2);
     assert.deepEqual(t.store.tracked, ['save', 'save']);
+  });
+
+  test('setTopic that never gets the send lock is `failed`: no request was made, and no storage is blamed (review C27-1)', async () => {
+    const w = world(ON);
+    const t = await loaded(w);
+    let release;
+    const holding = navigator.locks.request('mp.reminders', () => new Promise((r) => { release = r; }));
+    try {
+      const pressed = t.r.setTopic(TOPIC_2);
+      await long(30_000);
+      assert.deepEqual(await finish(pressed), { status: 'failed', cause: 'failed' });
+      assert.equal(calls.length, 0);
+      assert.equal(JSON.parse(w.stored(D)).topic, TOPIC);
+    } finally {
+      release(); // else a failure here would hold the lock under the tests that follow
+      await holding;
+    }
   });
 
   test('a status with another topic corrects the stored one; its result holds no topic', async () => {

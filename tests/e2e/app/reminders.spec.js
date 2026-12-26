@@ -460,7 +460,7 @@ test('RM6. the test notification, a new topic, and the devices with Forget', asy
     await question.getByRole('button', { name: W.forget, exact: true }).click();
     await expect(rows).toHaveCount(1);
     await expect.poll(() => server.count('devices')).toBeGreaterThan(asked);
-    await expect(line).toHaveText('');
+    await expect(line).toHaveText(W.deviceForgotten);
     await expect(rows.nth(0)).toContainText(W.thisDevice);
     expect(server.devices.get(TOKEN).id).toBe(DEVICE_ID);
   });
@@ -498,6 +498,7 @@ test('RM7. Turn reminders off while offline: kept as leaving until the server ca
   await expect.poll(() => server.count('device')).toBe(1);
   await expect(unlock).toBeVisible();
   await expect(panel.getByText(W.leaving, { exact: true })).toBeHidden();
+  await expect(line, 'the offline sentence is not true any more').toHaveText('');
   expect((await remindersStored(page)).device).toBeNull();
   expect(server.calls.filter((c) => c.route === 'device')[0]).toMatchObject({ token: TOKEN, id: DEVICE_ID });
 
@@ -824,18 +825,23 @@ test('RM11. by keyboard: unlock, Pause and Resume, Turn off; the focus stays on 
   await page.keyboard.press('Enter');
   await run(page, 1000);
   expect(server.calls, 'Enter in the field sends nothing (B11)').toEqual([]);
+  const said = panel.locator('.notify-status'); // what a screen reader hears
+  await expect(said).toHaveRole('status');
   await press(panel.getByRole('button', { name: 'Unlock', exact: true }));
   await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
   await expect(heading, 'Unlock is gone').toBeFocused();
+  await expect(said).toHaveText(W.unlocked);
 
   const pause = panel.getByRole('button', { name: W.pause, exact: true });
   const resume = panel.getByRole('button', { name: W.resume, exact: true });
   await press(pause);
   await expect(panel.getByText(W.paused, { exact: true })).toBeVisible();
   await expect(resume, 'the same button, in the same place').toBeFocused();
+  await expect(said).toHaveText(W.pausedNow);
   await page.keyboard.press('Space');
   await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
   await expect(pause).toBeFocused();
+  await expect(said).toHaveText(W.resumed);
 
   const off = panel.getByRole('button', { name: W.turnOff, exact: true });
   const question = page.getByRole('dialog', { name: W.turnOffTitle, exact: true });
@@ -851,6 +857,7 @@ test('RM11. by keyboard: unlock, Pause and Resume, Turn off; the focus stays on 
   await page.keyboard.press('Enter');
   await expect(panel.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
   await expect(heading, 'Turn off is gone').toBeFocused();
+  await expect(said).toHaveText(W.turnedOff);
   expect(server.problems).toEqual([]);
 });
 
