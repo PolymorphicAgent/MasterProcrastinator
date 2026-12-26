@@ -43,7 +43,7 @@ Reminders see your network address, used only in memory to limit abuse and never
 
 ## Reminders
 - Reminders arrive through the ntfy app and need an access key from whoever runs this site. In **Settings ⚙️ › Notifications**, enter an **ntfy topic** (or press **Generate**) and the **Access key**, then press **Unlock**. Subscribe to the same topic in the ntfy app. Anyone who knows the topic can read your reminders.
-- The lead times of each task and event (**Remind me**) are sent to the server. The tab also has default lead times for new items, the time used for items without one, and **Include titles**, which is off after every unlock. **Send test notification** checks the topic, and **Save topic** changes it.
+- The lead times of each task and event (**Remind me**) are sent to the server. The tab also has default lead times for new items, the **All-day reminder time**, used for items without a time, and **Include titles**, which is off after every unlock. **Send test notification** checks the topic, and **Save topic** changes it.
 - **Pause** stops the reminders until you press **Resume**. Turning on **Always open classic** asks whether to pause them first.
 - **Turn reminders off** deletes this device's data from the server. To turn them on again you need your access key. Each browser is its own device with its own tasks, so two devices with the same tasks and topic give each reminder twice.
 - Reminders update only while this version is open. If you close the tab within a few seconds of a change (up to half a minute after many changes in a row), or while it is being sent, the server keeps the old schedule until your next visit.
