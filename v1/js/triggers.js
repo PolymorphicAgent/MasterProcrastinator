@@ -13,19 +13,33 @@ function showClassicChoice() {
   try { stored = localStorage.getItem('mp.classic'); } catch (e) { /* storage that can't be read shows the default */ }
   document.getElementById('classicStay').checked = stored === '1';
   document.getElementById('classicMove').checked = stored !== '1';
+  showRemindersLine();
+}
+// v1.8.2 (A12, D26): while "Stay on 1.1" is checked and the new version has reminders set up, a line under the choice says that they stop
+// updating, with a link that keeps the choice. Classic reads this one field of mp.reminders (roadmap §4.12), never writes the key and makes
+// no request. A value that doesn't parse counts as off.
+function showRemindersLine() {
+  let enabled = false;
+  try { enabled = JSON.parse(localStorage.getItem('mp.reminders'))?.enabled === true; } catch (e) { /* counts as off */ }
+  document.getElementById('classicReminders').hidden = !(enabled && document.getElementById('classicStay').checked);
 }
 document.getElementById('classicStay').addEventListener('change', (e) => {
   if (e.target.checked && !writeSetting('mp.classic', '1')) showClassicChoice();
+  else showRemindersLine();
 });
 document.getElementById('classicMove').addEventListener('change', (e) => {
   if (e.target.checked && !writeSetting('mp.classic', null)) showClassicChoice();
+  else showRemindersLine();
 });
 // "Try the new version" (the header's link and the choice's own): going to the new version is choosing it, so the key is cleared first and the
 // default navigation then runs (no preventDefault; the link's href reaches the new app's `?v2` load on its own). The radio is set here, not
 // through a change event (one write only), so that a page restored from the back/forward cache never shows "Stay on 1.1" over an absent key.
 // A failed clear shows writeSetting's alert and the navigation still runs: the new app's About shows the switch on, to turn it off there.
 const chooseNewVersion = () => {
-  if (writeSetting('mp.classic', null)) document.getElementById('classicMove').checked = true;
+  if (writeSetting('mp.classic', null)) {
+    document.getElementById('classicMove').checked = true;
+    showRemindersLine();
+  }
 };
 document.getElementById('tryNewLink').addEventListener('click', chooseNewVersion);
 document.getElementById('classicTryNew').addEventListener('click', chooseNewVersion);

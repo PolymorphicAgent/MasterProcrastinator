@@ -119,6 +119,11 @@ header,
    (--link) as its underline. */
 .try-new { color: var(--text); font-size: 0.9rem; text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 2px; white-space: nowrap; }
 .try-new:hover, .try-new:focus-visible { text-decoration-thickness: 2px; }
+/* v1.8.2 (A12): the line under the choice while reminders are set up in the new version. It wraps (.try-new never does), and it has no
+   `display` rule, or its `hidden` attribute would no longer hide it. */
+.reminders-line { margin: 0; min-width: 0; max-width: 100%; font-size: 0.9rem; color: var(--text); overflow-wrap: anywhere; }
+.reminders-line a { color: var(--text); text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 2px; }
+.reminders-line a:hover, .reminders-line a:focus-visible { text-decoration-thickness: 2px; }
 /* In the header it takes no room in the row (the title and the actions fill the row at 981 px, B26): a small line in the header's top
    right corner, above the actions, 24 px high to hit (WCAG 2.5.8) and, from 981 px up, 4 to 6 px clear of the New Task row, which the
    header's extra top padding moves down. Below 980 px it is the header's own line, between the title and the actions (the query below). */

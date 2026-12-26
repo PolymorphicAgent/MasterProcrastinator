@@ -1,6 +1,8 @@
 # Master Procrastinator
 A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device and never sent anywhere.
 
+This version sends nothing. If you turn on reminders in the new version, that version sends your due times, your ntfy topic and, only if you choose, your titles to this site's server: see **Privacy** in its About ([open the new version](../?v2), then **Settings ⚙️ › About**).
+
 ## Before you start
 1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Use **⭳ Export** regularly to save a backup file you can bring back with **⭡ Import**.
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
