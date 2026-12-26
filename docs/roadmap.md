@@ -3091,7 +3091,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
       write lands;
     - expiry, coalesced writes, and persistence across a restart.
 - [ ] **v1.8.2 — Reminders in the app** ★ (O24, U3; after v1.8.1; classic coexistence dimension, for the `/v1/` patch)
-  - **Status (2026-12-26 11:31 UTC):** built on `v1.8.2-reminders-app` (6 parts and Integrate; unit 7249, server 836, e2e 4987 passed with 1 load failure that passes alone, matrix 1290); in review.
+  - **Status (2026-12-26 12:05 UTC):** reviewed (6 minors, no blocker or major); finalizing on `v1.8.2-reminders-app` (the fixes, docs, stamp 1.8.2, full tests and matrix).
   - **Notifications tab:**
     - the access key and Unlock. The key field is then cleared, and only the token is stored, in `mp.reminders.device`;
     - the topic, with Generate (16 random bytes from `crypto.getRandomValues`, base64url). Nothing is pre-filled.
