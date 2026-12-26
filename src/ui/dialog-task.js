@@ -2,7 +2,7 @@
 // `view` (read-only, for a task that can't be changed here). It builds the form, stages every file change in memory until Save (B9), saves through the one
 // sequence of src/core/tasksave.js (`saveTask`) and says what happened as a toast with an Undo (actions.js' `report`).
 //
-//   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, insert, save, dialogs, cache });
+//   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, insert, reminders, save, dialogs, cache });
 //   taskDialogState()   frozen { open: 'new' | 'edit' | 'view' | null, saving }
 //
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
@@ -44,6 +44,10 @@
 // icon never stops a save: it is left out when file storage is down or its file can't be read, and a save it makes fail is sent once more without it.
 // **Use theme color** drops the default color for this one task.
 //
+// **The reminders** (v1.8.2, item 5): `reminders` is the page's engine (src/net/reminders.js) or null (preview mode), read once at the opening through `state()`
+// and never written. The line under Remind me says what becomes of the lead times in that mode (task-model.js' `reminderHint`), and while the mode is `on`
+// or `paused` every New starts with the default lead times, applied after the snapshot so that they are sent. Never an Edit, a View or Save as new.
+//
 // The sources of the rows are `cardModel(view).attachments`: a name (the model's default for a missing one), a file id only when the model gives one, and the
 // raw reference only for its string `id` in `removeIds`. No data URL, no JSON of the item and no stored string ever reaches an attribute or an id.
 //
@@ -61,7 +65,7 @@ import { openDialog, topDialog } from './dialogs.js';
 import { createLeadPicker } from './lead-picker.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
 import {
-  TASK_WORDS as W, changedFields, controlValues, eventError, sizeOf, taskTimeError, timeValue, titleError,
+  TASK_WORDS as W, changedFields, controlValues, eventError, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
 } from './task-model.js';
 import { TILE_WORDS as T, defaultsShown, tileText, tilesShown } from './tile-model.js';
 import { createTileRow } from './tiles.js';
@@ -126,7 +130,8 @@ export function openTaskDialog(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
   const {
-    store, raster, report, view = null, reason = null, kind: openKind, today, insert, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog }, cache = createBlobCache,
+    store, raster, report, view = null, reason = null, kind: openKind, today, insert, reminders = null, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog },
+    cache = createBlobCache,
   } = options;
   if (!isObj(store) || ['tasks', 'state', 'fileStore', 'group', 'on', 'mutateKey', 'run', 'track'].some((n) => typeof store[n] !== 'function')) {
     throw typeError('store must be a store');
@@ -141,6 +146,7 @@ export function openTaskDialog(doc, options = {}) {
   if (today !== undefined && typeof today !== 'string') throw typeError('today must be a date string');
   if (insert !== undefined && view !== null) throw typeError('insert needs a New dialog');
   if (insert !== undefined) checkInsert(insert);
+  if (reminders !== null && (!isObj(reminders) || typeof reminders.state !== 'function')) throw typeError('reminders must be the reminders engine or null');
   if (typeof save !== 'function') throw typeError('save must be a function');
   if (!isObj(dialogs) || typeof dialogs.openDialog !== 'function' || typeof dialogs.topDialog !== 'function') throw typeError('dialogs must have openDialog and topDialog');
   if (typeof cache !== 'function') throw typeError('cache must be a function');
@@ -166,6 +172,8 @@ export function openTaskDialog(doc, options = {}) {
   /** The insert line's place, copied now so the caller's object is never sent or kept; `null` without `insert` (the new item then goes to the top). */
   const insertPlace = insert === undefined ? null : { before: [...insert.place.before], after: [...insert.place.after] };
   const n = ++counter;
+  /** The reminders at the opening (v1.8.2), or null without an engine. */
+  const remindersNow = reminders === null ? null : reminders.state();
 
   // ---------- the controls ----------
   const grid = el(doc, 'div', 'fgrid');
@@ -226,7 +234,7 @@ export function openTaskDialog(doc, options = {}) {
   const picker = createLeadPicker(doc, {
     editable, noteId: `task-rem-note-${n}`, busy: () => inflight, canEnter: () => dialogs.topDialog() === handle.element,
   });
-  const remHint = el(doc, 'p', 'hint-line', W.remindLater);
+  const remHint = el(doc, 'p', 'hint-line', reminderHint(remindersNow?.mode));
   remHint.id = remHintId;
   remField.append(remCaption, picker.box, picker.note, remHint);
 
@@ -351,6 +359,9 @@ export function openTaskDialog(doc, options = {}) {
   // `colorTouched`: the user picked a color (any pick, even the one shown). An item with no stored color gets it written then, whatever the value.
   const hasColor = view !== null && typeof view.color === 'string' && view.color !== '';
   let colorTouched = false;
+  // v1.8.2 (item 5): while this browser is unlocked, a New starts with the default lead times, after the snapshot like the color.
+  const leads = view === null ? startingLeads(remindersNow) : null;
+  if (leads !== null) picker.set(leads);
   // v1.4.4 (item 10): a New starts with the defaults, applied after the snapshot so that they are sent.
   const defaults = view === null ? defaultsShown(store.group(KEYS.settings)) : null;
   const openedWithColor = defaults !== null && defaults.color !== null;

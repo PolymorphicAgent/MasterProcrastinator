@@ -664,6 +664,7 @@ async function start() {
     sort: S.sort,
     filter: S.filter,
     created: S.created,
+    reminders: S.reminders, // v1.8.2: the task dialog's hint and default lead times (null in preview mode)
     // The hold of a checked-off task (v1.4.1, R4): read at each click, so a change of the reduced-motion setting shows at the next one; 0 moves the card at once.
     holdMs: () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : COMPLETE_HOLD_MS),
     raster,

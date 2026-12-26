@@ -139,6 +139,8 @@ export function createList(doc, options = {}) {
   if (options.onClock !== undefined && typeof options.onClock !== 'function') throw typeError('onClock must be a function');
   if (options.onDrawn !== undefined && typeof options.onDrawn !== 'function') throw typeError('onDrawn must be a function');
   const { created, holdMs } = options;
+  const reminders = options.reminders ?? null; // v1.8.2: the task dialog's hint and default lead times
+  if (reminders !== null && !hasFns(reminders, ['state'])) throw typeError('reminders must be the reminders engine or null');
   if (created !== undefined && !hasFns(created, ['state', 'change', 'onChange'])) throw typeError('created must have state, change and onChange');
   if (holdMs !== undefined && typeof holdMs !== 'function') throw typeError('holdMs must be a function');
   const root = doc.getElementById('list');
@@ -422,7 +424,7 @@ export function createList(doc, options = {}) {
     }
     const first = taskDialogState().open === null;
     const reason = editReason(found.view, { views: store.tasks().views, state: stateOf() });
-    const handle = openTask(doc, { store, raster, report: actions.report, view: found.view, reason });
+    const handle = openTask(doc, { store, raster, report: actions.report, view: found.view, reason, reminders });
     if (first && onClosed !== undefined && handle !== null && handle !== undefined) {
       handle.result.then(() => {
         if (!destroyed) onClosed();
@@ -469,7 +471,7 @@ export function createList(doc, options = {}) {
     const slot = fresh.arranged.active.indexOf(view) + 1;
     const place = insertPlace(ids, slot);
     const first = taskDialogState().open === null;
-    const handle = openTask(doc, { store, raster, report: actions.report, view: null, reason: null, insert: { place, position: slot + 1 } });
+    const handle = openTask(doc, { store, raster, report: actions.report, view: null, reason: null, insert: { place, position: slot + 1 }, reminders });
     if (first && handle !== null && handle !== undefined) {
       handle.result.then(() => {
         if (destroyed) return;
@@ -999,7 +1001,7 @@ export function createList(doc, options = {}) {
     rescheduleCheck,
     reschedule,
     openNew({ kind, today } = {}) {
-      const opts = { store, raster, report: actions.report, view: null, reason: null };
+      const opts = { store, raster, report: actions.report, view: null, reason: null, reminders };
       if (kind !== undefined) {
         opts.kind = kind; // ＋ Event: the dialog opens with Event pressed and `today` (a date the page passes) set
         opts.today = today;

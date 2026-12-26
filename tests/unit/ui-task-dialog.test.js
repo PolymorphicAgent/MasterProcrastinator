@@ -14,6 +14,7 @@
 // silent drop of a default with no picture; the stored icon's tile staged; the chosen file not replaced
 // by the tile's; the replacement without the same-file check; two tile calls at once; a tile control live in flight; no focus on the restored tile, or the focus
 // pulled back; no redraw on `mp.tiles`; the subscription kept after the close; Remove icon leaving the focus on a hidden button.
+// v1.8.2 (the reminders): the hint fixed to one sentence; the defaults applied before the snapshot (not sent), to an Edit, or while locked or leaving.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -22,6 +23,7 @@ import { openTaskDialog, taskDialogState } from '../../src/ui/dialog-task.js';
 import { WORDS } from '../../src/ui/list-model.js';
 import { TASK_WORDS as W, leadLabel } from '../../src/ui/task-model.js';
 import { TILE_WORDS } from '../../src/ui/tile-model.js';
+import { fakeReminders } from '../helpers/fake-reminders.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 import { showToast } from '../../src/ui/toasts.js';
 import { saveColorTile } from '../../src/core/tiles.js';
@@ -387,7 +389,7 @@ let last = null;
  * Open a dialog over a fake world. `scripts.save` is what the recording `save` answers (a function of the request, or a result); the default is a written
  * result with the id of the item (`t_new` for a new one).
  */
-function open({ list = [raw('a')], view, reason = null, state, records = {}, groups, save, kind, today, insert } = {}) {
+function open({ list = [raw('a')], view, reason = null, state, records = {}, groups, save, kind, today, insert, reminders } = {}) {
   const doc = fakeDoc();
   const store = fakeStore(list, { state, records, groups });
   const dialogs = fakeDialogs(doc);
@@ -404,7 +406,7 @@ function open({ list = [raw('a')], view, reason = null, state, records = {}, gro
   const views = store.tasks().views;
   const v = view === undefined ? views[0] : view;
   const handle = openTaskDialog(doc, {
-    store, raster: { svg() {}, bitmap() {} }, report: (...args) => reports.push(args), view: v, reason, kind, today, insert, save: saveFn, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
+    store, raster: { svg() {}, bitmap() {} }, report: (...args) => reports.push(args), view: v, reason, kind, today, insert, reminders, save: saveFn, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
   });
   const rec = dialogs.opened[0];
   const fx = {
@@ -1828,7 +1830,7 @@ describe('Remind me: the field', () => {
       assert.equal(r.group.getAttribute('role'), 'group');
       assert.equal(r.group.classList.contains('span2'), true);
       assert.equal(r.group.getAttribute('aria-describedby'), r.hint.id);
-      assert.equal(r.hint.textContent, W.remindLater);
+      assert.equal(r.hint.textContent, W.remindLocked); // Changes on purpose in v1.8.2: no engine here, so the locked sentence
       assert.equal(r.group.hidden, false);
       const kids = f.element.byClass('fgrid')[0].children;
       assert.equal(kids[kids.indexOf(f.timeError()) + 1], r.group, 'right after #task-time-error');
@@ -3097,6 +3099,98 @@ describe('v1.4.4: a tile call over the real store', () => {
       await drive(g.save());
       assert.equal(listOf(w)[0].iconId, ICON, label);
       g.handle.close('x');
+    }
+  });
+});
+
+// ---------- v1.8.2: the reminders (item 5): the line under Remind me, and the default lead times ----------
+
+describe('v1.8.2: the reminders in the task dialog', () => {
+  const DEFAULTS = Object.freeze([60, 4320]);
+  const engine = (mode, defaults = DEFAULTS) => fakeReminders({ mode, defaults });
+  const checked = (r) => r.presets.map((cb) => cb.checked === true);
+
+  async function closeIt(f) {
+    f.handle.close('x');
+    await microtasks();
+  }
+
+  test('the line under Remind me says what becomes of the lead times in the mode at the opening, for New, Edit and View', async () => {
+    const want = { locked: W.remindLocked, leaving: W.remindLocked, unknown: W.remindLocked, paused: W.remindPaused, on: W.remindOn };
+    for (const [mode, text] of Object.entries(want)) {
+      for (const opts of [{ view: null }, {}, { reason: 'Not here.' }]) {
+        const reminders = engine(mode);
+        const f = open({ ...opts, reminders });
+        assert.equal(remUI(f).hint.textContent, text, mode);
+        assert.equal(remUI(f).group.getAttribute('aria-describedby'), remUI(f).hint.id);
+        // read once, at the opening: a later change of the mode leaves the dialog alone
+        reminders.set({ mode: mode === 'on' ? 'locked' : 'on' });
+        assert.equal(remUI(f).hint.textContent, text);
+        assert.deepEqual(reminders.calls, [], 'the dialog only reads: no press');
+        assert.equal(reminders.listeners.size, 0);
+        await closeIt(f);
+      }
+    }
+    const none = open({ view: null, reminders: null });
+    assert.equal(remUI(none).hint.textContent, W.remindLocked, 'no engine (the preview)');
+  });
+
+  test('a New starts with the default lead times while on or paused: task, event, an insert line, without a date too; a Save sends them', async () => {
+    for (const mode of ['on', 'paused']) {
+      for (const opts of [{}, { kind: 'event', today: '2026-12-19' }, { insert: { place: { before: [], after: ['a'] }, position: 1 } }]) {
+        const f = open({ view: null, reminders: engine(mode), ...opts });
+        const r = remUI(f);
+        assert.deepEqual(checked(r), [false, true], `${mode}: the 1 hour preset`);
+        assert.equal(r.chips().length, 1, '3 days as a chip');
+        f.title.value = 'T';
+        await f.save();
+        assert.deepEqual(f.saves[0].fields.reminders, [60, 4320]);
+        if (opts.kind === undefined) assert.equal(Object.hasOwn(f.saves[0].fields, 'due'), false, 'no date needed');
+        await closeIt(f);
+      }
+    }
+  });
+
+  test('the default lead times are the dialog\'s to change: unchecked and removed they are not sent', async () => {
+    const f = open({ view: null, reminders: engine('on') });
+    const r = remUI(f);
+    check(r.presets[1], false);
+    r.xs()[0].click();
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(Object.hasOwn(f.saves[0].fields, 'reminders'), false);
+    assert.equal(remUI(f).chips().length, 0);
+  });
+
+  test('no default lead times while locked, leaving or unknown, without an engine, or when there are none', async () => {
+    for (const reminders of [engine('locked'), engine('leaving'), engine('unknown'), null, engine('on', Object.freeze([])), engine('paused', Object.freeze([]))]) {
+      const f = open({ view: null, reminders });
+      assert.deepEqual(checked(remUI(f)), [false, false]);
+      assert.equal(remUI(f).chips().length, 0);
+      f.title.value = 'T';
+      await f.save();
+      assert.equal(Object.hasOwn(f.saves[0].fields, 'reminders'), false);
+      await closeIt(f);
+    }
+  });
+
+  test('never for Edit, View or Save as new', async () => {
+    const view = open({ reason: 'Not here.', reminders: engine('on') });
+    assert.equal(remUI(view).chips().length, 0);
+    assert.deepEqual(checked(remUI(view)), [false, false]);
+    await closeIt(view);
+    const f = open({ list: [raw('a')], reminders: engine('on'), save: (req) => (req.mode === 'edit' ? { status: 'missing', fileIds: [] } : { status: 'written', id: 't_new', ctx: {}, fileIds: [] }) });
+    assert.deepEqual(checked(remUI(f)), [false, false], 'an Edit shows the item\'s own list');
+    f.title.value = 'T2';
+    await f.save();
+    assert.equal(Object.hasOwn(f.saves[0].fields, 'reminders'), false);
+    await f.dialogs.opened[1].click('new');
+    assert.equal(Object.hasOwn(f.saves[1].fields, 'reminders'), false, 'Save as new');
+  });
+
+  test('reminders is the engine or null', () => {
+    for (const reminders of [{}, 'on', 5, { state: 'on' }]) {
+      assert.throws(() => open({ view: null, reminders }), /^TypeError: openTaskDialog: reminders must be the reminders engine or null$/);
     }
   });
 });

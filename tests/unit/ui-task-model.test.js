@@ -8,14 +8,15 @@
 // v1.4.1 (items 4 and 5): `addLead` or `removeLead` using `sort()` without a comparator; `dueTime` still event-only in `changedFields`; reminders compared by identity;
 // `taskTimeError` on every save (without the touched check); `changedFields` accepting `[60, 60]`; `leadOf` trusting `1e3` or `1.5`; the 366th day not `far`;
 // a duplicate or an 11th lead added; `leadLabel(0)` reading `0 minutes before`.
+// v1.8.2 (item 5): the paused hint given for `on`; `leaving` given the sent hint; the defaults given while `leaving` or `locked`.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 import {
-  LEAD_MAX_COUNT, LEAD_MAX_MINUTES, LEAD_PRESETS, LEAD_UNITS, TASK_WORDS, addLead, changedFields, controlValues, eventError, leadLabel, leadOf, leadText, removeLead, sizeOf, taskTimeError,
-  timeValue, titleError,
+  LEAD_MAX_COUNT, LEAD_MAX_MINUTES, LEAD_PRESETS, LEAD_UNITS, TASK_WORDS, addLead, changedFields, controlValues, eventError, leadLabel, leadOf, leadText, reminderHint, removeLead, sizeOf,
+  startingLeads, taskTimeError, timeValue, titleError,
 } from '../../src/ui/task-model.js';
 
 const view = (raw, index = 0) => itemView({ id: `t_${index}`, title: 'T', ...raw }, index);
@@ -365,7 +366,11 @@ describe('TASK_WORDS: the due time and the reminders (v1.4.1, item 5)', () => {
     const W = TASK_WORDS;
     assert.deepEqual([W.dueTimeCaption, W.dueTimeLabel], ['Due time (optional)', 'Due time']);
     assert.deepEqual([W.remindMe, W.remindHint], ['Remind me', '(pick any number)']);
-    assert.equal(W.remindLater, 'Saved with the item. Sending reminders starts in version 1.8.');
+    // Changes on purpose in v1.8.2: the line under Remind me follows the reminders' mode (`remindLater` is gone)
+    assert.equal(W.remindLocked, 'Reminders are sent by the reminder server and need an access key. Unlock it in Settings › Notifications.');
+    assert.equal(W.remindPaused, 'Reminders are paused in Settings › Notifications.');
+    assert.equal(W.remindOn, 'Sent through ntfy to your topic.');
+    assert.equal(Object.hasOwn(W, 'remindLater'), false);
     assert.deepEqual([W.leadAtTime, W.customLead, W.customAmount, W.customUnit], ['At the time', 'Custom', 'Custom amount', 'Unit']);
     assert.deepEqual([W.unitMinutes, W.unitHours, W.unitDays, W.addLead], ['minutes', 'hours', 'days', '＋ Add']);
     assert.equal(W.removeLead(leadLabel(120)), 'Remove reminder: 2 hours before');
@@ -376,6 +381,24 @@ describe('TASK_WORDS: the due time and the reminders (v1.4.1, item 5)', () => {
     assert.equal(W.leadFar, 'Reminders can be at most 365 days before.');
     assert.equal(W.leadTooMany, 'An item can have up to 10 reminders.');
     assert.equal(W.timeNeedsDate, 'Add a due date, or clear the time.');
+  });
+});
+
+describe('the reminders in the task dialog (v1.8.2, item 5)', () => {
+  test('the hint per mode: on, paused, and locked for every mode that sends nothing', () => {
+    const W = TASK_WORDS;
+    assert.deepEqual(['on', 'paused', 'locked', 'leaving', 'unknown', undefined, 'toString'].map(reminderHint),
+      [W.remindOn, W.remindPaused, W.remindLocked, W.remindLocked, W.remindLocked, W.remindLocked, W.remindLocked]);
+  });
+
+  test('the lead times a New starts with: the defaults while unlocked (on or paused), else none', () => {
+    const defaults = Object.freeze([60, 1440]);
+    assert.equal(startingLeads({ mode: 'on', defaults }), defaults);
+    assert.equal(startingLeads({ mode: 'paused', defaults }), defaults);
+    for (const mode of ['locked', 'leaving', 'unknown']) assert.equal(startingLeads({ mode, defaults }), null, mode);
+    assert.equal(startingLeads({ mode: 'on', defaults: [] }), null, 'empty at first: nothing is set');
+    assert.equal(startingLeads(null), null);
+    assert.equal(startingLeads(undefined), null);
   });
 });
 
