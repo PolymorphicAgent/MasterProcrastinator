@@ -6,7 +6,9 @@
 //   open.send(body); const answer = await open.response();
 //
 // Nothing here waits by the clock: a test injects `now`, and openRequest waits for the server's own "100 Continue".
+// fakeTime is a clock with its timers, and fakeNtfy an ntfy server on this machine (v1.8.1).
 
+import http from 'node:http';
 import net from 'node:net';
 import { createDevices } from '../../server/lib/devices.mjs';
 import { createMpServer } from '../../server/lib/create-server.mjs';
@@ -82,6 +84,126 @@ export async function mountApp(env, { now } = {}) {
     await closed;
   };
   return app;
+}
+
+/** A UTC noon: far from the midnight at which the budgets start again. */
+export const NOON = Date.UTC(2026, 11, 26, 12);
+
+/**
+ * A clock and timers that move only when a test says so.
+ *
+ *   now: () => milliseconds.
+ *   timers: { set(fn, ms), clear(handle) }, what the server's code takes.
+ *   delays: every delay given to timers.set, in order. pending(): the delays of the timers that are set now.
+ *   advance(ms, { open }): moves on by `ms`, runs each timer that comes due, in order, and awaits idle() after each.
+ *     With `open`, it awaits one turn of the event loop instead: for a test that holds a POST open, where idle() would
+ *     wait for a timer that advance has yet to run. What such a timer ends is started first:
+ *     const closing = close(); await time.advance(2000, { open: true }); await closing.
+ *   idle: resolves at once until the test sets it (to the scheduler's).
+ *   jump(ms): sets the wall clock forward or back. As with real timers, what is set already is not moved by it.
+ */
+export function fakeTime(t0 = NOON) {
+  const set = new Map();
+  let passed = 0;
+  let offset = 0;
+  let handles = 0;
+  const time = {
+    delays: [],
+    idle: async () => {},
+    now: () => t0 + offset + passed,
+    jump(ms) {
+      offset += ms;
+    },
+    pending: () => [...set.values()].map((timer) => timer.ms),
+    timers: {
+      set(fn, ms) {
+        handles += 1;
+        set.set(handles, { fn, ms, due: passed + ms });
+        time.delays.push(ms);
+        return handles;
+      },
+      clear(handle) {
+        set.delete(handle);
+      },
+    },
+    async advance(ms, { open = false } = {}) {
+      const end = passed + ms;
+      for (let runs = 0; ; runs += 1) {
+        let next = null;
+        // The first set of the earliest: the Map keeps the order of setting.
+        for (const [handle, timer] of set) {
+          if (timer.due <= end && (next === null || timer.due < next[1].due)) next = [handle, timer];
+        }
+        if (next === null) break;
+        if (runs === 100_000) throw new Error('fakeTime: the timers never end');
+        const [handle, timer] = next;
+        set.delete(handle);
+        passed = Math.max(passed, timer.due);
+        timer.fn();
+        if (open) await new Promise((resolve) => setImmediate(resolve));
+        else await time.idle();
+      }
+      passed = end;
+    },
+  };
+  return time;
+}
+
+/**
+ * An ntfy server on 127.0.0.1, closed after the test `t`. Returns { url, requests, script, next }:
+ *
+ *   requests: one { method, path, headers, body (text), respond(answer) } per request, once its body is in.
+ *   script(...answers): what the next requests get, one each; after them, 200. An answer is { status, headers, body },
+ *     { destroy: true } (the connection is cut: a network error) or { hold: true } (nothing, until respond()).
+ *   next(n, ms): resolves to the n-th request (1 is the first) when it has arrived, or rejects after `ms`.
+ */
+export async function fakeNtfy(t) {
+  const requests = [];
+  const answers = [];
+  const waiting = new Set();
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const respond = ({ status = 200, headers = {}, body = '{"id":"fake"}', destroy = false } = {}) => {
+        if (destroy) return req.socket.destroy();
+        res.writeHead(status, headers);
+        return res.end(body);
+      };
+      const { method, url: path, headers } = req;
+      requests.push({ method, path, headers, body: Buffer.concat(chunks).toString('utf8'), respond });
+      const answer = answers.shift() ?? {};
+      if (!answer.hold) respond(answer);
+      for (const arrived of waiting) arrived();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    const closed = new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+  });
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    script: (...more) => answers.push(...more),
+    next(n, ms = 30_000) {
+      return new Promise((resolve, reject) => {
+        const arrived = () => {
+          if (requests.length < n) return;
+          clearTimeout(deadline);
+          waiting.delete(arrived);
+          resolve(requests[n - 1]);
+        };
+        const deadline = setTimeout(() => {
+          waiting.delete(arrived);
+          reject(new Error(`fakeNtfy: request ${n} did not arrive in ${ms} ms (${requests.length} did)`));
+        }, ms);
+        waiting.add(arrived);
+        arrived();
+      });
+    },
+  };
 }
 
 const CONTINUE = 'HTTP/1.1 100 Continue\r\n\r\n';
