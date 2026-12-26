@@ -621,6 +621,62 @@ describe('after a failure', () => {
     }
   });
 
+  test('status, test, devices, topic and forget: each row of the table is that press\'s cause; nothing is stored, nothing is waiting, nothing is tried again', async () => {
+    const routes = {
+      status: (r) => r.status(), test: (r) => r.test(), devices: (r) => r.devices(), topic: (r) => r.setTopic(TOPIC_2), forget: (r) => r.forget(NEW_ID),
+    };
+    const rows = [
+      ['offline', null, { cause: 'offline' }],
+      ['network', () => { throw new TypeError('no network'); }, { cause: 'failed' }],
+      ['500', () => res(500, { error: 'x' }), { cause: 'failed' }],
+      ['429', () => res(429, { error: 'too many requests' }, { 'Retry-After': '120' }), { cause: 'busy', retryAfter: 120 }],
+      ['404', () => res(404, {}), { cause: 'off' }],
+      ['400', () => res(400, {}), { cause: 'refused' }],
+      ['409', () => res(409, {}), { cause: 'many' }],
+      ['413', () => res(413, {}), { cause: 'large' }],
+    ];
+    for (const [route, ask] of Object.entries(routes)) {
+      for (const [name, make, expected] of rows) {
+        if (route === 'forget' && name === '404') continue; // gone already: success, asserted with the devices
+        const w = world(ON);
+        const t = await loaded(w);
+        const before = w.snapshot();
+        if (make === null) online = false;
+        else answer = make;
+        assert.deepEqual(await finish(ask(t.r)), { status: 'failed', ...expected }, `${route}, ${name}`);
+        assert.equal(calls.length, make === null ? 0 : 1, `${route}, ${name}: one request, none offline`);
+        await long(15 * MIN);
+        assert.equal(calls.length, make === null ? 0 : 1, `${route}, ${name}: not tried again`);
+        assert.deepEqual([t.r.state().waiting, t.r.state().cause], [false, null], `${route}, ${name}`);
+        assert.deepEqual(w.snapshot(), before, `${route}, ${name}`);
+        online = true;
+        answer = good;
+        t.live = false;
+      }
+    }
+  });
+
+  test('a proxy\'s 401 confirms no Pause and ends no Turn off: the press is `failed`, the keys stay byte for byte', async () => {
+    for (const make of [() => res(401, '<html>'), () => res(401), () => res(401, { error: 'login' })]) {
+      for (const [mode, ask] of [['paused', (r) => r.pause()], ['leaving', (r) => r.turnOff()]]) {
+        calls = [];
+        const w = world(MODES[mode]);
+        const t = w.tab();
+        // The load's own request is refused the same way: a `leaving` browser that heard a 204 would have no device left.
+        answer = make;
+        t.r.load();
+        await settle(0);
+        const before = w.snapshot();
+        assert.deepEqual(await finish(ask(t.r)), { status: 'failed', cause: 'failed' }, mode);
+        assert.deepEqual(w.snapshot(), before, mode);
+        assert.deepEqual([t.r.state().mode, t.r.state().waiting, t.r.state().quiet], [mode, true, false], mode);
+        assert.deepEqual(kinds(), mode === 'paused' ? ['[]', '[]'] : [`DELETE device/${ID}`, `DELETE device/${ID}`], mode);
+        answer = good;
+        t.live = false;
+      }
+    }
+  });
+
   test('the server\'s own 401 clears the device; `forgotten` only when reminders were on here', async () => {
     for (const [mode, forgotten] of [['on', true], ['paused', true], ['leaving', false]]) {
       const w = world(MODES[mode]);
