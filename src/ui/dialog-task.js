@@ -27,7 +27,7 @@
 //
 // **The time and Remind me** (v1.4.1, item 9): the time row is both kinds' (a task's `Due time (optional)` is `dueTime`, the `to` and the end input are the event's), and
 // both kinds get **Remind me** under the time's error: two presets (1 day, 1 hour), a chip with a `×` per other lead time and a custom amount and unit with `＋ Add`.
-// The dialog keeps one frozen lead list (`leads`, task-model.js' `addLead` and `removeLead`; a refusal's sentence is in `rem-note`); the box is patched in place, never
+// The box is lead-picker.js' (v1.8.2; Settings uses the same one): it keeps one frozen lead list and is patched in place, never
 // rebuilt, so a focused control stays put. A typed amount that was not added is not saved. Save checks `titleError`, `eventError` and `taskTimeError`; only changed fields
 // are sent (an untouched `dueTime` or list is never written, and a New dialog left alone sends neither).
 //
@@ -58,10 +58,10 @@ import { removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, sav
 import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
 import { openDialog, topDialog } from './dialogs.js';
+import { createLeadPicker } from './lead-picker.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
-import { createSelect } from './select.js';
 import {
-  TASK_WORDS as W, LEAD_PRESETS, LEAD_UNITS, addLead, changedFields, controlValues, eventError, leadLabel, leadOf, removeLead, sizeOf, taskTimeError, timeValue, titleError,
+  TASK_WORDS as W, changedFields, controlValues, eventError, sizeOf, taskTimeError, timeValue, titleError,
 } from './task-model.js';
 import { TILE_WORDS as T, defaultsShown, tileText, tilesShown } from './tile-model.js';
 import { createTileRow } from './tiles.js';
@@ -214,46 +214,21 @@ export function openTaskDialog(doc, options = {}) {
   const timeCaption = caption(doc, W.startsAt, timeLabelId);
   timeField.append(timeCaption, timeRow);
 
-  // Remind me (v1.4.1, both kinds): the presets, a chip per other lead time, a custom amount and unit. The lead list is `leads` below; the box is patched in place.
+  // Remind me (v1.4.1, both kinds): the presets, a chip per other lead time, a custom amount and unit (lead-picker.js, which holds the lead list the screen shows).
   const remLabelId = `task-rem-label-${n}`;
   const remHintId = `task-rem-hint-${n}`;
-  const remNoteId = `task-rem-note-${n}`;
   const remField = el(doc, 'div', 'field span2');
   remField.setAttribute('role', 'group');
   remField.setAttribute('aria-labelledby', remLabelId);
   remField.setAttribute('aria-describedby', remHintId);
   const remCaption = caption(doc, `${W.remindMe} `, remLabelId);
   remCaption.append(el(doc, 'small', '', W.remindHint));
-  const remBox = el(doc, 'div', 'rem-box');
-  /** minutes -> the preset's checkbox. */
-  const presetBoxes = new Map();
-  for (const m of LEAD_PRESETS) {
-    const cb = el(doc, 'input');
-    cb.type = 'checkbox';
-    const opt = el(doc, 'label', 'rem-opt');
-    opt.append(cb, leadLabel(m));
-    presetBoxes.set(m, cb);
-    remBox.append(opt);
-  }
-  const remCustom = el(doc, 'span', 'rem-custom');
-  const amountInput = el(doc, 'input');
-  amountInput.type = 'number';
-  amountInput.value = '30';
-  amountInput.setAttribute('min', '1');
-  amountInput.setAttribute('step', '1');
-  amountInput.setAttribute('aria-label', W.customAmount);
-  const unitSelect = createSelect(doc, {
-    options: [{ value: 'minutes', label: W.unitMinutes }, { value: 'hours', label: W.unitHours }, { value: 'days', label: W.unitDays }], value: 'minutes', label: W.customUnit,
+  const picker = createLeadPicker(doc, {
+    editable, noteId: `task-rem-note-${n}`, busy: () => inflight, canEnter: () => dialogs.topDialog() === handle.element,
   });
-  const addLeadBtn = button(doc, W.addLead);
-  remCustom.append(el(doc, 'span', 'rem-lbl', W.customLead), amountInput, unitSelect, addLeadBtn);
-  remBox.append(remCustom);
-  const remNote = el(doc, 'p', 'rem-note');
-  remNote.id = remNoteId;
-  remNote.setAttribute('role', 'status');
   const remHint = el(doc, 'p', 'hint-line', W.remindLater);
   remHint.id = remHintId;
-  remField.append(remCaption, remBox, remNote, remHint);
+  remField.append(remCaption, picker.box, picker.note, remHint);
 
   const colorInput = el(doc, 'input');
   colorInput.type = 'color';
@@ -361,11 +336,11 @@ export function openTaskDialog(doc, options = {}) {
   endInput.value = values.endTime;
   /** The pressed kind: the item's (`'task'` for an unknown kind), or New's. */
   let kind = values.kind;
-  /** The lead list the screen shows: a frozen ascending list, replaced (never changed) by `addLead` and `removeLead`; the snapshot keeps the first one. */
-  let leads = values.reminders;
+  // the lead list the screen shows: a frozen ascending list, replaced (never changed) by the box; the snapshot keeps the first one
+  picker.set(values.reminders);
   const readValues = () => ({
     title: titleInput.value, due: dateInput.value, description: descInput.value, color: colorInput.value, kind, dueTime: timeValue(startInput.value), endTime: timeValue(endInput.value), location: locationInput.value,
-    reminders: leads,
+    reminders: picker.leads(),
   });
   const snapshot = readValues();
   // ＋ Event: Event pressed and the date set to today, after the snapshot, so `kind` and `due` are sent. No time is prefilled.
@@ -405,8 +380,6 @@ export function openTaskDialog(doc, options = {}) {
     locationInput.readOnly = true;
     startInput.readOnly = true;
     endInput.readOnly = true;
-    for (const cb of presetBoxes.values()) cb.disabled = true;
-    remCustom.hidden = true;
     for (const b of [taskKindBtn, eventKindBtn]) {
       b.disabled = true;
       b.title = shownReason;
@@ -996,131 +969,6 @@ export function openTaskDialog(doc, options = {}) {
     return question;
   }
 
-  // ---------- Remind me ----------
-  /** minutes -> the chip of a lead time that is not a preset: `span.rem-opt.on` holding the label and a `×` (an editable dialog only). */
-  const chips = new Map();
-
-  function newChip(m) {
-    const label = leadLabel(m);
-    const chip = el(doc, 'span', 'rem-opt on');
-    chip.append(label);
-    if (editable) {
-      const x = button(doc, '×', 'ghost-btn small icon-btn');
-      x.setAttribute('aria-label', W.removeLead(label));
-      x.addEventListener('click', () => {
-        if (inflight) return;
-        const rest = [...chips.keys()].sort((a, b) => a - b);
-        const next = rest[rest.indexOf(m) + 1];
-        leads = removeLead(leads, m);
-        syncLeads();
-        clearRemNote();
-        // the focus goes to the next ×, else the amount input
-        (next === undefined ? amountInput : chips.get(next).x).focus();
-      });
-      chip.append(x);
-      return { chip, x };
-    }
-    return { chip, x: null };
-  }
-
-  /**
-   * Patch the box to `leads`: the presets' checkboxes, a chip inserted at its place or removed. Nothing is rebuilt (a focused control stays where it is). One linear pass
-   * (FX11-5): `leads` is ascending (the view's cleaned list, `addLead`'s and `removeLead`'s results), so the chips are walked from the largest down, each new one inserted
-   * before the chip that follows it, the first before the custom row; a stored list of thousands opens at once.
-   */
-  function syncLeads() {
-    const want = new Set(leads);
-    for (const [m, cb] of presetBoxes) cb.checked = want.has(m);
-    for (const [m, entry] of chips) {
-      if (!want.has(m)) {
-        entry.chip.remove();
-        chips.delete(m);
-      }
-    }
-    let before = remCustom;
-    for (let i = leads.length - 1; i >= 0; i -= 1) {
-      const m = leads[i];
-      if (LEAD_PRESETS.includes(m)) continue;
-      let entry = chips.get(m);
-      if (entry === undefined) {
-        entry = newChip(m);
-        remBox.insertBefore(entry.chip, before);
-        chips.set(m, entry);
-      }
-      before = entry.chip;
-    }
-  }
-
-  function clearRemNote() {
-    remNote.textContent = '';
-    amountInput.removeAttribute('aria-invalid');
-    amountInput.removeAttribute('aria-describedby');
-  }
-
-  /** A refusal's sentence in `rem-note`; the amount input is `aria-invalid` and described by it for a refused amount only. */
-  function refuse(text, onAmount) {
-    remNote.textContent = text;
-    if (onAmount) {
-      amountInput.setAttribute('aria-invalid', 'true');
-      amountInput.setAttribute('aria-describedby', remNoteId);
-    }
-  }
-
-  const refusalText = { duplicate: (m) => W.leadDuplicate(leadLabel(m)), tooMany: () => W.leadTooMany };
-
-  function addCustom() {
-    if (inflight) return;
-    clearRemNote();
-    const got = leadOf(amountInput.value, unitSelect.value);
-    if (got.error !== undefined) {
-      refuse(got.error === 'far' ? W.leadFar : W.leadAmount, true);
-      return;
-    }
-    const next = addLead(leads, got.minutes);
-    if (next.error !== null) {
-      refuse(refusalText[next.error](got.minutes), false);
-      return;
-    }
-    leads = next.list;
-    syncLeads();
-  }
-
-  syncLeads();
-
-  function wireReminders() {
-    for (const [m, cb] of presetBoxes) {
-      cb.addEventListener('change', () => {
-        if (inflight) {
-          cb.checked = leads.includes(m);
-          return;
-        }
-        clearRemNote();
-        if (cb.checked) {
-          const next = addLead(leads, m);
-          if (next.error !== null) {
-            // the screen never shows a lead time Save would not write
-            cb.checked = false;
-            refuse(refusalText[next.error](m), false);
-            return;
-          }
-          leads = next.list;
-        } else {
-          leads = removeLead(leads, m);
-        }
-        syncLeads();
-      });
-    }
-    addLeadBtn.addEventListener('click', addCustom);
-    amountInput.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || e.ctrlKey === true || e.metaKey === true || composing(e) || e.repeat === true) return;
-      if (dialogs.topDialog() !== handle.element) return;
-      e.preventDefault(); // Enter adds the lead time and never saves
-      addCustom();
-    });
-    amountInput.addEventListener('input', clearRemNote);
-    unitSelect.addEventListener('change', clearRemNote);
-  }
-
   // ---------- the dialog ----------
   const inner = dialogs.openDialog(doc, {
     title: titleFor(),
@@ -1195,7 +1043,6 @@ export function openTaskDialog(doc, options = {}) {
         applyKind();
       });
     }
-    wireReminders();
     for (const type of ['input', 'change']) {
       colorInput.addEventListener(type, () => {
         colorTouched = true;
