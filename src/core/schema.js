@@ -98,6 +98,9 @@ export const KEYS = Object.freeze({
   lastRollOff: 'mp.lastRollOff',
   welcomed: 'mp.welcomed',
   lastSeenVersion: 'mp.lastSeenVersion',
+  // v1.8.2, written by core/reminders.js only; no KEY_RULES row: neither is a list or a group of the store, neither is exported
+  reminders: 'mp.reminders',
+  remindersDevice: 'mp.reminders.device',
 });
 
 const row = (type, emptyString, onUnreadable) => Object.freeze({ type, emptyString, onUnreadable });
@@ -186,8 +189,8 @@ function isRealDate(text) {
   return day <= days;
 }
 
-/** The reminders of a stored value: the valid entries, de-duplicated, ascending. */
-function cleanReminders(v) {
+/** The reminders of a stored value (an array): the valid entries, de-duplicated, ascending. */
+export function cleanReminders(v) {
   const entries = v.filter((n) => Number.isSafeInteger(n) && n >= 0);
   return [...new Set(entries)].sort((a, b) => a - b);
 }

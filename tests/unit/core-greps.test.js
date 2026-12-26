@@ -118,6 +118,9 @@
 //             src/ui/keyboard.js and src/core/tasksave.js (comment-stripped) no `createObjectURL`, `FileReader`, `readAsDataURL`, `new Blob(`, `window.open`,
 //             `.target =`, `location.assign`, `location.replace` or `location.href`, and no string or template literal that starts `blob:` or `data:`:
 //             a file is shown and downloaded only through the file handles of src/core/blobs.js and card.js' `showFile` and `filePill`.
+//   reminder  (v1.8.2) no file of src/ but src/core/reminders.js has a `.set(` or `.remove(` call whose arguments name `KEYS.reminders`,
+//   keys      `KEYS.remindersDevice` or their literals; `remindersDevice` is named only there and in schema.js, the literal 'mp.reminders.device' also in
+//             backups.js. core/reminders.js joins the lock callers (it takes its own hold) and PREVIEW_FILES.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -162,6 +165,7 @@ const THEMESCHEMA = 'src/core/themeschema.js';
 const STORAGE_INFO = 'src/core/storage.js';
 const BOOT = 'src/boot/classic.js';
 const ABOUT = 'src/ui/settings/about.js';
+const REMINDERS = 'src/core/reminders.js';
 
 /** Every .js and .mjs file under src/ as { 'src/<relative path>': text } (the files as they are, comments included). */
 function readSources(dir = SRC) {
@@ -347,6 +351,34 @@ function lifetimeKeyWrites(sources) {
   return found;
 }
 
+/** The reminder keys (v1.8.2), as `KEYS.<name>` and as literal strings. */
+const REMINDER_KEY_ARGS = /\bKEYS\s*\.\s*(?:reminders|remindersDevice)\b|(['"`])mp\.reminders(?:\.device)?\1/;
+
+/** [{ file, text }] for every `.set(` or `.remove(` call outside core/reminders.js whose arguments name one of the two reminder keys. */
+function reminderKeyWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === REMINDERS) continue;
+    for (const call of writeCalls(stripComments(text))) if (REMINDER_KEY_ARGS.test(call.args)) found.push({ file, text: call.text + call.args });
+  }
+  return found;
+}
+
+/**
+ * [{ file, text }] for the device's key named outside its files (v1.8.2): the identifier `remindersDevice` only in schema.js and
+ * core/reminders.js; the literal 'mp.reminders.device' also in backups.js, which leaves it out of every backup.
+ */
+function deviceKeyNames(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === REMINDERS || file === 'src/core/schema.js') continue;
+    const code = stripComments(text);
+    if (/\bremindersDevice\b/.test(code)) found.push({ file, text: 'remindersDevice' });
+    if (file !== 'src/core/backups.js' && /(['"`])mp\.reminders\.device\1/.test(code)) found.push({ file, text: 'mp.reminders.device' });
+  }
+  return found;
+}
+
 /** [{ file, text }] for every `.put(` or `.delete(` call outside db.js and adapters.js whose first argument is a literal store. */
 function recordWrites(sources) {
   const found = [];
@@ -521,7 +553,7 @@ function themeschemaImports(sources) {
 }
 
 /** The files that call `withTasksLock(` (the identifier followed by a parenthesis in comment-stripped text), as a sorted list. */
-const LOCK_CALLERS = [ADAPTERS, REFS, STORE];
+const LOCK_CALLERS = [ADAPTERS, REFS, REMINDERS, STORE]; // v1.8.2: core/reminders.js takes its own hold for its two keys and the send's fresh read
 function lockCallers(sources) {
   return Object.entries(sources).filter(([, text]) => /\bwithTasksLock\s*\(/.test(stripComments(text))).map(([file]) => file).sort();
 }
@@ -712,6 +744,8 @@ const PREVIEW_FILES = [
   'src/net/worker.js',
   // v1.7.3: the cleanup of unused files
   CLEANUP,
+  // v1.8.2: the reminder keys and the schedule
+  REMINDERS,
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1338,6 +1372,43 @@ describe('lifetime keys: only refs.js writes mp.pendingDeletes and mp.protectedF
     assert.deepEqual(plant("// local.set(KEYS.protectedFiles, '[]')\n/* local.remove(KEYS.pendingDeletes) */"), []);
     assert.deepEqual(plant('const raw = local.get(KEYS.protectedFiles); local.set(KEYS.tasks, raw);'), []);
     assert.deepEqual(plant('local.set(KEYS.protectedFiles, x);', REFS), []);
+  });
+});
+
+describe('reminder keys: only core/reminders.js writes mp.reminders and mp.reminders.device, and names the device key (v1.8.2)', () => {
+  test('no other file of src/ writes or removes one, or names the device key', () => {
+    const sources = readSources();
+    assert.deepEqual(reminderKeyWrites(sources), []);
+    assert.deepEqual(deviceKeyNames(sources), []);
+  });
+
+  test('core/reminders.js itself writes both and removes the device (the rule is not vacuous)', () => {
+    const calls = writeCalls(stripComments(readSources()[REMINDERS])).filter((c) => REMINDER_KEY_ARGS.test(c.args)).map((c) => c.text + c.args);
+    assert.ok(calls.some((c) => c.startsWith('.set(KEYS.reminders,')), JSON.stringify(calls));
+    assert.ok(calls.some((c) => c.startsWith('.set(KEYS.remindersDevice,')), JSON.stringify(calls));
+    assert.ok(calls.some((c) => c.startsWith('.remove(KEYS.remindersDevice')), JSON.stringify(calls));
+  });
+
+  test('planted sources: every spelling of a write fails, a read, a comment, the lock name and core/reminders.js pass', () => {
+    for (const code of [
+      "local.set(KEYS.reminders, x);", "local.set('mp.reminders', x);", 'local.remove(KEYS.remindersDevice);', 'local.remove("mp.reminders.device");',
+      'env.local.set( KEYS . remindersDevice , x);', 'local.set(`mp.reminders`, x);',
+    ]) {
+      assert.equal(reminderKeyWrites({ 'src/net/reminders.js': code }).length, 1, code);
+      assert.equal(reminderKeyWrites({ 'src/ui/settings/about.js': code }).length, 1, code);
+    }
+    const clean = [
+      "locks.request('mp.reminders', {}, send);", 'const raw = local.get(KEYS.reminders);', "// local.set('mp.reminders', x)", "local.set('mp.reminders.keys', x);",
+    ].join('\n');
+    assert.deepEqual(reminderKeyWrites({ 'src/net/reminders.js': clean }), []);
+    assert.deepEqual(reminderKeyWrites({ [REMINDERS]: 'local.set(KEYS.reminders, x);' }), []);
+  });
+
+  test('planted sources: the device key named in net, ui or backups fails; backups.js may hold its literal only', () => {
+    assert.equal(deviceKeyNames({ 'src/net/reminders.js': 'local.get(KEYS.remindersDevice);' }).length, 1);
+    assert.equal(deviceKeyNames({ 'src/ui/settings/notifications.js': "local.get('mp.reminders.device');" }).length, 1);
+    assert.equal(deviceKeyNames({ 'src/core/backups.js': 'x(KEYS.remindersDevice);' }).length, 1);
+    assert.deepEqual(deviceKeyNames({ 'src/core/backups.js': "const E = ['mp.reminders.device'];", 'src/core/schema.js': "const K = { remindersDevice: 'mp.reminders.device' };" }), []);
   });
 });
 

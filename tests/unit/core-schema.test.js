@@ -107,7 +107,11 @@ describe('KEYS and KEY_RULES', () => {
       welcomed: 'mp.welcomed', lastSeenVersion: 'mp.lastSeenVersion',
       // Changes on purpose in v1.7.3: the cleanup's look (§4.5; written whole by cleanup.js; not read-modify-write)
       cleanupCandidates: 'mp.cleanupCandidates',
+      // Changes on purpose in v1.8.2: the reminder keys (§4.5; written by core/reminders.js only; no rule row, never exported)
+      reminders: 'mp.reminders', remindersDevice: 'mp.reminders.device',
     });
+    assert.equal(Object.hasOwn(KEY_RULES, KEYS.reminders), false);
+    assert.equal(Object.hasOwn(KEY_RULES, KEYS.remindersDevice), false);
     assert.equal(Object.hasOwn(KEY_RULES, KEYS.cleanupCandidates), false);
     assert.equal(Object.hasOwn(KEY_RULES, KEYS.welcomed), false);
     assert.equal(Object.hasOwn(KEY_RULES, KEYS.lastSeenVersion), false);
