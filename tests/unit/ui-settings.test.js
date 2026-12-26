@@ -2217,12 +2217,13 @@ describe('buildAbout', () => {
   // Changes on purpose in v1.5.0: 1.5 has notes now, so the minor without a file is 1.6 (it was 1.5).
   // Changes on purpose in v1.6.0: 1.6 gets notes in this version, so the minor without a file is 1.7 (it was 1.6).
   // Changes on purpose in v1.7.0: 1.7 gets notes in this version, so the minor without a file is 1.8 (it was 1.7).
+  // Changes on purpose in v1.8.2: 1.8 gets notes in this version, so the minor without a file is 1.9 (it was 1.8).
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.8.0', mode: 'real', local: fakeChoice(), ...about() });
+    const root = await buildAbout(fakeDoc(), { version: '1.9.0', mode: 'real', local: fakeChoice(), ...about() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['ABOUT.md']);
-    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.8.0');
+    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.9.0');
   });
 
   // Changes on purpose in v1.7.0 (item 8): a failed fetch replaces only the two texts; the head, the build, the update line and the Classic block stay.
