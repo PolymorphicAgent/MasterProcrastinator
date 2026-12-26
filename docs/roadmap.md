@@ -2993,8 +2993,7 @@ The server ports Folio's proven pieces from `../Folio/server/feedback.js` instea
 and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` check. One difference is deliberate: MP's
 `who()` trusts `CLIENT_IP_HEADER` only when the socket peer is in `TRUSTED_PROXY_CIDRS`, while Folio's trusts it from any peer.
 
-- [ ] **v1.8.0 — Reminder server: keys, devices, limits** ★
-  - **Status (2026-12-26 01:18 UTC):** planning (CP-3a signed off 2026-12-25).
+- [x] **v1.8.0 — Reminder server: keys, devices, limits** ★
   - **Dormant until configured.** Without `MP_KEYS`, every `/api/reminders/*` route answers 404 and the scheduler
     doesn't start. An invalid configuration does the same and is reported as `'misconfigured'` (above). Tested.
   - **Access keys.**
