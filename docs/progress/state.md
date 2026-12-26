@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-26 05:35, UTC** (v1.8.1's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-26 12:20, UTC** (v1.8.2's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -105,17 +105,24 @@ this file at the next Finalize.
   `server/routes/reminders.mjs` and `server/lib/{keys,devices,limiter,addr}.mjs`, dormant without `MP_KEYS`. Server only:
   no served file, storage key or stamp changed. Review: eight minors, closed in Finalize. Told and provisional points:
   `docs/decisions.md` and `docs/progress/v1.8.0.md`; what only the deploy shows is its Untestable list, for CP-3b.
-- **v1.8.1 (Reminder schedules and the ntfy scheduler, ★) is done; its merge is pending** (branch
-  `v1.8.1-reminder-schedules`): a device sends its schedule, and the server sends each reminder through ntfy at its time,
-  within daily budgets, and keeps devices and schedules in `DATA_DIR/reminders.json` (`version: 1`, a stored format from now
-  on). New `server/lib/{schedules,statefile,scheduler,ntfy}.mjs`; still dormant without `MP_KEYS`, and the compose file
-  passes no reminder setting until v1.8.3. Server only: no served file, browser storage key or stamp changed (the site
-  stays at 1.7.3). Review: six minors, all test gaps, closed in Finalize. Tests: unit 6960, server 836; Integrate's full e2e
-  had 3 load failures that pass alone. Told and provisional points: `docs/decisions.md` and `docs/progress/v1.8.1.md`; what
-  only the deploy and a real ntfy show is its Untestable list, for CP-3b.
-- **Next step: v1.8.2 (Reminders in the app), cut from `main` after v1.8.1 has merged** (roadmap §7, the v1.8 header:
-  v1.8.0 → v1.8.3 is a chain, then CP-3b; what v1.8.2 must do with the server's limits is `docs/progress/v1.8.1.md`,
-  Deferred). CP-3a is signed off (2026-12-25, `docs/progress/checkpoints.md`): `main` at 5cb5ae8 is live at
+- **v1.8.1 (Reminder schedules and the ntfy scheduler, ★) is merged (724fafd):** a device sends its schedule, and the
+  server sends each reminder through ntfy at its time, within daily budgets, and keeps devices and schedules in
+  `DATA_DIR/reminders.json` (`version: 1`, a stored format). `server/lib/{schedules,statefile,scheduler,ntfy}.mjs`; still
+  dormant without `MP_KEYS`, and the compose file passes no reminder setting until v1.8.3. Review: six minors, all test
+  gaps, closed in Finalize. Told and provisional points: `docs/decisions.md` and `docs/progress/v1.8.1.md`; what only the
+  deploy and a real ntfy show is its Untestable list, for CP-3b.
+- **v1.8.2 (Reminders in the app, ★) is done; its merge is pending** (branch `v1.8.2-reminders-app`): Settings ›
+  Notifications unlocks a browser with an access key, the app sends its schedule to the site's own server, and Pause,
+  Turn off and "Always open classic" never leave the server ringing unnoticed. Two new keys, `mp.reminders` and
+  `mp.reminders.device` (both named in §4.5 since v1.1; no migration); classic at `/v1/` reads one field for a line under
+  "Stay on 1.1". Nothing is sent from a browser that never unlocked. Stamp 1.8.2. Review: six minors (one was a page back
+  from the back/forward cache trusting unchanged keys), closed in Finalize. Told and provisional points:
+  `docs/decisions.md` and `docs/progress/v1.8.2.md`; what only a real ntfy, a phone and the deploy show is its Untestable
+  list, for CP-3b.
+- **Next step: v1.8.3, cut from `main` after v1.8.2 has merged** (roadmap §7, the v1.8 header: v1.8.0 → v1.8.3 is a
+  chain, then CP-3b). It brings the compose file's reminder settings, the deploy README, `check-container` and the notes
+  of 1.4 to 1.8 complete (`docs/progress/v1.8.2.md`, Deferred). CP-3a is signed off (2026-12-25,
+  `docs/progress/checkpoints.md`): `main` at 5cb5ae8 is live at
   todo.polimorph.dev (stamp 1.7.3, build b7d67495b8c76dbd); no tag. Deferred: the intermittent `ui-task-dialog.test.js`
   file failure and `check-container`'s `EPERM` on Windows, and U24-1.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
@@ -123,7 +130,7 @@ this file at the next Finalize.
 
 ## Open branches
 
-`v1.8.1-reminder-schedules`: finalized, waiting for its merge.
+`v1.8.2-reminders-app`: finalized, waiting for its merge.
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
@@ -172,7 +179,8 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.7.2 retire and boot watchdog (★) | df6cfb2 | `src/boot/classic.js`, `src/main.js`, `src/net/worker.js`, `index.html`, `server/lib/fault.mjs`, `deploy/README.md`; `tests/e2e/sw/{retire,retire-frozen,watchdog}.spec.js`, `tests/helpers/{deploy,rawchrome}.js`; stamp `1.7.2`; no stored data, no `v1/` or vendor change |
 | v1.7.3 storage tools (★, CP-3a) | the merge after its Finalize commit | `src/core/cleanup.js` (new); `refs.js` (`readHolders`), `db.js` (`listFileIds`), `schema.js`, `store.js`; `src/ui/data-model.js`, `settings/data.js`; `version-readmes/1.7.md`, `ABOUT.md`; `tests/e2e/app/data-cleanup.spec.js`, the matrix's `data-files` |
 | v1.8.0 reminder server: keys, devices, limits (★) | the merge after its Finalize commit | `server/routes/reminders.mjs`, `server/lib/{keys,devices,limiter,addr}.mjs` (new); `tests/server/reminders.helpers.js`, `reminders-{lib,api,process}.test.js`; no existing server, client, deploy or vendor file, no stamp |
-| v1.8.1 reminder schedules and the ntfy scheduler (★) | the merge after its Finalize commit | `server/lib/{schedules,statefile,scheduler,ntfy}.mjs` (new), `server/routes/reminders.mjs`, `server/lib/{devices,keys}.mjs`; `tests/server/reminders*`, `tests/helpers/mpserver.js` (`childEnv`); no client, deploy or vendor file, no stamp |
+| v1.8.1 reminder schedules and the ntfy scheduler (★) | 724fafd | `server/lib/{schedules,statefile,scheduler,ntfy}.mjs` (new), `server/routes/reminders.mjs`, `server/lib/{devices,keys}.mjs`; `tests/server/reminders*`, `tests/helpers/mpserver.js` (`childEnv`); no client, deploy or vendor file, no stamp |
+| v1.8.2 reminders in the app (★) | the merge after its Finalize commit | `src/core/reminders.js`, `src/net/reminders.js`, `src/ui/{reminders-model,lead-picker}.js`, `src/ui/settings/notifications.js` (new); `schema.js`, `whatsnew.js`, `main.js`, `dialog-task.js`, `task-model.js`, `list.js`, `settings/{dialog,about}.js`, `settings.css`; `v1/{index.html,ABOUT.md,js/triggers.js,css/styles.css}`; `ABOUT.md`, `README.md`, `version-readmes/1.8.md`; the matrix at 43 scenes (1290 PNGs); stamp `1.8.2`; no server, deploy or vendor file |
 
 ## Merge order (roadmap §7)
 
