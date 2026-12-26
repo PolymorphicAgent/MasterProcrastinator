@@ -610,9 +610,7 @@ export function createReminders({ local, locks, store, updates, attention, live,
       return failed(res.why === 'gone' ? 'locked' : 'leaving');
     }
     adoptOwn();
-    guardNext = false;
-    cancel('guard');
-    start();
+    start(); // the second empty schedule of an earlier Pause finds the mode changed, and isn't sent
     return ok();
   });
 

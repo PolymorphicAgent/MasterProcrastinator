@@ -150,6 +150,7 @@ function world(initial = {}, { list = LIST } = {}) {
         live: true,
         store,
         checks: 0,
+        lockRequests: 0,
         onCheck: () => {},
         show(next) {
           store.views = listView(next);
@@ -162,7 +163,13 @@ function world(initial = {}, { list = LIST } = {}) {
       };
       t.r = createReminders({
         local: createLocalAdapter({ storage: area, events: target }),
-        locks,
+        locks: {
+          ...locks,
+          request(...args) {
+            t.lockRequests += 1;
+            return locks.request(...args);
+          },
+        },
         store: {
           state: () => ({ readOnly: store.readOnly, pendingForeign: store.pendingForeign, outdated: store.outdated }),
           tasks: () => ({ views: store.views }),
@@ -251,6 +258,7 @@ describe('no device: no request, for every trigger', () => {
     await long(2 * MIN);
     assert.deepEqual(w.snapshot(), before);
     assert.deepEqual(w.origin.log, []);
+    assert.equal(t.lockRequests, 0);
   });
 });
 
@@ -655,9 +663,22 @@ describe('after a failure', () => {
     }
   });
 
+  test('a status whose own 401 couldn\'t be acted on: waiting, and the send at 30 s clears the device', async () => {
+    const w = world(ON);
+    const t = await loaded(w);
+    w.origin.failWrites(({ key }) => key === S);
+    answer = OWN_401;
+    assert.deepEqual(await finish(t.r.status()), { status: 'failed', cause: 'forgotten' });
+    assert.deepEqual([w.stored(D), t.r.state().waiting, t.r.state().cause, t.r.state().forgotten], [DEVICE, true, 'storage', false]);
+    w.origin.failWrites(null);
+    await long(30_000);
+    assert.deepEqual([w.stored(D), t.r.state().waiting, t.r.state().forgotten], [null, false, true]);
+  });
+
   test('a 401 for a token that another tab has replaced meanwhile clears nothing', async () => {
     const w = world(ON);
     const t = await loaded(w);
+    w.origin.delivery = 'hold'; // no event says so
     const next = j({ token: NEW_TOKEN, deviceId: NEW_ID, topic: TOPIC });
     answer = () => { w.origin.write(D, next); return OWN_401(); };
     w.edit();
@@ -726,6 +747,9 @@ describe('when a change goes out', () => {
     w.edit();
     await settle(2000, 100);
     assert.equal(calls.length, n + 1, 'the window is over');
+    w.edit();
+    await settle(2000, 100);
+    assert.equal(calls.length, n + 2, 'and starts anew');
   });
 
   test('not in use: 60 s after the first unsent change, and 180 s between two starts', async () => {
@@ -937,6 +961,12 @@ describe('pause, resume, turn off', () => {
     await long(3 * MIN);
     assert.equal(calls.length, 2, 'once');
     answer = good;
+    const w2 = world(ON);
+    const t2 = await loaded(w2);
+    await finish(t2.r.pause());
+    await long(5 * MIN);
+    assert.deepEqual(kinds(), ['[]', '[]'], 'once, also when it lands');
+    t2.live = false;
     await finish(t.r.resume());
     await finish(t.r.pause());
     await settle(5000);
