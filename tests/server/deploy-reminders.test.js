@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { checkReminders } from '../../tools/check-container.mjs';
 import { interpolate, parseDotenv, readCompose } from '../helpers/deploy-parse.js';
 import { REPO_ROOT, request, runServer, startServer } from '../helpers/mpserver.js';
 import { NOWHERE, cleanEnv, makeKey, unlock } from './reminders.helpers.js';
@@ -107,6 +108,8 @@ describe('the deploy without Docker', () => {
     const file = path.join(data, 'reminders.json');
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).devices.length, 1);
+    // The README's last step: check-container's own look at that folder.
+    assert.deepEqual(await checkReminders({ data, app: REPO_ROOT }), { id: 'reminders', ok: true, detail: 'reminders.json is valid, mode 0600' });
   });
 
   test('DR3 without the network: reminders are on, and an unlock through the proxy gives the warning line', async (t) => {
