@@ -1,5 +1,5 @@
 // The new app's boot (roadmap section 3, "Modules", and section 4.10; v1.3.1). The page's one module: it runs when it is imported and
-// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, io, exporter, copy, updates, cause } and never rejects.
+// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, io, exporter, copy, updates, reminders, cause } and never rejects.
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
@@ -17,6 +17,9 @@
 //
 // v1.7.1 (item 4): and has a service worker (src/net/worker.js), started at `ready` and told of every check: it is registered only after the first good one.
 // Its page is reloaded only by the prompt's safe path (src/ui/update-prompt.js), in every tab once another build was taken.
+//
+// v1.8.2 (item 3): and has the reminders' engine (src/net/reminders.js), which makes no request while this browser isn't unlocked. This file only tells it when: at
+// `ready` (not awaited), at the tick after its update check, when the page is shown again or hidden, and at `online`; and shows its one message, that the device was forgotten.
 //
 // `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
 // away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
@@ -41,6 +44,7 @@ import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeO
 import { wirePreviewBanner } from './ui/preview-banner.js';
 import { createUpdates } from './net/updates.js';
 import { createWorker } from './net/worker.js';
+import { createReminders } from './net/reminders.js';
 import { createUpdatePrompt } from './ui/update-prompt.js';
 import { createShell } from './ui/shell.js';
 import { ACTION_TOAST_MS, showToast } from './ui/toasts.js';
@@ -79,6 +83,7 @@ const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
 const RESET_UNSAVED_TEXT = "Reset didn't run, and the preview's latest changes couldn't be saved. They will be lost when this tab closes.";
 const RESET_SAVED_LATER_TEXT = "Reset didn't run. The preview's latest changes are saved now. Reload to go on.";
 
+const FORGOTTEN_TEXT = 'Reminders stopped: this device was forgotten.';
 const CLASSIC_OFFLINE_TEXT = 'Classic needs a connection — showing the new version';
 
 const html = document.documentElement;
@@ -189,6 +194,7 @@ const S = {
   updates: null,
   prompt: null,
   worker: null,
+  reminders: null,
 };
 
 function setBootStatus(status) {
@@ -223,6 +229,7 @@ function result(status, extra = {}) {
     exporter: extra.exporter ?? null,
     copy: extra.copy ?? null,
     updates: extra.updates ?? null,
+    reminders: extra.reminders ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -462,6 +469,7 @@ async function tick(store, fl) {
     await S.updates.check();
     if (S.dead) return;
   }
+  S.reminders?.tick();
   dailyTick(store, fl).catch(throwLater);
   store.maintain().catch(throwLater);
 }
@@ -545,7 +553,7 @@ async function start() {
   // `build` and `updates` (v1.7.0, item 8) are About's build line, its update line and its Reload (null in preview mode).
   const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, status: S.prompt.status, onStatus: S.prompt.onStatus, store }));
   const settingsOptions = () => ({
-    theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(),
+    theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(), reminders: S.reminders,
   });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
@@ -631,6 +639,23 @@ async function start() {
       if (S.dead) return;
       if (state.last.verdict === 'different') S.prompt.outdated();
       S.worker.heard(state.last);
+    });
+    // The reminders (v1.8.2, item 3), after the update check: a heartbeat asks it first, so an outdated tab sends none.
+    S.reminders = createReminders({
+      local,
+      locks: adapters.locks,
+      store,
+      updates: S.updates,
+      attention: () => document.visibilityState === 'visible' && document.hasFocus(),
+      live: () => !S.dead,
+    });
+    let forgotten = false;
+    S.reminders.onChange((state) => {
+      if (state.forgotten && !forgotten && !S.dead) {
+        const open = () => { if (!S.dead) openSettings(document, { ...settingsOptions(), tab: 'notifications' }); };
+        showToast(document, { text: FORGOTTEN_TEXT, kind: 'error', action: { label: 'Open Settings', run: open }, timeoutMs: ACTION_TOAST_MS });
+      }
+      forgotten = state.forgotten;
     });
   }
   S.list = createList(document, {
@@ -720,11 +745,13 @@ async function start() {
   if (S.retired) goBack();
   S.worker?.start();
   S.updates?.check();
+  S.reminders?.load();
 
   const tasks = Object.freeze({ state: () => taskDialogState() });
   const copy = S.copy === null ? null : Object.freeze({ status: () => S.copy.status() });
   const updates = S.updates === null ? null : Object.freeze({ state: S.updates.state, worker: () => ({ served: S.worker.served() }) });
-  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy, updates });
+  const reminders = S.reminders === null ? null : Object.freeze({ state: S.reminders.state });
+  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy, updates, reminders });
 }
 
 async function run() {
@@ -781,7 +808,7 @@ function reloadStuck() {
 function lookAgain() {
   S.store.resync();
   // v1.7.0: and asks about another build (a phone fires no `focus` when it comes back); the check writes nothing.
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh(), () => S.updates?.look()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh(), () => S.updates?.look(), () => S.reminders?.shown()]) {
     try {
       refresh();
     } catch (error) {
@@ -795,8 +822,10 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && S.writer !== null) S.writer.flush();
   } else if (document.visibilityState === 'visible' && !S.dead && S.store !== null) {
     lookAgain();
-  }
+  } else if (document.visibilityState === 'hidden') S.reminders?.hidden(); // a planned send goes now: a phone may freeze the page
 });
+
+window.addEventListener('online', () => S.reminders?.online());
 
 // The focus check (v1.7.0, item 4): at most one request a minute; nothing is written on focus.
 window.addEventListener('focus', () => {
