@@ -1,0 +1,179 @@
+// Reminders in the app (v1.8.2; the brief's Tests, "RM"): Settings > Notifications, what is sent to the reminder server and what never is.
+//
+// The server is `mockReminders` (reminders-support.js) on the context's route, so the network is never used. The clock is the context's, installed at
+// 2026-12-19 10:00: no case waits for a debounce, a retry or a tick in real time. Desktop unless said: storage and requests don't depend on the width.
+//
+// Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   RM2  a send at the load, or at a change, without a device
+//   RM2b main.js not telling the engine of the load, the page hidden or shown, `online` or the tick
+//   RM8  an unreadable list sent as an empty one; the old-tab question not asked for
+
+import { test, expect } from '@playwright/test';
+import { guard } from '../../helpers/guard.js';
+import { REAL_URL } from '../../helpers/urls.js';
+import { snapshot } from '../../helpers/snapshot.js';
+import { setFake, fakes } from '../classic/inline-support.js';
+import { noWebGL, storeIdle, waitBooted } from './support.js';
+import { mockReminders, remindersState, seedReminders } from './reminders-support.js';
+
+const NOW = new Date(2026, 11, 19, 10, 0, 0);
+const PERIOD_MS = 20 * 60 * 1000; // main.js' PERIOD_MS (its module boots the page when imported, so it is not imported here)
+
+test.beforeEach(async ({ context }) => {
+  await noWebGL(context);
+  await context.clock.install({ time: NOW });
+});
+
+const aborted = { match: /net::ERR_FAILED/, reason: 'the test aborts a send on purpose' };
+
+guard({ allow: (testInfo) => (testInfo.title.startsWith('RM2b. ') ? [aborted] : []) });
+
+const desktopOnly = (testInfo) => test.skip(testInfo.project.name !== 'desktop', 'storage and requests do not depend on the width (brief v1.8.2, Tests)');
+
+const item = (id, title, extra = {}) => ({
+  id, title, due: '2026-12-24', dueTime: '10:00', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, reminders: [60], ...extra,
+});
+const LIST = () => [item('t_a', 'Alpha'), item('t_b', 'Bravo')];
+
+async function openReady(page) {
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+}
+
+/** A saved change of an item through the page's store. */
+async function edit(page, title) {
+  await page.evaluate(async (text) => {
+    const { store } = await (await import('/src/main.js')).boot;
+    const res = await store.updateItem(store.tasks().views[0].id, { title: text });
+    if (res.status !== 'written') throw new Error(`the edit was ${res.status}`);
+  }, title);
+}
+
+/** Run the fake clock on, and let the page do what that started. */
+async function run(page, ms) {
+  await page.clock.runFor(ms);
+  await storeIdle(page);
+}
+
+test('RM2. a locked profile asks the reminder server nothing: at the boot, an edit, a tick, a look back and `online`; no new key', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  const asked = [];
+  context.on('request', (request) => { if (new URL(request.url()).pathname.startsWith('/api/')) asked.push(request.url()); });
+  await seedReminders(page, { mode: 'locked', list: LIST() });
+  await openReady(page);
+  const keys = async () => Object.keys((await snapshot(page)).local).sort();
+  await run(page, 5000);
+  const before = await keys();
+  expect(before.filter((k) => k.startsWith('mp.reminders'))).toEqual([]);
+
+  await edit(page, 'Alpha, changed');
+  await run(page, 70_000);
+  await run(page, PERIOD_MS);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await run(page, 70_000);
+  expect((await remindersState(page)).mode).toBe('locked');
+  expect(asked).toEqual([]);
+  expect(server.calls).toEqual([]);
+  expect((await keys()).filter((k) => !before.includes(k)), 'an edit writes the keys it always wrote').toEqual([]);
+});
+
+test('RM2b. with a device: sent at the load, 2 s after a change, at once when hidden, at `online`, when shown again, and at a tick after a day', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: () => NOW.getTime() + 2 * 86_400_000 });
+  await seedReminders(page, { mode: 'on', list: LIST() });
+  await openReady(page);
+  const landed = async (n, why) => {
+    await expect.poll(() => server.count('schedule'), why).toBe(n);
+    await expect.poll(async () => (await remindersState(page)).running, why).toBe(false);
+    expect((await remindersState(page)).waiting, why).toBe(false);
+  };
+  const visibility = (value) => page.evaluate((to) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => to });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, value);
+  await landed(1, 'the load');
+  expect(server.reminders.map((x) => x.title), 'no titles without the choice').toEqual([undefined, undefined]);
+  await edit(page, 'one');
+  await run(page, 2500);
+  await landed(2, 'the change');
+  // A page without the focus waits 60 s, longer than any poll here.
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await edit(page, 'two');
+  await run(page, 2500);
+  expect(server.count('schedule')).toBe(2);
+  await visibility('hidden');
+  await landed(3, 'hidden, before the 60 s');
+  await visibility('visible');
+  await page.evaluate(() => { delete document.hasFocus; });
+
+  await server.offline(true);
+  await edit(page, 'three');
+  await run(page, 2500);
+  await expect.poll(async () => (await remindersState(page)).cause).toBe('offline');
+  await server.offline(false);
+  await landed(4, 'online');
+
+  server.answer('schedule', 'abort', { times: 1 });
+  await edit(page, 'four');
+  await run(page, 2500);
+  await expect.poll(async () => (await remindersState(page)).cause).toBe('failed');
+  await visibility('visible');
+  await landed(6, 'shown again, before the 30 s');
+
+  await page.clock.fastForward(86_400_000); // the interval fires once; nothing more, or the deadline of its check would pass before the answer
+  await landed(7, 'the heartbeat');
+  expect(server.problems).toEqual([]);
+});
+
+test('RM8. a list that can\'t be read, and one the old-tab question is open for: nothing is sent', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await test.step('an unreadable list: no request at the load, the retry or the tick', async () => {
+    await seedReminders(page, { mode: 'on', list: '{"not":"a list"}' });
+    await openReady(page);
+    await expect.poll(async () => (await remindersState(page)).unreadable).toBe(true);
+    await run(page, 31_000);
+    await run(page, PERIOD_MS);
+    expect(server.calls).toEqual([]);
+    expect(await remindersState(page)).toMatchObject({ mode: 'on', waiting: true });
+  });
+  await test.step('an open question: no request until it is answered, then the kept list', async () => {
+    await seedReminders(page, { mode: 'on', list: LIST() });
+    await fakes(page, {});
+    await openReady(page);
+    await expect.poll(() => server.count('schedule')).toBe(1);
+    expect(server.reminders).toHaveLength(2);
+    // The page has a list of its own, no safety copy can be saved, and an old tab writes the list without its seal.
+    await edit(page, 'Alpha, changed');
+    await run(page, 3000);
+    await expect.poll(() => server.count('schedule')).toBe(2);
+    await setFake(page, { putFail: 'backups' });
+    const old = await context.newPage();
+    await old.route('**/old-tab', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>old</title>' }));
+    await old.goto('/old-tab');
+    await old.evaluate((list) => localStorage.setItem('hw.tasks', JSON.stringify(list)), [item('t_c', 'From an old tab')]);
+    const question = page.locator('dialog.mp-foreign');
+    await expect(async () => {
+      await page.clock.runFor(500);
+      await expect(question).toBeVisible({ timeout: 100 });
+    }).toPass();
+    await page.clock.runFor(2500);
+    await expect.poll(async () => (await remindersState(page)).unreadable).toBe(true);
+    await run(page, PERIOD_MS + 60_000); // the waits for the locks end on this clock too, so the cause may change; what counts is that nothing goes
+    expect((await remindersState(page)).waiting).toBe(true);
+    expect(server.count('schedule')).toBe(2);
+    await question.getByRole('button', { name: "Keep the other tab's list", exact: true }).click();
+    await expect(question).toBeHidden();
+    await run(page, 3000);
+    await expect.poll(() => server.count('schedule')).toBe(3);
+    expect(server.reminders).toHaveLength(1);
+    await expect.poll(async () => (await remindersState(page)).waiting).toBe(false);
+  });
+  expect(server.problems).toEqual([]);
+});
