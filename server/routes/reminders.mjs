@@ -20,14 +20,13 @@
 // headers. Neither holds anything a caller sent.
 
 import { createAddr } from '../lib/addr.mjs';
-import { MAX_DEVICES, createDevices } from '../lib/devices.mjs';
+import { MAX_DEVICES, TOPIC, createDevices } from '../lib/devices.mjs';
 import { matchKey, parseKeys } from '../lib/keys.mjs';
 import { createLimiter } from '../lib/limiter.mjs';
 import { parsePath, splitTarget } from '../lib/paths.mjs';
 
 /** The most bytes a body of these routes may have. */
 const BODY_LIMIT = 4096;
-const TOPIC = /^[A-Za-z0-9_-]{16,64}$/;
 const BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/i;
 const JSON_TYPE = /^application\/json[ \t]*(?:;|$)/i;
 
