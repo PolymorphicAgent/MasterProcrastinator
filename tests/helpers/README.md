@@ -997,7 +997,7 @@ See `docs/agents/new-machine.md` (setup, downloads asked once and run by the par
 
 `tests/e2e/classic/`'s `tasks-*`, `files-*` and `look-*` specs and `smoke-engines`, `versioned-urls`, `blocked-network` and
 `version-notes` (22 files, listed by `tests/unit/characterization-set.test.js`) ran once at `/` and once at `/v1/` from v1.3.0; **since the
-switch-over (v1.3.9) they run at `/v1/` only** (`CHARACTERIZATION_URLS` is `[V1_URL]`; 813 tests). Each wraps its tests in `characterize`
+switch-over (v1.3.9) they run at `/v1/` only** (`CHARACTERIZATION_URLS` is `[V1_URL]`; 819 tests at v1.8.3). Each wraps its tests in `characterize`
 (`tests/helpers/characterize.js`):
 
 ```js

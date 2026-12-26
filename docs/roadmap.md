@@ -3173,8 +3173,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     `hw.tasks` and checks the raw export of the new app and of classic at `/v1/` (whose rule is frozen since v1.1.2).
   - The privacy promise (§5) is updated in ABOUT, README and the About tab. `/v1/ABOUT.md` gets one line pointing to
     it (a compatibility patch).
-- [ ] **v1.8.3 — Release 1.8** 🚩 CP-3b (security review dimension)
-  - **Status (2026-12-26 13:13 UTC):** planning (v1.8.2 merged as f75642e, stamp 1.8.2).
+- [x] **v1.8.3 — Release 1.8** 🚩 CP-3b (security review dimension)
   - **Deploy README:**
     - keys (`--new-key`), and reserving a budget for the owner's own key;
     - the settings `MP_KEYS`, `NTFY_SERVER`, `NTFY_TOKEN`, the three budgets, `PUBLIC_URL`, `CLIENT_IP_HEADER` and `TRUSTED_PROXY_CIDRS`;
