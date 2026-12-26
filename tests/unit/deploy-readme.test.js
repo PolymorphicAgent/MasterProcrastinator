@@ -365,17 +365,27 @@ describe('the README\'s "Reminders (v1.8)"', () => {
     assert.ok(flat.includes('`ok, reminders on`') && flat.includes('`ok, reminders off` passes too'));
   });
 
+  const PRINTED = [
+    ['server/routes/reminders.mjs', 1],
+    ['server/lib/addr.mjs', 1],
+    ['server/lib/scheduler.mjs', 3],
+    ['server/lib/modules.mjs', 1],
+    ['server/lib/create-server.mjs', 1, (l) => l.includes('reminders')],
+    ['server/lib/lifecycle.mjs', 1, (l) => l.includes('module close failed')],
+  ];
+  const holes = (text) => text.replace(/<[^<>\n]+>/g, '<>');
+
+  test('every line of the log table is one that those files print', () => {
+    const table = section('Reminders \\(v1\\.8\\)').split('### What the log says')[1] ?? '';
+    const rows = table.split('\n').filter((l) => l.startsWith('| `')).map((l) => holes(l.split('`')[1]));
+    assert.ok(rows.length >= 8, `the table has ${rows.length} lines`);
+    const printed = PRINTED.flatMap(([file, , only]) => linesPrinted(file, only));
+    for (const row of rows) assert.ok(printed.includes(row), `no server file prints: ${row}`);
+  });
+
   test('every log line the reminder files print is in the README, word for word', () => {
-    const printed = [
-      ['server/routes/reminders.mjs', 1],
-      ['server/lib/addr.mjs', 1],
-      ['server/lib/scheduler.mjs', 3],
-      ['server/lib/modules.mjs', 1],
-      ['server/lib/create-server.mjs', 1, (l) => l.includes('reminders')],
-      ['server/lib/lifecycle.mjs', 1, (l) => l.includes('module close failed')],
-    ];
-    const said = README.replace(/<[^<>\n]+>/g, '<>');
-    for (const [file, least, only] of printed) {
+    const said = holes(README);
+    for (const [file, least, only] of PRINTED) {
       const lines = linesPrinted(file, only);
       assert.ok(lines.length >= least, `${file}: ${lines.length} lines found, at least ${least} expected`);
       for (const line of lines) assert.ok(said.includes(`\`${line}\``), `the README lacks ${file}'s line: ${line}`);
