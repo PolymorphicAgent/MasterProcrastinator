@@ -8,14 +8,17 @@
 //   RM2  a send at the load, or at a change, without a device
 //   RM2b main.js not telling the engine of the load, the page hidden or shown, `online` or the tick
 //   RM8  an unreadable list sent as an empty one; the old-tab question not asked for
+//   RM10 main.js not handing the list the engine; the defaults given to an Edit or while locked
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { setFake, fakes } from '../classic/inline-support.js';
-import { noWebGL, storeIdle, waitBooted } from './support.js';
+import { cardOfApp, noWebGL, openEdit, storedList, storeIdle, waitBooted } from './support.js';
 import { ACCESS_KEY, NEW_TOKEN, mockReminders, remindersState, remindersStored, seedReminders } from './reminders-support.js';
+import { TASK_WORDS } from '../../../src/ui/task-model.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 
 const NOW = new Date(2026, 11, 19, 10, 0, 0);
 const PERIOD_MS = 20 * 60 * 1000; // main.js' PERIOD_MS (its module boots the page when imported, so it is not imported here)
@@ -221,6 +224,75 @@ test('RM8. a list that can\'t be read, and one the old-tab question is open for:
     await expect.poll(() => server.count('schedule')).toBe(3);
     expect(server.reminders).toHaveLength(1);
     await expect.poll(async () => (await remindersState(page)).waiting).toBe(false);
+  });
+  expect(server.problems).toEqual([]);
+});
+
+test('RM10. the task dialog says what becomes of the lead times; while unlocked every New starts with the default ones, an Edit does not', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  const list = [item('t_a', 'Alpha', { reminders: [] })];
+  const defaults = [60, 4320];
+  /** The open dialog: its hint and its lead times as the user sees them. */
+  const dialogOf = (name) => page.getByRole('dialog', { name, exact: true });
+  const shows = async (dialog, hint, set) => {
+    await expect(dialog.getByRole('group', { name: 'Remind me (pick any number)' })).toHaveAccessibleDescription(hint);
+    await expect(dialog.getByRole('checkbox', { name: '1 hour before', exact: true })).toBeChecked({ checked: set });
+    await expect(dialog.getByRole('checkbox', { name: '1 day before', exact: true })).not.toBeChecked();
+    await expect(dialog.locator('.rem-opt.on')).toHaveCount(set ? 1 : 0);
+    if (set) await expect(dialog.locator('.rem-opt.on')).toContainText('3 days before');
+  };
+  const cancel = (dialog) => dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const newButton = page.getByRole('button', { name: 'New task', exact: true });
+
+  await test.step('on: ＋ New, N, ＋ Event and ＋ New task here start with them; a dated one is sent', async () => {
+    await seedReminders(page, { mode: 'on', list, settings: { defaults } });
+    await openReady(page);
+    await newButton.click();
+    await shows(dialogOf('New task'), TASK_WORDS.remindOn, true);
+    await cancel(dialogOf('New task'));
+    await page.keyboard.press('n');
+    await shows(dialogOf('New task'), TASK_WORDS.remindOn, true);
+    await cancel(dialogOf('New task'));
+    await page.getByRole('button', { name: 'New event', exact: true }).click();
+    await shows(dialogOf('New event'), TASK_WORDS.remindOn, true);
+    await cancel(dialogOf('New event'));
+    await cardOfApp(page, 'Alpha').locator('.ins').hover();
+    await cardOfApp(page, 'Alpha').getByRole('button', { name: WORDS.insertLabel('Alpha'), exact: true }).click();
+    await shows(dialogOf('New task at position 2'), TASK_WORDS.remindOn, true);
+    await cancel(dialogOf('New task at position 2'));
+
+    await newButton.click();
+    const dialog = dialogOf('New task');
+    await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('Dated');
+    await dialog.getByLabel('Due date', { exact: true }).fill('2026-12-28');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await run(page, 3000);
+    await expect.poll(() => server.reminders?.length).toBe(2);
+    expect((await storedList(page)).find((t) => t.title === 'Dated').reminders).toEqual(defaults);
+  });
+
+  await test.step('an Edit shows the item\'s own, none here', async () => {
+    await openEdit(page, 'Alpha');
+    await shows(dialogOf('Edit task'), TASK_WORDS.remindOn, false);
+    await cancel(dialogOf('Edit task'));
+  });
+
+  await test.step('paused: the paused line, and the defaults still', async () => {
+    await seedReminders(page, { mode: 'paused', list, settings: { defaults } });
+    await openReady(page);
+    await newButton.click();
+    await shows(dialogOf('New task'), TASK_WORDS.remindPaused, true);
+    await cancel(dialogOf('New task'));
+  });
+
+  await test.step('locked: the locked line and no defaults, stored or not', async () => {
+    await seedReminders(page, { mode: 'locked', list, local: { 'mp.reminders': JSON.stringify({ enabled: true, defaults }) } });
+    await openReady(page);
+    await newButton.click();
+    await shows(dialogOf('New task'), TASK_WORDS.remindLocked, false);
+    await cancel(dialogOf('New task'));
   });
   expect(server.problems).toEqual([]);
 });
