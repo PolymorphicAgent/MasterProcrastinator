@@ -4,6 +4,7 @@
 // 2026-12-19 10:00: no case waits for a debounce, a retry or a tick in real time. Desktop unless said: storage and requests don't depend on the width.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   RM1  the tab not given the engine; a title sent after an unlock; the status not asked again once the first schedule landed
 //   RM2  a send at the load, or at a change, without a device
 //   RM2b main.js not telling the engine of the load, the page hidden or shown, `online` or the tick
 //   RM8  an unreadable list sent as an empty one; the old-tab question not asked for
@@ -14,7 +15,7 @@ import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { setFake, fakes } from '../classic/inline-support.js';
 import { noWebGL, storeIdle, waitBooted } from './support.js';
-import { mockReminders, remindersState, seedReminders } from './reminders-support.js';
+import { ACCESS_KEY, NEW_TOKEN, mockReminders, remindersState, remindersStored, seedReminders } from './reminders-support.js';
 
 const NOW = new Date(2026, 11, 19, 10, 0, 0);
 const PERIOD_MS = 20 * 60 * 1000; // main.js' PERIOD_MS (its module boots the page when imported, so it is not imported here)
@@ -55,6 +56,52 @@ async function run(page, ms) {
   await page.clock.runFor(ms);
   await storeIdle(page);
 }
+
+/** Settings on the Notifications tab: { dialog, panel }. */
+async function openTab(page) {
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await dialog.getByRole('tab', { name: 'Notifications', exact: true }).click();
+  return { dialog, panel: dialog.locator('#settings-panel-notifications') };
+}
+
+test('RM1. unlock with a generated topic and the access key: the first schedule, the status, and all of it again after a reload @smoke', async ({ page, context }) => {
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await seedReminders(page, { mode: 'locked', list: LIST() });
+  await openReady(page);
+  let { panel } = await openTab(page);
+  await panel.getByRole('button', { name: 'Generate', exact: true }).click();
+  const topic = await panel.getByRole('textbox', { name: 'ntfy topic' }).inputValue();
+  expect(topic).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  await panel.getByLabel('Access key').fill(`  ${ACCESS_KEY} `);
+  expect(server.calls, 'nothing is sent before Unlock').toEqual([]);
+  await panel.getByRole('button', { name: 'Unlock', exact: true }).click();
+
+  await expect(panel.getByText('Reminders are on.', { exact: true })).toBeVisible();
+  await expect.poll(() => server.count('schedule')).toBe(1);
+  expect(server.calls.filter((c) => c.route === 'unlock').map((c) => c.body)).toEqual([{ key: ACCESS_KEY, topic }]);
+  expect(server.reminders.map((x) => x.title), 'no titles without the choice').toEqual([undefined, undefined]);
+  await expect(panel.getByText('2 reminders on the server, last sent to it Dec 19, 2026, 10:00 AM.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'ntfy topic' })).toHaveValue(topic);
+  await expect(panel.getByText('This device', { exact: true })).toBeVisible();
+  const stored = await remindersStored(page);
+  expect(stored.settings).toMatchObject({ enabled: true, includeTitles: false });
+  expect(stored.device).toMatchObject({ token: NEW_TOKEN, topic });
+  expect(JSON.stringify(await snapshot(page)), 'the access key is stored nowhere').not.toContain(ACCESS_KEY);
+  await expect(panel.locator('input[type="password"]')).toHaveValue('');
+
+  await page.reload();
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+  await expect.poll(() => server.count('schedule'), 'the load sends again').toBe(2);
+  ({ panel } = await openTab(page));
+  await expect(panel.getByText('Reminders are on.', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'ntfy topic' })).toHaveValue(topic);
+  await expect(panel.getByText('2 reminders on the server, last sent to it Dec 19, 2026, 10:00 AM.')).toBeVisible();
+  expect(server.count('unlock')).toBe(1);
+  expect(server.problems).toEqual([]);
+});
 
 test('RM2. a locked profile asks the reminder server nothing: at the boot, an edit, a tick, a look back and `online`; no new key', async ({ page, context }, testInfo) => {
   desktopOnly(testInfo);

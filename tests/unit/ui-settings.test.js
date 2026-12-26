@@ -44,12 +44,14 @@ import {
   ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, ALWAYS_CLASSIC_FAILED, ALWAYS_CLASSIC_HINT, ALWAYS_CLASSIC_TEXT, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
 } from '../../src/ui/settings/about.js';
 import {
-  CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, DATA_FOCUS, GENERAL_TEXT, NOTIFICATIONS_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL, SETTINGS_TABS, openSettings,
+  CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, DATA_FOCUS, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL, SETTINGS_TABS, openSettings,
 } from '../../src/ui/settings/dialog.js';
 import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../../src/ui/sort.js';
 import { WELCOME_TEXT, runFirstLoad } from '../../src/ui/firstload.js';
 import { TILE_WORDS } from '../../src/ui/tile-model.js';
 import { TASK_WORDS } from '../../src/ui/task-model.js';
+import { REMINDER_WORDS } from '../../src/ui/reminders-model.js';
+import { fakeReminders } from '../helpers/fake-reminders.js';
 import { FakeEl as UiEl, createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { finish, settle as runFor, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
@@ -230,7 +232,8 @@ function fakeAbout() {
   return u;
 }
 /** The options every real-mode About needs since v1.7.0 (item 8). */
-const about = (updates = fakeAbout()) => ({ build: BUILD, updates });
+// v1.8.2: real mode also takes the reminders engine (the Notifications tab).
+const about = (updates = fakeAbout()) => ({ build: BUILD, updates, reminders: fakeReminders() });
 
 // ---------- tabStep and createTabs ----------
 
@@ -1886,7 +1889,8 @@ describe('the exported texts are the brief\'s', () => {
     assert.equal(CREATED_SWITCH_LABEL, 'Show date created on cards');
     assert.equal(CREATED_SWITCH_HINT, 'A small “created Nov 28” line on each card.');
     assert.equal(CREATED_NOT_SAVED, 'Couldn\'t save “Show date created”, so it shows on this page only.');
-    assert.equal(NOTIFICATIONS_TEXT, 'Reminders need a reminder server. They arrive in version 1.8.');
+    // Changes on purpose in v1.8.2: the Notifications tab is built (notifications.js); only preview mode keeps one line.
+    assert.equal(REMINDER_WORDS.preview, 'Reminders aren’t available in the preview.');
     // Changes on purpose in v1.3.8: the Data tab's placeholder text and its pin are gone (the panel is settings/data.js: ui-data.test.js).
     assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['about', 'About']]);
     assert.equal(WELCOME_TEXT.title, 'Welcome to the new look');
@@ -3156,5 +3160,73 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     g.w.set('mp.tiles', JSON.stringify({ colors: ['#112233'] }));
     await drive();
     assert.equal(g.tiles(g.colorRow).length, 0);
+  });
+});
+
+// ---------- v1.8.2 (item 4): the Notifications tab inside Settings ----------
+
+describe('openSettings and the Notifications tab (v1.8.2, item 4)', () => {
+  const surfaces = () => ({
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }), ...storedFiles() },
+    io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
+    exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
+    storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
+    copy: null,
+  });
+  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.8.2', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: surfaces(), ...about(), tab: 'general', ...extra });
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  const panelOf = (w) => w.doc.getElementById('settings-panel-notifications');
+  const tabOf = (w) => w.doc.getElementById('settings-tab-notifications');
+
+  test('the engine is required in real mode, after updates and before the page is touched', () => {
+    const w = createFakeUiDom();
+    const msg = 'openSettings: reminders must be the reminders engine in real mode';
+    for (const reminders of [null, undefined, {}, { state() {} }]) assert.equal(problem(() => openSettings(w.doc, base({ reminders }))), msg);
+    assert.equal(w.dialogs().length, 0);
+    assert.equal(problem(() => openSettings(w.doc, base({ reminders: null, updates: null }))), 'openSettings: updates must be the update check in real mode');
+  });
+
+  test('preview mode shows one line, whatever it is given, and no engine is asked', async () => {
+    const w = createFakeUiDom();
+    const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
+    const d = openSettings(w.doc, base({ mode: 'preview', reminders, tab: 'notifications' }));
+    await settle();
+    assert.equal(panelOf(w).textContent, REMINDER_WORDS.preview);
+    assert.deepEqual(reminders.calls, []);
+    assert.equal(reminders.listeners.size, 0);
+    d.close();
+    await d.result;
+  });
+
+  test('status and devices are asked when the tab is selected, not before; close ends the listener', async () => {
+    const w = createFakeUiDom();
+    const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
+    const d = openSettings(w.doc, base({ reminders }));
+    await settle();
+    assert.deepEqual(reminders.calls, [], 'the General tab is shown: nothing is asked');
+    assert.equal(panelOf(w).byClass('notify').length, 1);
+    tabOf(w).click();
+    await settle();
+    assert.deepEqual(reminders.calls.map((c) => c[0]).sort(), ['devices', 'status']);
+    assert.equal(reminders.listeners.size, 1);
+    d.close();
+    await d.result;
+    assert.equal(reminders.listeners.size, 0);
+  });
+
+  test('a deep link to the tab (the toast\'s Open Settings) asks at once; leaving it for another tab stops the asking', async () => {
+    const w = createFakeUiDom();
+    const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
+    const d = openSettings(w.doc, base({ reminders, tab: 'notifications' }));
+    await settle();
+    assert.equal(reminders.named('status').length, 1);
+    assert.equal(panelOf(w).hidden, false);
+    w.doc.getElementById('settings-tab-general').click();
+    reminders.set({ running: true });
+    reminders.set({ running: false });
+    await settle();
+    assert.equal(reminders.named('status').length, 1, 'a send that landed while another tab is shown asks nothing');
+    d.close();
+    await d.result;
   });
 });

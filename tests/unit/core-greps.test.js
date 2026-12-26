@@ -759,6 +759,8 @@ const PREVIEW_FILES = [
   CLEANUP,
   // v1.8.2: the reminder keys and the schedule, the requests and the engine
   REMINDERS, REMINDER_NET,
+  // v1.8.2: the task dialog's lead box, the Notifications tab and its words
+  'src/ui/lead-picker.js', 'src/ui/reminders-model.js', 'src/ui/settings/notifications.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
