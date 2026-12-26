@@ -554,7 +554,12 @@ test('RM8. a list that can\'t be read, and one the old-tab question is open for:
     await run(page, PERIOD_MS + 60_000); // the waits for the locks end on this clock too, so the cause may change; what counts is that nothing goes
     expect((await remindersState(page)).waiting).toBe(true);
     expect(server.count('schedule')).toBe(2);
-    await expect(panel.getByText(W.unreadable, { exact: true })).toBeVisible();
+    // a wait for a lock can end during that jump (the cause is then `storage`, and the tab says so); the next tries say why again
+    await expect(async () => {
+      await run(page, 30_000);
+      await expect(panel.getByText(W.unreadable, { exact: true })).toBeVisible({ timeout: 100 });
+    }).toPass();
+    expect(server.count('schedule')).toBe(2);
     await question.getByRole('button', { name: "Keep the other tab's list", exact: true }).click();
     await expect(question).toBeHidden();
     await run(page, 3000);
