@@ -357,6 +357,11 @@ describe('the README\'s "Reminders (v1.8)"', () => {
     assert.match(flatten(section('Rollback')), /Deploying forward again resumes the old schedules.*move the file to a private folder or delete it before deploying forward/);
   });
 
+  test('a restore brings an old topic back, and the backups made before a topic change go', () => {
+    assert.match(flat, /restoring one would send to the old topic again/);
+    assert.match(flat, /It also brings back each device's old topic: if a topic was changed since because it leaked, give that device a new topic again right after the restore/);
+  });
+
   test('check-container\'s two ok details and check-host\'s line are quoted as the tools print them', async () => {
     const enoent = { lstatSync: () => { throw Object.assign(new Error('none'), { code: 'ENOENT' }); } };
     const absent = await checkReminders({ data: '/data', app: '/app', fsx: enoent });

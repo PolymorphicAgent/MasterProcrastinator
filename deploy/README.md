@@ -311,7 +311,8 @@ never copy the example over it.** The container needs outbound HTTPS to the ntfy
 
 ### The settings
 
-All nine go into `deploy/.env`; an empty value counts as unset.
+All nine go into `deploy/.env`; an empty value counts as unset. A variable of the same name exported in the shell you run
+Compose in wins over `deploy/.env`, for every one of them, `NTFY_TOKEN` included.
 
 | Setting | What it is | When unset |
 |---|---|---|
@@ -323,7 +324,7 @@ All nine go into `deploy/.env`; an empty value counts as unset.
 | `NTFY_DAILY_BUDGET` | Messages a day in all | 200 |
 | `KEY_DAILY_BUDGET` | Messages a day for a key without a reservation | 50 |
 | `DEVICE_DAILY_BUDGET` | Messages a day for one device | 20 |
-| `PUBLIC_URL` | This site's address, opened by a tap on a notification | none: a tap opens nothing |
+| `PUBLIC_URL` | This site's address, opened by a tap on a notification | none: a tap doesn't open the site |
 
 ### The budgets
 
@@ -352,7 +353,8 @@ commented out: a token of your own server needs both lines, and `reminders on` d
   unlocked. (A device is also forgotten 30 days after it last synced, and no sooner than a day after its last reminder.)
 - **A topic, `reminders.json` or a backup of it: a new access key alone changes nothing**, because whoever knows a topic can
   read its reminders. Give every device in the file a new topic (Settings ⚙️ › Notifications: **Generate**, **Save topic**)
-  and subscribe the ntfy app to the new one.
+  and subscribe the ntfy app to the new one. Then delete the backups made before the change: restoring one would send to
+  the old topic again.
 - **A phone:** **Forget** it from another device with the same key (Settings ⚙️ › Notifications › Devices with this key);
   with no other device, make a new key. If it was subscribed to a topic that other devices use, give those a new topic too.
 - **`NTFY_TOKEN`:** revoke it at the ntfy server, put the new one into `deploy/.env`, recreate.
@@ -370,8 +372,10 @@ uid 1000. Use one server per data folder, on a local disk.
   sudo cp -p /mnt/sata512/mp/data/reminders.json <that folder>/reminders-<date>.json
   ```
 
-- **Restore.** An old file brings back devices forgotten since, and can repeat reminders of the last 6 hours. Read the
-  shutdown line after the second command, as in "Redeploying".
+- **Restore.** An old file brings back devices forgotten since, and can repeat reminders of the last 6 hours. It also
+  brings back each device's old topic: if a topic was changed since because it leaked, give that device a new topic again
+  right after the restore (**Generate**, **Save topic**) and subscribe the ntfy app to it. Read the shutdown line after the
+  second command, as in "Redeploying".
 
   ```sh
   docker compose -f deploy/docker-compose.mp.yml stop mp
@@ -545,7 +549,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `check-host`'s `precache` fails: "the placeholder (not stamped)", "the list lacks" or "not the bytes of the list's sha256" | The checkout isn't a stamped commit (a branch before Finalize, a hand-edited or CRLF file), or something between the server and the check changes a file | Deploy the commit the parent named; clone on the Linux host; turn off the edge feature that rewrites files; purge the cache |
 | `check-host --public`'s `edge-cache` fails with `HIT`, `STALE` or `UPDATING`, or warns with `MISS`, `EXPIRED` or `REVALIDATED` | The Cache Rule that bypasses the edge cache for HTML, `sw.js` and `version.json` is missing or doesn't match the hostname | Fix the rule (Cloudflare settings, above), purge the cache and run the check again |
 | `check-container`'s `precache` fails | The image's files aren't the ones `sw.js` lists: an unstamped checkout, or a file the image lost | Deploy the commit the parent named and build again |
-| `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings or its file are wrong | Read the container's log: `reminders misconfigured: <reason>` names the first thing wrong ("Reminders (v1.8)") |
+| `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | Reminders couldn't start: a setting or the file is wrong, or the module didn't load | Read the container's log for `reminders misconfigured: <reason>` or `reminders module failed to load (...)` ("What the log says" under "Reminders (v1.8)") |
 | `check-host`'s `health` says `ok, reminders off` after you turned them on | `MP_KEYS` didn't reach the container | Uncomment or add the line in `deploy/.env`, unset an exported `MP_KEYS`, recreate |
-| `check-container` fails `reminders` | `reminders.json` is damaged, can't be read by uid 1000, or others can read it | Do what the line says (`chown` and `chmod` take the file's name, never the folder's alone); for "not valid" see "`reminders.json`" under "Reminders (v1.8)" |
+| `check-container` fails `reminders` | `reminders.json` is damaged, can't be read by uid 1000, or others can read it | Do what the line says (`chown` and `chmod` take the file's name, never the folder's alone), then recreate and read `check-host`'s `health` (the server reads the file only when it starts); for "not valid" see "`reminders.json`" under "Reminders (v1.8)" |
 | `check-container`'s `reminders` says `no reminders.json yet` after an unlock | The file isn't where the check looks, or wasn't written yet | Look for `reminders state not written` in the log; recreate if `MP_DATA_DIR` changed; wait a few seconds and run it again |

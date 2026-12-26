@@ -296,6 +296,27 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     assert.equal(gitStatus(), before, 'git status is unchanged');
   });
 
+  // The reminders check of the run itself: the data folder's file, judged by the statefile.mjs of the --app tree.
+  test('the run judges the reminders.json of --data with --app\'s own statefile.mjs', { skip: process.getuid?.() === 0 && 'root reads every file whatever its mode' }, async () => {
+    // statefile.mjs imports keys.mjs, which copyServer leaves out; this test alone adds it, and takes it away again.
+    const keys = path.join(app, 'server', 'lib', 'keys.mjs');
+    fs.copyFileSync(path.join(REPO_ROOT, 'server', 'lib', 'keys.mjs'), keys);
+    try {
+      const dir = fs.mkdtempSync(path.join(base, 'reminders-'));
+      const opened = await openState({ dir, root: app });
+      assert.equal(opened.ok, true, opened.reason);
+      opened.write({ devices: [], schedules: [], spent: { day: 0, keys: [] } });
+      const good = resultsOf((await runTool(['--app', app, '--data', dir, '--json'])).stdout).reminders;
+      assert.deepEqual(good, { id: 'reminders', ok: true, detail: 'reminders.json is valid, mode 0600' });
+      fs.chmodSync(path.join(dir, 'reminders.json'), 0o644);
+      const loose = resultsOf((await runTool(['--app', app, '--data', dir, '--json'])).stdout).reminders;
+      assert.equal(loose.ok, false, loose.detail);
+      assert.match(loose.detail, /^reminders\.json has mode 0644: /);
+    } finally {
+      fs.rmSync(keys, { force: true });
+    }
+  });
+
   test('the text form: one line per check and a summary; DATA_DIR is the default data folder', async () => {
     const { stdout } = await runTool(['--app', app], { DATA_DIR: data });
     const lines = stdout.trim().split('\n');
@@ -521,7 +542,7 @@ describe('reminders', () => {
     for (const [mode, shown] of [[0o644, '0644'], [0o640, '0640'], [0o604, '0604'], [0o660, '0660']]) {
       const r = await judge({ fsx: stats(mode) });
       assert.equal(r.ok, false, shown);
-      assert.equal(r.detail, `reminders.json has mode ${shown}: others can read the topics; on the host run: sudo chmod 600 <the data folder>/reminders.json`);
+      assert.equal(r.detail, `reminders.json has mode ${shown}: others can read the topics; on the host run: sudo chown 1000:1000 <the data folder>/reminders.json and sudo chmod 600 <the data folder>/reminders.json`);
     }
   });
 

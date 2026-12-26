@@ -370,12 +370,14 @@ export function probeReadOnly({ app, fsx = fs, pid, hex, readMountInfo = () => n
 const STATE_FILE = 'reminders.json';
 // A placeholder, not this machine's folder; always with the file's name, since mode 600 on the folder would lock the server out.
 const STATE_ON_HOST = `<the data folder>/${STATE_FILE}`;
+// Both commands: a file left root's would be unreadable to uid 1000 after a chmod 600 alone.
+const GIVE_BACK = `on the host run: sudo chown 1000:1000 ${STATE_ON_HOST} and sudo chmod 600 ${STATE_ON_HOST}`;
 
 /** The reason openState gave (it holds no value and no path), followed by the way out. */
 function refusal(reason) {
   if (reason.startsWith('DATA_DIR')) return `${reason}: see the \`data\` check`;
   if (reason === `${STATE_FILE} is not valid`) return `${reason}: see deploy/README.md, "Reminders (v1.8)"`;
-  if (/can't be read \((EACCES|EPERM)\)$/.test(reason)) return `${reason}: on the host run: sudo chown 1000:1000 ${STATE_ON_HOST} and sudo chmod 600 ${STATE_ON_HOST}`;
+  if (/can't be read \((EACCES|EPERM)\)$/.test(reason)) return `${reason}: ${GIVE_BACK}`;
   return reason;
 }
 
@@ -407,7 +409,7 @@ export async function checkReminders({ data, app, fsx = fs, importModule = (url)
   if (!state.ok) return fail('reminders', refusal(state.reason));
   const mode = stats.mode & 0o777;
   const shown = mode.toString(8).padStart(4, '0');
-  if (mode & 0o077) return fail('reminders', `${STATE_FILE} has mode ${shown}: others can read the topics; on the host run: sudo chmod 600 ${STATE_ON_HOST}`);
+  if (mode & 0o077) return fail('reminders', `${STATE_FILE} has mode ${shown}: others can read the topics; ${GIVE_BACK}`);
   return pass('reminders', `${STATE_FILE} is valid, mode ${shown}`);
 }
 
