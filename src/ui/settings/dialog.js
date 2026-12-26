@@ -1,7 +1,7 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, tab, focus });   the handle of `openDialog`
+//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, reminders, tab, focus });   the handle of `openDialog`
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
 // the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles (with the delete of a custom
@@ -30,6 +30,10 @@
 // build line, update line and Reload; both are checked here, after `local`, so a late TypeError of `buildAbout` is never an unhandled rejection. Settings holds
 // nothing that a close would keep, so a Reload from it loses nothing.
 //
+// v1.8.2 (item 4): `reminders` is the page's reminders engine (src/net/reminders.js), required in real mode, ignored in preview mode (which shows one line). It
+// goes to the Notifications tab (notifications.js), checked after `updates`; the tab asks the server only while it is the selected one, and its listener ends
+// with the dialog. About's "Always open classic" switch gets it too (item 6).
+//
 // v1.3.8: `data` (required) is `{ store, io, exporter, storage, copy }` (`copy` null in preview mode; the test seams `dialogs`, `toast` and `save` of
 // settings/data.js pass through): the Data tab is `buildData(doc, { ...data, mode })`, and its `dispose` joins the teardown. `tab` (an id of `SETTINGS_TABS`) and
 // `focus` (`'storage' | 'export' | 'import' | 'backups'`; it implies `tab: 'data'`) are optional deep links: the tab is selected (`lastTab` follows) and the focus goes to the section's
@@ -43,9 +47,10 @@ import {
 import { SWATCHES } from '../../theme/presets.js';
 import { openDialog } from '../dialogs.js';
 import { createTabs } from '../tabs.js';
-import { buildAbout, isAboutUpdates } from './about.js';
+import { buildAbout, isAboutReminders, isAboutUpdates } from './about.js';
 import { buildAppearance } from './appearance.js';
 import { buildData } from './data.js';
+import { buildNotifications, isReminders } from './notifications.js';
 import { buildParticles } from './particles.js';
 import { WORDS } from '../list-model.js';
 import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../sort.js';
@@ -70,7 +75,6 @@ export const CREATED_SWITCH_HINT = 'A small “created Nov 28” line on each ca
 /** v1.4.3 (item 9): General's second switch, bound to the page's toolbar Search control (the label is the import preview's, data-model.js). */
 export const SEARCH_SWITCH_LABEL = 'Search in the toolbar';
 export const SEARCH_SWITCH_HINT = 'A 🔍 Search button in the toolbar. Search, filter and sort stay in the ⋯ menu too.';
-export const NOTIFICATIONS_TEXT = 'Reminders need a reminder server. They arrive in version 1.8.';
 /** The Data sections a deep link can focus (the headings `#data-<name>`). */
 export const DATA_FOCUS = Object.freeze(['storage', 'export', 'import', 'backups']);
 
@@ -356,6 +360,8 @@ export function openSettings(doc, options) {
   }
   if (typeof build !== 'string') throw fail('build must be a string');
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
+  const reminders = mode === 'real' ? options.reminders : null;
+  if (mode === 'real' && !(isReminders(reminders) && isAboutReminders(reminders))) throw fail('reminders must be the reminders engine in real mode');
   if (open !== null && open.element.isConnected) {
     if (openTabs !== null) goTo(doc, openTabs, tab, focus);
     return open;
@@ -376,9 +382,10 @@ export function openSettings(doc, options) {
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode, build, updates, local, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
+    buildAbout(doc, { version, mode, build, updates, local, reminders, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
   }
 
+  let notifications = null;
   const tabs = createTabs(doc, {
     label: 'Settings',
     tabs: SETTINGS_TABS,
@@ -386,6 +393,8 @@ export function openSettings(doc, options) {
     onSelect: (id) => {
       lastTab = id;
       if (id === 'about') startAbout();
+      if (id === 'notifications') notifications.show();
+      else notifications.hide();
     },
   });
   const { panels } = tabs;
@@ -399,7 +408,8 @@ export function openSettings(doc, options) {
   const appearance = buildAppearance(doc, { theme, store: defaults.store });
   const particleSection = buildParticles(doc, { particles });
   panels.appearance.append(appearance.element, particleSection.element);
-  panels.notifications.append(hint(doc, NOTIFICATIONS_TEXT));
+  notifications = buildNotifications(doc, { reminders });
+  panels.notifications.append(notifications.element);
   const dataTab = buildData(doc, { ...data, mode });
   panels.data.append(dataTab.element);
 
@@ -408,6 +418,7 @@ export function openSettings(doc, options) {
   wrap.append(tabs.tablist, ...SETTINGS_TABS.map((t) => panels[t.id]));
   d.body.append(wrap);
   if (tabs.selected() === 'about') startAbout();
+  if (tabs.selected() === 'notifications') notifications.show(); // the first selection of createTabs runs no onSelect
   if (focus !== undefined) goTo(doc, tabs, undefined, focus);
   else doc.getElementById(`settings-tab-${tabs.selected()}`).focus();
 
@@ -417,6 +428,7 @@ export function openSettings(doc, options) {
     appearance.dispose();
     particleSection.dispose();
     dataTab.dispose();
+    notifications.dispose();
     createdSwitch.dispose();
     searchSwitch.dispose();
     defaultsSection.dispose();

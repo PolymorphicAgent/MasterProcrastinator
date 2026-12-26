@@ -492,9 +492,9 @@ function fakeOpenTask() {
 /** A page with a list over a fake store (or the one given). */
 function mount({
   list = [], store = fakeStore(list), sort = fakeSort(), filter = fakeFilter(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
-  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, onDrawn, created, holdMs, askDate,
+  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, onDrawn, created, holdMs, askDate, reminders,
 } = {}) {
-  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, onDrawn, created, holdMs, askDate });
+  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, onDrawn, created, holdMs, askDate, reminders });
   const el = (id) => doc.getElementById(id);
   return {
     doc, store, sort, filter, files, drag, ui, el, openTask,
@@ -2529,7 +2529,9 @@ describe('the list with events (item 10): three sections, the clock, the focus r
   test('openNew passes the kind and today a page gives (＋ Event) and nothing extra for ＋ New', () => {
     const m = mount({ list: [] });
     m.ui.openNew();
-    assert.deepEqual(Object.keys(m.openTask.calls[0].opts).sort(), ['raster', 'reason', 'report', 'store', 'view']);
+    // Changes on purpose in v1.8.2: every opening gets the reminders engine (null without one)
+    assert.deepEqual(Object.keys(m.openTask.calls[0].opts).sort(), ['raster', 'reason', 'reminders', 'report', 'store', 'view']);
+    assert.equal(m.openTask.calls[0].opts.reminders, null);
     m.ui.openNew({ kind: 'event', today: '2026-12-19' });
     assert.equal(m.openTask.calls[1].opts.kind, 'event');
     assert.equal(m.openTask.calls[1].opts.today, '2026-12-19');
@@ -3693,6 +3695,18 @@ describe('v1.4.2: the list\'s handlers and focus rule for the bar and the line (
     return t;
   };
   const insertOf = (m, title) => controlOf(m.card(title), 'insert');
+
+  test('v1.8.2: ＋ New, ＋ Event, Edit and an insert line hand the task dialog the reminders engine; anything else than an engine or null is refused', () => {
+    const reminders = { state: () => ({ mode: 'on' }) };
+    const m = mount({ list: three(), reminders });
+    m.ui.openNew();
+    m.ui.openNew({ kind: 'event', today: '2026-12-19' });
+    m.ui.openItem('a');
+    controlOf(m.card('Bravo'), 'insert').click();
+    assert.equal(m.openTask.calls.length, 4);
+    assert.deepEqual(m.openTask.calls.map((c) => c.opts.reminders === reminders), [true, true, true, true]);
+    for (const bad of [{}, 'on', 5]) assert.throws(() => mount({ reminders: bad }), /^TypeError: createList: reminders must be the reminders engine or null$/);
+  });
 
   test('the Active ul holds cards only: the insert line is inside its card, not a sibling', () => {
     const m = mount({ list: three() });

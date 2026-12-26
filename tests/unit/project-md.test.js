@@ -180,6 +180,11 @@ describe('the project\'s own files', () => {
   // rewrap is no change. v1.8.2 and v1.9.1 change it on purpose.
   const PROMISE = 'Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. '
     + 'A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app\'s own files, so it opens without a connection, and downloads a new copy when there is a new version. '
+    // Changes on purpose in v1.8.2: reminders, the one opt-in feature, with roadmap section 5's bullet word for word
+    + 'One feature is off until you turn it on, and sends data only while it is on: '
+    + '- **Reminders:** due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, '
+    + 'where anyone who knows the topic can read them. Turning reminders off deletes this device\'s data from the reminder server. '
+    + 'Reminders see your network address, used only in memory to limit abuse and never stored. '
     + 'The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
   const folded = (text) => text.replace(/\s+/g, ' ');
 
@@ -190,10 +195,10 @@ describe('the project\'s own files', () => {
     return after.split(/\n## /)[0].trim();
   };
 
-  // Equality, so that an added sentence fails too: ABOUT's section is the promise and nothing else; README's goes on after its first paragraph.
+  // Equality, so that an added sentence fails too: ABOUT's section is the promise and nothing else; README's goes on after its first three blocks.
   test('ABOUT and README carry the privacy promise, word for word and with nothing added, under a "Privacy" heading', () => {
     assert.equal(folded(privacyOf('ABOUT.md')), PROMISE, 'ABOUT.md: the whole section');
-    assert.equal(folded(privacyOf('README.md').split(/\n\s*\n/)[0]), PROMISE, 'README.md: its first paragraph');
+    assert.equal(folded(privacyOf('README.md').split(/\n\s*\n/).slice(0, 3).join('\n\n')), PROMISE, 'README.md: its first three blocks (a paragraph, the list, a paragraph)');
   });
 
   test('ABOUT has Privacy right after "Before you start", where a first visit sees it', () => {
@@ -206,8 +211,24 @@ describe('the project\'s own files', () => {
     const readme = folded(read('README.md'));
     assert.doesNotMatch(readme, /sends nothing anywhere/);
     assert.doesNotMatch(readme, /The live site serves 1\.1/);
-    assert.match(readme, /so nothing of yours leaves your device\./);
+    // Changes on purpose in v1.8.2: reminders send data once turned on, and the last privacy sentence speaks of feedback only
+    assert.match(readme, /so nothing of yours leaves your device unless you turn on reminders\./);
+    assert.match(readme, /Feedback in 2\.0 is opt-in, and the app says what it sends before anything goes out\./);
+    assert.doesNotMatch(readme, /Reminders and feedback in 2\.0/);
     assert.match(readme, /Content Security Policy blocks it, so it never loads and nothing is sent\./);
+  });
+
+  test('ABOUT says nothing is sent unless reminders are on, has a Reminders section with its two warnings, and no longer says sending starts in 1.8 (v1.8.2)', () => {
+    const about = read('ABOUT.md');
+    assert.equal(about.split('\n')[1], 'A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders.');
+    assert.doesNotMatch(about, /starts in version 1\.8/);
+    const section = about.split('\n## Reminders\n')[1]?.split('\n## ')[0] ?? '';
+    for (const line of [
+      'Turn reminders off before you clear this browser\'s data: the server can\'t know you did, and goes on until it forgets this device, 30 days after the app last reached it '
+        + 'or a day after your last reminder, whichever is later. **Forget** on another device with the same key stops it at once.',
+      'If you turn them off while you\'re offline, open this version once more when you\'re connected: the data is deleted then.',
+    ]) assert.ok(section.includes(`\n- ${line}\n`), line);
+    for (const word of ['**Settings ⚙️ › Notifications**', 'ntfy topic', 'Unlock', '**Pause**', '**Turn reminders off**', 'until your next visit']) assert.ok(section.includes(word), word);
   });
 
   test('ABOUT says an app installed from Safari starts empty, in the words of the Data tab (v1.7.0)', () => {

@@ -15,6 +15,8 @@
 //   leadText(m), leadLabel(m)   `1 hour`, `90 minutes`; `1 hour before`, `At the time`
 //   leadOf(amount, unit)        a custom lead time: { minutes } or { error: 'amount' | 'far' }
 //   addLead(list, m), removeLead(list, m)  the dialog's lead list (ascending, no repeats), frozen
+//   reminderHint(mode)          the line under Remind me for the reminders' mode (v1.8.2): `on`, `paused`, else (`locked`, `leaving`, `unknown`) locked
+//   startingLeads(state)        the lead times a New starts with: the engine state's `defaults` while it is `on` or `paused`, else null
 //
 // The snapshot is what the controls hold right after the open assigned them (the dialog reads it back from the controls: a color input turns `#abc` into
 // `#aabbcc`, a date input turns an invalid date into ''), so an untouched field is never written. A TypeError names the function and the argument, never a value.
@@ -96,7 +98,10 @@ export const TASK_WORDS = Object.freeze({
   dueTimeLabel: 'Due time',
   remindMe: 'Remind me',
   remindHint: '(pick any number)',
-  remindLater: 'Saved with the item. Sending reminders starts in version 1.8.',
+  // v1.8.2 (item 5): the line under Remind me, by the reminders' mode when the dialog opens (`reminderHint`)
+  remindLocked: 'Reminders are sent by the reminder server and need an access key. Unlock it in Settings › Notifications.',
+  remindPaused: 'Reminders are paused in Settings › Notifications.',
+  remindOn: 'Sent through ntfy to your topic.',
   leadAtTime: 'At the time',
   customLead: 'Custom',
   customAmount: 'Custom amount',
@@ -307,4 +312,19 @@ export function removeLead(list, m) {
   checkLeadList(list, 'removeLead');
   checkLead(m, 'removeLead');
   return Object.freeze(list.filter((x) => x !== m));
+}
+
+/** The line under Remind me (v1.8.2, item 5): what becomes of the lead times now. */
+export function reminderHint(mode) {
+  if (mode === 'on') return TASK_WORDS.remindOn;
+  return mode === 'paused' ? TASK_WORDS.remindPaused : TASK_WORDS.remindLocked;
+}
+
+/**
+ * The lead times a New starts with (v1.8.2, item 5): the default lead times of the engine's `state()`, only while this browser is unlocked (`on` or `paused`)
+ * and only when there are some; else null. `state` null (no engine) gives null.
+ */
+export function startingLeads(state) {
+  if (!isObj(state) || (state.mode !== 'on' && state.mode !== 'paused')) return null;
+  return Array.isArray(state.defaults) && state.defaults.length > 0 ? state.defaults : null;
 }

@@ -41,15 +41,18 @@ import {
 } from '../../src/ui/settings/particles.js';
 import { PARTICLES_NOT_SAVED } from '../../src/fx/control.js';
 import {
-  ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, ALWAYS_CLASSIC_FAILED, ALWAYS_CLASSIC_HINT, ALWAYS_CLASSIC_TEXT, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
+  ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, ALWAYS_CLASSIC_FAILED, ALWAYS_CLASSIC_HINT, ALWAYS_CLASSIC_TEXT, CLASSIC_LINK_TEXT, CLASSIC_REMINDER_WORDS, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL,
+  buildAbout,
 } from '../../src/ui/settings/about.js';
 import {
-  CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, DATA_FOCUS, GENERAL_TEXT, NOTIFICATIONS_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL, SETTINGS_TABS, openSettings,
+  CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, DATA_FOCUS, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL, SETTINGS_TABS, openSettings,
 } from '../../src/ui/settings/dialog.js';
 import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../../src/ui/sort.js';
 import { WELCOME_TEXT, runFirstLoad } from '../../src/ui/firstload.js';
 import { TILE_WORDS } from '../../src/ui/tile-model.js';
 import { TASK_WORDS } from '../../src/ui/task-model.js';
+import { REMINDER_WORDS } from '../../src/ui/reminders-model.js';
+import { fakeReminders } from '../helpers/fake-reminders.js';
 import { FakeEl as UiEl, createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { finish, settle as runFor, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
@@ -230,7 +233,8 @@ function fakeAbout() {
   return u;
 }
 /** The options every real-mode About needs since v1.7.0 (item 8). */
-const about = (updates = fakeAbout()) => ({ build: BUILD, updates });
+// v1.8.2: real mode also takes the reminders engine (the Notifications tab).
+const about = (updates = fakeAbout()) => ({ build: BUILD, updates, reminders: fakeReminders() });
 
 // ---------- tabStep and createTabs ----------
 
@@ -1886,7 +1890,8 @@ describe('the exported texts are the brief\'s', () => {
     assert.equal(CREATED_SWITCH_LABEL, 'Show date created on cards');
     assert.equal(CREATED_SWITCH_HINT, 'A small “created Nov 28” line on each card.');
     assert.equal(CREATED_NOT_SAVED, 'Couldn\'t save “Show date created”, so it shows on this page only.');
-    assert.equal(NOTIFICATIONS_TEXT, 'Reminders need a reminder server. They arrive in version 1.8.');
+    // Changes on purpose in v1.8.2: the Notifications tab is built (notifications.js); only preview mode keeps one line.
+    assert.equal(REMINDER_WORDS.preview, 'Reminders aren’t available in the preview.');
     // Changes on purpose in v1.3.8: the Data tab's placeholder text and its pin are gone (the panel is settings/data.js: ui-data.test.js).
     assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['about', 'About']]);
     assert.equal(WELCOME_TEXT.title, 'Welcome to the new look');
@@ -2186,10 +2191,13 @@ describe('buildAbout', () => {
     assert.equal(classic.className, 'classic');
     assert.equal(classic.children[0].textContent, CLASSIC_TEXT_REAL);
     assert.equal(classic.children[1].className, 'switch', 'the version choice sits after the sentence');
-    assert.equal(classic.children[2].className, 'button-link');
-    assert.equal(classic.children[2].href, 'v1/');
-    assert.equal(classic.children[2].textContent, 'Open classic version');
-    assert.equal(classic.children.length, 3);
+    // Changes on purpose in v1.8.2: between the switch and the link stands the switch's status line (empty here)
+    assert.equal(classic.children[2].className, 'hint-line classic-note');
+    assert.equal(classic.children[2].textContent, '');
+    assert.equal(classic.children[3].className, 'button-link');
+    assert.equal(classic.children[3].href, 'v1/');
+    assert.equal(classic.children[3].textContent, 'Open classic version');
+    assert.equal(classic.children.length, 4);
     assert.equal(root.children.length, 5);
     assert.deepEqual(calls.sort(), ['ABOUT.md', 'version-readmes/1.3.md']);
   });
@@ -2209,12 +2217,13 @@ describe('buildAbout', () => {
   // Changes on purpose in v1.5.0: 1.5 has notes now, so the minor without a file is 1.6 (it was 1.5).
   // Changes on purpose in v1.6.0: 1.6 gets notes in this version, so the minor without a file is 1.7 (it was 1.6).
   // Changes on purpose in v1.7.0: 1.7 gets notes in this version, so the minor without a file is 1.8 (it was 1.7).
+  // Changes on purpose in v1.8.2: 1.8 gets notes in this version, so the minor without a file is 1.9 (it was 1.8).
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.8.0', mode: 'real', local: fakeChoice(), ...about() });
+    const root = await buildAbout(fakeDoc(), { version: '1.9.0', mode: 'real', local: fakeChoice(), ...about() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['ABOUT.md']);
-    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.8.0');
+    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.9.0');
   });
 
   // Changes on purpose in v1.7.0 (item 8): a failed fetch replaces only the two texts; the head, the build, the update line and the Classic block stay.
@@ -2228,7 +2237,7 @@ describe('buildAbout', () => {
     assert.equal(who.children[0].textContent, 'Master Procrastinator');
     assert.equal(who.children[1].textContent, 'v1.3.3');
     assert.equal(who.children[3].textContent, `Build ${BUILD}`);
-    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'A']);
+    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'DIV', 'A']); // Changes on purpose in v1.8.2: the status line
     assert.equal(root.byClass('md-doc').length, 0);
   }
   const realAbout = () => buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() });
@@ -2284,7 +2293,7 @@ describe('buildAbout', () => {
     const [line, button] = root.byClass('about-update')[0].children;
     assert.equal(line.textContent, 'A new version is available.');
     assert.equal(button.hidden, false);
-    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'A']);
+    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'DIV', 'A']); // Changes on purpose in v1.8.2: the status line
     button.fire('click');
     assert.equal(u.reloads, 1, 'Reload works while the texts are awaited');
     for (let i = 0; i < 20; i++) await null;
@@ -2444,7 +2453,7 @@ describe('buildAbout', () => {
   test('the switch\'s markup: label.switch with the name and the description, a role="switch" checkbox named and described by them, before the link', async () => {
     const root = await built(fakeChoice());
     const classic = root.byClass('classic')[0];
-    assert.deepEqual(classic.children.map((c) => c.tagName), ['P', 'LABEL', 'A']);
+    assert.deepEqual(classic.children.map((c) => c.tagName), ['P', 'LABEL', 'DIV', 'A']); // Changes on purpose in v1.8.2: the status line
     const label = switchOf(root);
     assert.equal(label.tagName, 'LABEL');
     const input = inputOf(root);
@@ -3156,5 +3165,353 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     g.w.set('mp.tiles', JSON.stringify({ colors: ['#112233'] }));
     await drive();
     assert.equal(g.tiles(g.colorRow).length, 0);
+  });
+});
+
+// ---------- v1.8.2 (item 4): the Notifications tab inside Settings ----------
+
+describe('openSettings and the Notifications tab (v1.8.2, item 4)', () => {
+  const surfaces = () => ({
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }), ...storedFiles() },
+    io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
+    exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
+    storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
+    copy: null,
+  });
+  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.8.2', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: surfaces(), ...about(), tab: 'general', ...extra });
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  const panelOf = (w) => w.doc.getElementById('settings-panel-notifications');
+  const tabOf = (w) => w.doc.getElementById('settings-tab-notifications');
+
+  test('the engine is required in real mode, after updates and before the page is touched', () => {
+    const w = createFakeUiDom();
+    const msg = 'openSettings: reminders must be the reminders engine in real mode';
+    for (const reminders of [null, undefined, {}, { state() {} }]) assert.equal(problem(() => openSettings(w.doc, base({ reminders }))), msg);
+    assert.equal(w.dialogs().length, 0);
+    assert.equal(problem(() => openSettings(w.doc, base({ reminders: null, updates: null }))), 'openSettings: updates must be the update check in real mode');
+  });
+
+  test('preview mode shows one line, whatever it is given, and no engine is asked', async () => {
+    const w = createFakeUiDom();
+    const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
+    const d = openSettings(w.doc, base({ mode: 'preview', reminders, tab: 'notifications' }));
+    await settle();
+    assert.equal(panelOf(w).textContent, REMINDER_WORDS.preview);
+    assert.deepEqual(reminders.calls, []);
+    assert.equal(reminders.listeners.size, 0);
+    d.close();
+    await d.result;
+  });
+
+  test('status and devices are asked when the tab is selected, not before; close ends the listener', async () => {
+    const w = createFakeUiDom();
+    const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
+    const d = openSettings(w.doc, base({ reminders }));
+    await settle();
+    assert.deepEqual(reminders.calls, [], 'the General tab is shown: nothing is asked');
+    assert.equal(panelOf(w).byClass('notify').length, 1);
+    tabOf(w).click();
+    await settle();
+    assert.deepEqual(reminders.calls.map((c) => c[0]).sort(), ['devices', 'status']);
+    assert.equal(reminders.listeners.size, 1);
+    d.close();
+    await d.result;
+    assert.equal(reminders.listeners.size, 0);
+  });
+
+  test('a deep link to the tab (the toast\'s Open Settings) asks at once; leaving it for another tab stops the asking', async (t) => {
+    let at = 1_800_000_000_000;
+    t.mock.method(Date, 'now', () => at);
+    const w = createFakeUiDom();
+    const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
+    const d = openSettings(w.doc, base({ reminders, tab: 'notifications' }));
+    await settle();
+    assert.equal(reminders.named('status').length, 1);
+    assert.equal(panelOf(w).hidden, false);
+    w.doc.getElementById('settings-tab-general').click();
+    at += 3_600_000; // long past the minute between two asks
+    reminders.set({ running: true });
+    reminders.set({ running: false });
+    await settle();
+    assert.equal(reminders.named('status').length, 1, 'a send that landed while another tab is shown asks nothing');
+    d.close();
+    await d.result;
+  });
+});
+
+// ---------- v1.8.2, item 6: "Always open classic" and the reminders ----------
+// Mutations these cases must fail on (shown once in a scratch copy, never committed; the progress Log names them): the remembered state asked instead of a fresh
+// read; a paused and unconfirmed browser not asked; the choice written while the pause is under way, after a Resume elsewhere or after a failure; Keep asking the
+// server; Cancel writing; the line kept once it is untrue, or gone while it is true; a leaving browser asked the question; the subscription kept after the close.
+
+describe('About\'s "Always open classic" with reminders (v1.8.2, item 6)', () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    forgetFetched();
+    globalThis.fetch = async () => ({ status: 200, text: async () => '# T\n\ntext\n' });
+  });
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const C = CLASSIC_REMINDER_WORDS;
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+
+  /** About in a fake page over a fake engine in `state`: press() is a user's press of the switch. */
+  async function about6(state, { choice, failSet = false } = {}) {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html';
+    const local = fakeChoice(choice, { failSet });
+    const reminders = fakeReminders(state);
+    const toasts = [];
+    const closing = new AbortController();
+    const root = await buildAbout(w.doc, {
+      version: '1.8.2', mode: 'real', build: BUILD, updates: fakeAbout(), local, reminders, signal: closing.signal, toast: (d, o) => toasts.push(o),
+    });
+    w.doc.body.append(root);
+    const input = root.byClass('switch')[0].byTag('input')[0];
+    const line = root.byClass('classic-note')[0];
+    const press = () => { input.checked = !input.checked; input.fire('change'); };
+    const writes = () => local.log.filter((c) => c[0] === 'set' || c[0] === 'remove');
+    const dialog = () => w.dialogs()[0] ?? null;
+    const button = (label) => dialog().byTag('button').find((b) => b.textContent === label);
+    const answer = async (label) => { button(label).click(); await settle(); };
+    return { w, local, reminders, toasts, closing, root, input, line, press, writes, dialog, button, answer };
+  }
+  const assertAtOnce = (f) => {
+    assert.equal(f.dialog(), null, 'no question');
+    assert.deepEqual(f.reminders.calls, [], 'no request');
+    assert.equal(f.line.textContent, '');
+  };
+
+  test('the words are the brief\'s', () => {
+    assert.deepEqual([C.question, C.pause, C.keep, C.cancel, C.pausing], ['Reminders update only while the new version is open. Pause them?', 'Pause', 'Keep them running', 'Cancel', 'Pausing…']);
+    assert.equal(C.pausedUnconfirmed, 'Reminders are paused here, but the server hasn\'t confirmed it yet.');
+    assert.equal(C.offUnconfirmed, 'Reminders are off here, but the server hasn\'t confirmed it yet.');
+    assert.deepEqual([C.whenOnline, C.again], ['Turn this on again when you\'re online.', 'Try again in a moment.']);
+    assert.equal(C.storage, 'Couldn\'t pause reminders. Try again in a moment; your storage may be full.');
+    assert.equal(C.resumed, 'Reminders were resumed in another tab.');
+  });
+
+  test('the line is a role="status" element, there and empty from the start', async () => {
+    const f = await about6({ mode: 'on' });
+    assert.equal(f.line.getAttribute('role'), 'status');
+    assert.equal(f.line.textContent, '');
+  });
+
+  test('locked, or paused and quiet: written at once, no question, no request', async () => {
+    for (const state of [{ mode: 'locked' }, { mode: 'paused', quiet: true }]) {
+      const f = await about6(state);
+      f.press();
+      assert.deepEqual(f.writes(), [['set', 'mp.classic', '1']], state.mode);
+      assert.equal(f.input.checked, true);
+      assertAtOnce(f);
+    }
+  });
+
+  test('turning it off is as before in every mode: one remove, nothing read of the reminders, no question, no request', async () => {
+    for (const mode of ['on', 'paused', 'leaving', 'unknown', 'locked']) {
+      const f = await about6({ mode }, { choice: '1' });
+      let reads = 0;
+      const { fresh } = f.reminders;
+      f.reminders.fresh = () => { reads += 1; return fresh(); };
+      f.press();
+      assert.deepEqual(f.writes(), [['remove', 'mp.classic']], mode);
+      assert.equal(f.input.checked, false);
+      assert.equal(reads, 0);
+      assertAtOnce(f);
+    }
+  });
+
+  test('the mode is read fresh at the press, never taken from what the page remembers', async () => {
+    const f = await about6({ mode: 'locked' });
+    f.reminders.fresh = () => ({ ...f.reminders.state(), mode: 'on' }); // another tab unlocked and no event has come yet
+    f.press();
+    assert.deepEqual(f.writes(), []);
+    assert.notEqual(f.dialog(), null);
+    await f.answer(C.cancel);
+  });
+
+  test('unknown: it stays off with the failure toast', async () => {
+    const f = await about6({ mode: 'unknown' });
+    f.press();
+    assert.equal(f.input.checked, false);
+    assert.deepEqual(f.writes(), []);
+    assert.deepEqual(f.toasts, [{ text: ALWAYS_CLASSIC_FAILED, kind: 'error' }]);
+    assertAtOnce(f);
+  });
+
+  test('on, or paused and not quiet: the box goes back off and the question is asked, Cancel focused; nothing is written or sent yet', async () => {
+    for (const state of [{ mode: 'on' }, { mode: 'paused', waiting: true }, { mode: 'paused', running: true }]) {
+      const f = await about6(state);
+      f.press();
+      assert.equal(f.input.checked, false, 'the box went back off');
+      assert.deepEqual(f.writes(), []);
+      assert.deepEqual(f.reminders.calls, []);
+      const d = f.dialog();
+      assert.equal(d.byTag('p')[0].textContent, C.question);
+      assert.deepEqual(d.byClass('dlg-actions')[0].byTag('button').map((b) => b.textContent), [C.pause, C.keep, C.cancel]);
+      assert.equal(f.w.doc.activeElement, f.button(C.cancel), 'the first focus');
+      await f.answer(C.cancel);
+      assert.equal(f.dialog(), null);
+      assert.deepEqual(f.writes(), []);
+      assert.deepEqual(f.reminders.calls, []);
+      assert.equal(f.input.checked, false);
+    }
+  });
+
+  test('Esc is Cancel; Keep them running writes at once without a request', async () => {
+    const f = await about6({ mode: 'on' });
+    f.press();
+    f.dialog().fire('cancel');
+    await settle();
+    assert.equal(f.dialog(), null);
+    assert.deepEqual(f.writes(), []);
+    f.press();
+    await f.answer(C.keep);
+    assert.deepEqual(f.writes(), [['set', 'mp.classic', '1']]);
+    assert.equal(f.input.checked, true);
+    assertAtOnce(f);
+  });
+
+  test('a write that fails after Keep leaves the box off and toasts', async () => {
+    const f = await about6({ mode: 'on' }, { failSet: true });
+    f.press();
+    await f.answer(C.keep);
+    assert.equal(f.input.checked, false);
+    assert.deepEqual(f.toasts, [{ text: ALWAYS_CLASSIC_FAILED, kind: 'error' }]);
+  });
+
+  test('Pause: the dialog waits, busy, and writes only once the server confirmed and the mode is still paused', async () => {
+    const f = await about6({ mode: 'on' });
+    let done;
+    f.reminders.answers.pause = () => new Promise((resolve) => { done = resolve; });
+    f.press();
+    await f.answer(C.pause);
+    assert.equal(f.reminders.named('pause').length, 1);
+    assert.equal(f.dialog().getAttribute('aria-busy'), 'true');
+    assert.deepEqual(f.writes(), [], 'nothing is written while the server has not said it');
+    f.dialog().fire('cancel');
+    assert.notEqual(f.dialog(), null, 'Esc does nothing while it waits');
+    f.reminders.set({ mode: 'paused', quiet: true });
+    done({ status: 'ok' });
+    await settle();
+    assert.equal(f.dialog(), null);
+    assert.deepEqual(f.writes(), [['set', 'mp.classic', '1']]);
+    assert.equal(f.input.checked, true);
+    assert.equal(f.line.textContent, '');
+  });
+
+  test('Pause, and another tab resumed meanwhile: not written, the box off, the line says so until the mode changes; also when the press failed', async () => {
+    for (const answer of [{ status: 'ok' }, { status: 'failed', cause: 'failed' }]) {
+      const f = await about6({ mode: 'on' });
+      f.reminders.answers.pause = () => { f.reminders.set({ mode: 'on' }); return answer; };
+      f.press();
+      await f.answer(C.pause);
+      assert.equal(f.dialog(), null);
+      assert.deepEqual(f.writes(), []);
+      assert.equal(f.input.checked, false);
+      assert.equal(f.line.textContent, C.resumed);
+      f.reminders.set({ mode: 'paused', waiting: true });
+      assert.equal(f.line.textContent, '');
+    }
+  });
+
+  test('Pause that failed: paused here but unconfirmed, the second sentence by the cause; the line goes when the empty schedule lands, and then a press turns it on', async () => {
+    for (const [cause, second] of [['offline', C.whenOnline], ['failed', C.again]]) {
+      const f = await about6({ mode: 'on' });
+      f.reminders.answers.pause = () => { f.reminders.set({ mode: 'paused', waiting: true }); return { status: 'failed', cause }; };
+      f.press();
+      await f.answer(C.pause);
+      assert.equal(f.dialog(), null);
+      assert.deepEqual(f.writes(), []);
+      assert.equal(f.input.checked, false);
+      assert.equal(f.line.textContent, `${C.pausedUnconfirmed} ${second}`);
+      f.reminders.set({ running: true, waiting: false });
+      assert.equal(f.line.textContent, `${C.pausedUnconfirmed} ${second}`, 'still under way');
+      f.reminders.set({ running: false, quiet: true });
+      assert.equal(f.line.textContent, '');
+      f.press();
+      assert.deepEqual(f.writes(), [['set', 'mp.classic', '1']], 'no question now');
+      assert.equal(f.dialog(), null);
+    }
+  });
+
+  test('a Pause answered late, after the empty schedule had landed: no line that would be untrue', async () => {
+    const f = await about6({ mode: 'on' });
+    f.reminders.answers.pause = () => { f.reminders.set({ mode: 'paused', quiet: true }); return { status: 'failed', cause: 'failed' }; };
+    f.press();
+    await f.answer(C.pause);
+    assert.equal(f.line.textContent, '');
+    assert.deepEqual(f.writes(), []);
+  });
+
+  test('Pause that could not write its flag: the storage sentence, nothing written; the next press clears it', async () => {
+    const f = await about6({ mode: 'on' });
+    f.reminders.answers.pause = { status: 'failed', cause: 'storage' };
+    f.press();
+    await f.answer(C.pause);
+    assert.equal(f.line.textContent, C.storage);
+    assert.deepEqual(f.writes(), []);
+    f.reminders.set({ waiting: true });
+    assert.equal(f.line.textContent, C.storage);
+    f.press();
+    assert.equal(f.line.textContent, '');
+    await f.answer(C.cancel);
+  });
+
+  test('leaving: no question; the DELETE is tried once more while the switch is busy, then it turns on', async () => {
+    const f = await about6({ mode: 'leaving' });
+    let done;
+    f.reminders.answers.turnOff = () => new Promise((resolve) => { done = resolve; });
+    f.press();
+    assert.equal(f.dialog(), null);
+    assert.equal(f.input.checked, false);
+    assert.equal(f.input.getAttribute('aria-disabled'), 'true');
+    assert.equal(f.input.getAttribute('aria-busy'), 'true');
+    f.press();
+    assert.equal(f.input.checked, false, 'a press while busy does nothing');
+    assert.equal(f.reminders.named('turnOff').length, 1);
+    assert.deepEqual(f.writes(), []);
+    f.reminders.set({ mode: 'locked' });
+    done({ status: 'ok' });
+    await settle();
+    assert.equal(f.input.getAttribute('aria-disabled'), null);
+    assert.equal(f.input.getAttribute('aria-busy'), null);
+    assert.deepEqual(f.writes(), [['set', 'mp.classic', '1']]);
+    assert.equal(f.input.checked, true);
+  });
+
+  test('leaving that stays unconfirmed: off, with its two sentences; the line goes once the device is deleted', async () => {
+    for (const [cause, second] of [['offline', C.whenOnline], ['failed', C.again], ['storage', C.again]]) {
+      const f = await about6({ mode: 'leaving' });
+      f.reminders.answers.turnOff = { status: 'failed', cause };
+      f.press();
+      await settle();
+      assert.deepEqual(f.writes(), []);
+      assert.equal(f.input.checked, false);
+      assert.equal(f.line.textContent, `${C.offUnconfirmed} ${second}`);
+      f.reminders.set({ mode: 'locked' });
+      assert.equal(f.line.textContent, '');
+    }
+  });
+
+  test('the engine\'s listener ends with the dialog; an engine without what the switch needs is a TypeError', async () => {
+    const f = await about6({ mode: 'on' });
+    assert.equal(f.reminders.listeners.size, 1);
+    f.closing.abort();
+    assert.equal(f.reminders.listeners.size, 0);
+    for (const missing of ['state', 'fresh', 'onChange', 'pause', 'turnOff']) {
+      const bad = { ...fakeReminders(), [missing]: undefined };
+      await assert.rejects(buildAbout(createFakeUiDom().doc, { version: '1.8.2', mode: 'real', build: BUILD, updates: fakeAbout(), local: fakeChoice(), reminders: bad }),
+        /^TypeError: buildAbout: reminders must be the reminders engine in real mode$/, missing);
+    }
+  });
+
+  test('openSettings refuses an engine that lacks what About needs, before anything opens', () => {
+    const w = createFakeUiDom();
+    const reminders = { ...fakeReminders(), fresh: undefined };
+    assert.equal(problem(() => openSettings(w.doc, {
+      theme: fakeEngine(), version: '1.8.2', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(),
+      data: {}, build: BUILD, updates: fakeAbout(), reminders,
+    })), 'openSettings: reminders must be the reminders engine in real mode');
+    assert.equal(w.dialogs().length, 0);
   });
 });

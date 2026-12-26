@@ -60,6 +60,42 @@ for (const dir of CLASSIC_DIRS) {
     });
   });
 
+  // v1.8.2 (A12, D26; roadmap section 4.12): classic's whole part in the reminders is one read of one field, for the line under the version choice.
+  describe(`classic in ${dir}: the reminders (v1.8.2): one field read, nothing written, nothing sent`, () => {
+    const page = () => fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8');
+
+    test('mp.reminders is used once, read by js/triggers.js, and never written', () => {
+      assert.deepEqual(all('mp.reminders').map((u) => [u.file, u.kind]), [['triggers.js', 'read']]);
+      for (const [file, code] of Object.entries(sources)) assert.equal(code.split('mp.reminders').length - 1, file === 'triggers.js' ? 1 : 0, file);
+      assert.match(sources['triggers.js'], /try \{ enabled = JSON\.parse\(localStorage\.getItem\('mp\.reminders'\)\)\?\.enabled === true; \} catch/);
+    });
+
+    test('neither the script nor the page names the device key or a reminder route', () => {
+      for (const [file, text] of [...Object.entries(sources), ['index.html', page()]]) {
+        assert.doesNotMatch(text, /mp\.reminders\.device|remindersDevice/, `${file}: the device key`);
+        assert.doesNotMatch(text, /api\/reminders|Authorization/, `${file}: a request of the reminders`);
+      }
+    });
+
+    test('the line is a hidden paragraph with the roadmap\'s sentence and a link that keeps the choice: no try-new, label or hint', () => {
+      const line = /<p id="classicReminders"([^>]*)>([\s\S]*?)<\/p>/.exec(page());
+      assert.ok(line, 'the paragraph');
+      assert.equal(line[1], ' class="reminders-line" hidden');
+      assert.equal(line[2], 'Reminders are set up in the new version, and they don\'t update while you stay on 1.1. Unless they\'re paused, they keep firing on their '
+        + 'last schedule. To pause, resume or turn them off, open the new version and go to Settings › Notifications. <a href="../?v2">Open the new version without changing this choice</a>');
+      // under the choice's own link, inside the fieldset
+      assert.match(page(), /<a id="classicTryNew"[^\n]*\n\s*<p id="classicReminders"[^\n]*\n\s*<\/fieldset>/);
+      assert.doesNotMatch(sources['triggers.js'], /classicReminders[\s\S]{0,80}chooseNewVersion/, 'the link is never wired to the handler that clears the choice');
+    });
+
+    test('its CSS rule has no display, so the hidden attribute hides it, and it wraps', () => {
+      const css = fs.readFileSync(classicPathIn(dir, 'css', 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      const rules = [...css.matchAll(/([^{}]*\.reminders-line[^{}]*)\{([^}]*)\}/g)];
+      assert.ok(rules.length >= 1, 'a rule');
+      for (const [, selector, body] of rules) assert.doesNotMatch(body, /(^|;)\s*display\s*:|white-space\s*:\s*nowrap/, selector.trim());
+    });
+  });
+
   describe(`classic in ${dir}: the settings write`, () => {
     test('writeSetting is the only function of js/ that sets or removes a settings key, and it catches', () => {
       const code = sources['utils.js'];

@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1170 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1290 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1162,6 +1162,14 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   cards down, so on a phone an earlier step can leave the page scrolled, and Playwright scrolling back to a toolbar button would then close the menu that button
   opens; call it before such a press. Unit side: `createFakeUiDom({ live: true })` records `defaultView.scrollTo` and `el.scrollIntoView` in `w.scrolls` (nothing
   moves) and `doc.querySelector` answers one `tag.class` selector (the rail's `aside.rail` has no id).
+- **The reminders' helpers (v1.8.2).** `tests/e2e/app/reminders-support.js`: `mockReminders(context, { now, topic })` is a reminder server on the context's
+  `/api/reminders/**` route (one device `DEVICE` and one access key `ACCESS_KEY`, the server's bodies, every request checked and a schedule by the server's own
+  `parseReminders`; `calls`, `problems`, `answer(route, spec, { times })`, `hold(route)`, `offline(on)`, `count(route)`, `schedules()`), so the network is never used;
+  `seedReminders(page, { mode, list, settings, device })` seeds a `locked`, `on`, `paused` or `leaving` browser, `remindersStored(page)` reads the two keys and
+  `remindersState(page)` the engine's `state()`. `reminders-server.spec.js` runs a real `mp-server` per test instead (with `fakeNtfy` of
+  `tests/server/reminders.helpers.js`), and for the closed tab a loopback proxy that holds one schedule back. The shared e2e server has reminders off
+  (`MP_KEYS` empty in `playwright.config.js`). Unit side: `tests/helpers/fake-reminders.js`, `fakeReminders(state)`, stands in for the engine under the UI (`set(patch)`,
+  `answers`, `calls`, `named(method)`, `listeners`).
 - **The page gives up its lock** by a `pagehide` with `persisted`: tests dispatch it themselves
   (`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`), and its `pageshow` the same way (the page reloads).
   `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,
@@ -1239,7 +1247,10 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.7.3 it is nine tests per preset per project (270 runs, 39 scenes, 1170 PNGs: v1.7.3 added `data-files` to the data scenes (now five, 175 s): `data-tab`'s seed plus files that nothing uses,
+  Since v1.8.2 it is ten tests per preset per project (300 runs, 43 scenes, 1290 PNGs): a group of reminder scenes, `notify-locked` (Settings › Notifications, never
+  unlocked), `notify-on` (unlocked, the panel at its top), `notify-paused` (paused, two devices, the panel scrolled to its end) and `notify-ask` (About's question before
+  **Always open classic** turns on), each with its own `mockReminders` on the context's route and the fixed clock; they wait for the load's send, the drawn status and
+  the device rows before they scroll. v1.7.3, nine tests per preset per project (270 runs, 39 scenes, 1170 PNGs), added `data-files` to the data scenes (now five, 175 s): `data-tab`'s seed plus files that nothing uses,
   two waiting in `mp.pendingDeletes` and a look two hours old, the panel scrolled to its end, so both Stored files rows, the disabled **Delete unused files** and the preview copy row are in the shot; `data-tab` now scrolls the
   Backups heading to the panel's top, and both wait for the two Stored files rows before they scroll. v1.6.0, 38 scenes and 1140 PNGs, added `theme-editor` (a custom theme's tile focused, its ×, the three color groups) and `theme-effects`
   (Effects, the sample card and the buttons) to the shell and Settings scenes, both in a window 1500 px high with the Settings panel let grow, since the editor is longer than the panel.

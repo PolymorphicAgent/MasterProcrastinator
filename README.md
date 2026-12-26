@@ -1,6 +1,6 @@
 # Master Procrastinator
 
-A task manager that runs entirely in the browser. Tasks are kept in `localStorage`, and attachments and icons in IndexedDB, so nothing of yours leaves your device.
+A task manager that runs entirely in the browser. Tasks are kept in `localStorage`, and attachments and icons in IndexedDB, so nothing of yours leaves your device unless you turn on reminders.
 
 **Live:** <https://todo.polimorph.dev>
 
@@ -92,9 +92,13 @@ Version 2.0.0 is a full overhaul that keeps the original look and feel. The plan
 
 ## Privacy
 
-Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. One feature is off until you turn it on, and sends data only while it is on:
 
-The app bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The site's host, Cloudflare, adds its Web Analytics script to the pages; the app's Content Security Policy blocks it, so it never loads and nothing is sent. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
+- **Reminders:** due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, where anyone who knows the topic can read them. Turning reminders off deletes this device's data from the reminder server.
+
+Reminders see your network address, used only in memory to limit abuse and never stored. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+
+The app bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The site's host, Cloudflare, adds its Web Analytics script to the pages; the app's Content Security Policy blocks it, so it never loads and nothing is sent. Feedback in 2.0 is opt-in, and the app says what it sends before anything goes out.
 
 ## Bugs and ideas
 

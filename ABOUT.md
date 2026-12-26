@@ -1,5 +1,5 @@
 # Master Procrastinator
-A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device and never sent anywhere.
+A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders.
 
 ## The new version
 This is the new version of Master Procrastinator. It is still being built, so some things you know from the classic version arrive over the next updates. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other.
@@ -11,7 +11,11 @@ To keep opening the classic version in this browser, turn on **Always open class
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
 ## Privacy
-Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. One feature is off until you turn it on, and sends data only while it is on:
+
+- **Reminders:** due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, where anyone who knows the topic can read them. Turning reminders off deletes this device's data from the reminder server.
+
+Reminders see your network address, used only in memory to limit abuse and never stored. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
 
 ## Your tasks
 - Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder, or use **↑ Move to top**, **⇄ Swap with…** and the ⋯ menu; **＋ New task here** under a card adds a task right after it (all in Manual order, with Undo). **Move to date…**, in the ⋯ menu of an active card, gives it another date (with Undo), under any search or sort.
@@ -23,7 +27,7 @@ Your tasks stay in this browser. The app checks this site for updates: when you 
 - Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
 - A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
 - Files download, and a picture shows only for real images.
-- A task can have a due time and **Remind me** lead times (1 day, 1 hour or your own): a task with a time is overdue from that minute, and in the Due date sorts it comes before the date-only tasks of its day. Reminders are stored with the item, and sending them starts in version 1.8. The cards can show when a task was completed and, with **Show date created** (the ⋯ menu or **Settings ⚙️ › General**), when it was created. The classic version ignores times and lead times but keeps them.
+- A task can have a due time and **Remind me** lead times (1 day, 1 hour or your own): a task with a time is overdue from that minute, and in the Due date sorts it comes before the date-only tasks of its day. Lead times are stored with the item; see **Reminders** below for sending them. The cards can show when a task was completed and, with **Show date created** (the ⋯ menu or **Settings ⚙️ › General**), when it was created. The classic version ignores times and lead times but keeps them.
 
 ## Events
 - Add an event with **＋ Event** in the toolbar, or with the **Task | Event** switch in the dialog. An event has a date (required), an optional start and end time and a location; an end time earlier than the start is the next day. An event card shows its date as a badge and an **Event** tag, and has no checkbox.
@@ -36,6 +40,15 @@ Your tasks stay in this browser. The app checks this site for updates: when you 
 - The calendar shows every item, whatever the search, type filter or sort say. On a phone the month's chips are dots, and tapping a day lists it under the month; on a narrow page the week's days stand under each other. The page remembers List or Calendar, and Month or Week.
 - Beside the list (from 1200 pixels wide), or in **Upcoming events & this week** above it, are the events of today and the next 7 days, and this week, Monday to Sunday. An event opens from there, and a day opens its week in the calendar.
 - A day pressed there is outlined in the week. The search, type filter and sort don't change what is listed.
+
+## Reminders
+- Reminders arrive through the ntfy app and need an access key from whoever runs this site. In **Settings ⚙️ › Notifications**, enter an **ntfy topic** (or press **Generate**) and the **Access key**, then press **Unlock**. Subscribe to the same topic in the ntfy app. Anyone who knows the topic can read your reminders.
+- The lead times of each task and event (**Remind me**) are sent to the server. The tab also has default lead times for new items, the time used for items without one, and **Include titles**, which is off after every unlock. **Send test notification** checks the topic, and **Save topic** changes it.
+- **Pause** stops the reminders until you press **Resume**. Turning on **Always open classic** asks whether to pause them first.
+- **Turn reminders off** deletes this device's data from the server. To turn them on again you need your access key. Each browser is its own device with its own tasks, so two devices with the same tasks and topic give each reminder twice.
+- Reminders update only while this version is open. If you close the tab within a few seconds of a change (up to half a minute after many changes in a row), or while it is being sent, the server keeps the old schedule until your next visit.
+- Turn reminders off before you clear this browser's data: the server can't know you did, and goes on until it forgets this device, 30 days after the app last reached it or a day after your last reminder, whichever is later. **Forget** on another device with the same key stops it at once.
+- If you turn them off while you're offline, open this version once more when you're connected: the data is deleted then.
 
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.

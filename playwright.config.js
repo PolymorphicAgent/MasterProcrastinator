@@ -89,7 +89,8 @@ export default defineConfig({
     cwd: ROOT,
     // Playwright merges this over the runner's environment, so a CSP_MODE in the shell (the emergency switch, report-only)
     // can't change the policy the whole run is checked under. HOST and PORT are pinned by --host and --port above.
-    env: { CSP_MODE: 'enforce' },
+    // MP_KEYS empty (v1.8.2): the shared server has reminders off whatever the shell holds, so /api/reminders answers 404 there.
+    env: { CSP_MODE: 'enforce', MP_KEYS: '' },
     url: `${BASE_URL}/`,
     reuseExistingServer: false,
     timeout: 30_000,

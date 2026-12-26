@@ -151,6 +151,168 @@ h3.sec-title {
   font-weight: 600;
 }
 
+/* v1.8.2 (item 4): Settings > Notifications (F3's look without its Server URL, D17). Sections in one column; a row holds a field and its button and wraps,
+   so nothing is wider than the panel at 320 px. The sentences of the server are --muted, what needs the user's eye is --text. The lead times are task.css's
+   `.rem-*` (the task dialog's box). */
+.notify,
+.notify-device {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+
+.notify-section,
+.notify-leads {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+
+.notify h3 {
+  overflow-wrap: anywhere;
+}
+
+.notify-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.notify-row > .field {
+  flex: 1 1 200px;
+}
+
+.notify-row > button {
+  max-width: 100%;
+}
+
+/* forms.css styles the other inputs; the access key is the new app's one password field. */
+.notify input[type="password"] {
+  font: inherit;
+  font-size: 15px;
+  width: 100%;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 11px;
+  min-width: 0;
+}
+
+.notify input.notify-time {
+  width: 160px;
+  max-width: 100%;
+}
+
+.notify [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.notify button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+.notify-headline {
+  flex: 1 1 auto;
+  align-self: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.notify-lines {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.notify-lines li {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.notify-lines.notify-warn li {
+  color: var(--text);
+}
+
+.notify-warn {
+  margin: 0;
+  font-size: 13px;
+}
+
+.notify-lines.notify-warn li,
+p.notify-warn {
+  border-left: 3px solid var(--accent);
+  padding-left: 8px;
+}
+
+.notify-devices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notify-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.notify-device-row > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.notify-device-row b,
+.notify-device-row small {
+  display: block;
+  font-size: 14px;
+}
+
+.notify-device-row small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* What a press said: kept in view at the foot of the scrolling panel, since the control may be far above it. Empty, it takes no room but stays a live region. */
+.notify-status {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.notify-status:empty {
+  padding: 0;
+  border: 0;
+}
+
+.spanel:has(.notify-status:not(:empty)) {
+  scroll-padding-bottom: 56px;
+}
+
 /* The theme tiles. No tint at rest, pressed or hovered: F3's tints take --muted below 4.5:1 in Soft Light and, hovered, in three dark presets. */
 .presets {
   display: grid;
@@ -506,6 +668,30 @@ h3.sec-title {
   margin: 0;
 }
 
+/* v1.8.2 (item 6): why "Always open classic" stayed off. It needs the user's eye, so --text; empty, it is out of the grid's flow but still in the
+   accessibility tree, so its words are read out when they come. The block is the containing box: the line, out of the flow, stays inside the scrolled
+   panel (positioned from the dialog, it would give the dialog itself something to scroll). */
+.classic {
+  position: relative;
+}
+
+.classic .classic-note {
+  color: var(--text);
+}
+
+.classic .classic-note:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.classic .switch input[aria-disabled="true"] {
+  opacity: .5;
+  cursor: default;
+}
+
 /* base.css's button look styles `button`, not `a`. */
 .button-link {
   display: inline-block;
@@ -638,6 +824,11 @@ h3.sec-title {
   }
 
   .theme-editor button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .notify button[aria-disabled="true"] {
     color: GrayText;
     border-color: GrayText;
   }
