@@ -83,6 +83,13 @@ async function openAbout(page) {
 }
 
 const classicOf = (page) => page.evaluate(() => localStorage.getItem('mp.classic'));
+/**
+ * Wait until what a press started has had both of its locks. Called before the clock is run on: the engine's waits for a lock end on the fake clock, so
+ * running it first could end a Pause the press had started, and no request would show it.
+ */
+const locksPassed = (page) => page.evaluate(async () => {
+  for (const name of ['mp.tasks', 'mp.reminders', 'mp.tasks', 'mp.reminders']) await navigator.locks.request(name, () => {});
+});
 const paused = async (page) => (await remindersStored(page)).settings.paused;
 
 /** A saved change of the first item through the page's store. */
@@ -157,6 +164,8 @@ test('RP3. Keep them running: the switch turns on at once, without a request and
   await about.keep.click();
   await expect(about.choice).toBeChecked();
   expect(await classicOf(page)).toBe('1');
+  await locksPassed(page);
+  expect(await paused(page)).toBe(false);
   await run(page, 120_000);
   expect(server.count('schedule')).toBe(1);
   expect(await paused(page)).toBe(false);
@@ -178,6 +187,7 @@ test('RP4. Cancel and Esc: nothing is written or sent, Settings stays open and t
     await expect(about.choice, how).toBeFocused();
     await expect(about.choice, how).not.toBeChecked();
   }
+  await locksPassed(page);
   await run(page, 70_000);
   expect(await snapshot(page)).toEqual(before);
   expect(server.count('schedule')).toBe(1);
