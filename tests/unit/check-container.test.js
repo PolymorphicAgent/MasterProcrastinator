@@ -8,9 +8,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import {
-  CHECK_IDS, checkPrecache, checkResolver, judgeCaps, judgePid1, judgeUser, main, mountIsReadOnly, parseArgs, probeData, probeReadOnly,
+  CHECK_IDS, checkPrecache, checkReminders, checkResolver, judgeCaps, judgePid1, judgeUser, main, mountIsReadOnly, parseArgs, probeData, probeReadOnly,
 } from '../../tools/check-container.mjs';
+import { openState } from '../../server/lib/statefile.mjs';
 import { parseBlock, renderBlock } from '../../server/lib/swblock.mjs';
 import { stampedRepo } from '../helpers/deploy.js';
 import { REPO_ROOT, copyServer } from '../helpers/mpserver.js';
@@ -272,7 +274,7 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     });
   const resultsOf = (stdout) => Object.fromEntries(JSON.parse(stdout).map((r) => [r.id, r]));
 
-  test('user, data, resolver and precache are ok; read-only fails (the copy is writable); pid1 and caps are reported; nothing is left behind', async () => {
+  test('user, data, resolver, precache and reminders are ok; read-only fails (the copy is writable); pid1 and caps are reported; nothing is left behind', async () => {
     const before = gitStatus();
     const { code, stdout, stderr } = await runTool(['--app', app, '--data', data, '--json']);
     const r = resultsOf(stdout);
@@ -283,6 +285,8 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     assert.equal(r.data.ok, true, r.data.detail);
     assert.equal(r.resolver.ok, true, r.resolver.detail);
     assert.equal(r.precache.ok, true, r.precache.detail);
+    assert.equal(r.reminders.ok, true, r.reminders.detail);
+    assert.equal(r.reminders.detail, 'no reminders.json yet: the server writes it at the first unlock');
     assert.equal(r['read-only'].ok, false);
     assert.match(r['read-only'].detail, /writable/);
     for (const id of ['pid1', 'caps']) assert.equal(typeof r[id].ok, 'boolean', `${id} is reported (its value depends on the host)`);
@@ -292,12 +296,33 @@ describe('a real run on Linux, on a temporary copy of the image tree and a tempo
     assert.equal(gitStatus(), before, 'git status is unchanged');
   });
 
+  // The reminders check of the run itself: the data folder's file, judged by the statefile.mjs of the --app tree.
+  test('the run judges the reminders.json of --data with --app\'s own statefile.mjs', { skip: process.getuid?.() === 0 && 'root reads every file whatever its mode' }, async () => {
+    // statefile.mjs imports keys.mjs, which copyServer leaves out; this test alone adds it, and takes it away again.
+    const keys = path.join(app, 'server', 'lib', 'keys.mjs');
+    fs.copyFileSync(path.join(REPO_ROOT, 'server', 'lib', 'keys.mjs'), keys);
+    try {
+      const dir = fs.mkdtempSync(path.join(base, 'reminders-'));
+      const opened = await openState({ dir, root: app });
+      assert.equal(opened.ok, true, opened.reason);
+      opened.write({ devices: [], schedules: [], spent: { day: 0, keys: [] } });
+      const good = resultsOf((await runTool(['--app', app, '--data', dir, '--json'])).stdout).reminders;
+      assert.deepEqual(good, { id: 'reminders', ok: true, detail: 'reminders.json is valid, mode 0600' });
+      fs.chmodSync(path.join(dir, 'reminders.json'), 0o644);
+      const loose = resultsOf((await runTool(['--app', app, '--data', dir, '--json'])).stdout).reminders;
+      assert.equal(loose.ok, false, loose.detail);
+      assert.match(loose.detail, /^reminders\.json has mode 0644: /);
+    } finally {
+      fs.rmSync(keys, { force: true });
+    }
+  });
+
   test('the text form: one line per check and a summary; DATA_DIR is the default data folder', async () => {
     const { stdout } = await runTool(['--app', app], { DATA_DIR: data });
     const lines = stdout.trim().split('\n');
     assert.equal(lines.length, CHECK_IDS.length + 1);
     CHECK_IDS.forEach((id, i) => assert.match(lines[i], new RegExp(`^(ok|FAIL|warn) ${id} `)));
-    assert.match(lines.at(-1), /^check-container: 7 checks, \d failed, \d notes$/);
+    assert.match(lines.at(-1), /^check-container: 8 checks, \d failed, \d notes$/);
     assert.match(lines[1], /^ok data /);
   });
 
@@ -442,5 +467,184 @@ describe('precache', () => {
     const nothing = await checkPrecache({ app: path.join(base, 'nothing') });
     assert.equal(nothing.ok, false);
     assert.match(nothing.detail, /cannot load server\/lib\/allowlist\.mjs/);
+  });
+});
+
+// v1.8.3 (item 2): reminders.json as the server would take it, and its mode. The fakes first, then real files.
+describe('reminders', () => {
+  const ABSENT = 'no reminders.json yet: the server writes it at the first unlock';
+  const stats = (mode) => ({ lstatSync: () => ({ mode: 0o100000 | mode }) });
+  const lstatFails = (code) => ({ lstatSync: () => { throw errno(code); } });
+  const takes = async () => ({ openState: async () => ({ ok: true }) });
+  const refuses = (reason) => async () => ({ openState: async () => ({ ok: false, reason }) });
+  const judge = (over) => checkReminders({ data: '/data', app: '/app', fsx: stats(0o600), importModule: takes, ...over });
+
+  test('it is the last check', () => {
+    assert.equal(CHECK_IDS.at(-1), 'reminders');
+  });
+
+  test('no file yet is ok with a detail of its own, and nothing else is looked at', async () => {
+    const asked = [];
+    const r = await judge({ fsx: lstatFails('ENOENT'), importModule: async (url) => (asked.push(url), takes()) });
+    assert.deepEqual(r, { id: 'reminders', ok: true, detail: ABSENT });
+    assert.deepEqual(asked, []);
+  });
+
+  test('any other lstat error fails with its code and points to the data check', async () => {
+    for (const code of ['EIO', 'EACCES', 'ENOTDIR']) {
+      const r = await judge({ fsx: lstatFails(code) });
+      assert.equal(r.ok, false, code);
+      assert.equal(r.detail, `cannot look at reminders.json (${code}): see the \`data\` check`);
+    }
+  });
+
+  test('the file of the data folder is the one looked at, and the image\'s own statefile.mjs is asked about it', async () => {
+    const seen = [];
+    const fsx = { lstatSync: (file) => (seen.push(['lstat', file]), { mode: 0o100600 }) };
+    const importModule = async (url) => (seen.push(['import', url]), {
+      openState: async (options) => (seen.push(['open', options]), { ok: true }),
+    });
+    await checkReminders({ data: '/d', app: '/a', fsx, importModule });
+    assert.deepEqual(seen, [
+      ['lstat', path.join('/d', 'reminders.json')],
+      ['import', pathToFileURL(path.join('/a', 'server', 'lib', 'statefile.mjs')).href],
+      ['open', { dir: '/d', root: '/a' }],
+    ]);
+  });
+
+  test('a module that cannot be loaded fails and is named; one that throws fails too', async () => {
+    const missing = await judge({ importModule: async () => { throw errno('ERR_MODULE_NOT_FOUND'); } });
+    assert.deepEqual(missing, { id: 'reminders', ok: false, detail: 'cannot load server/lib/statefile.mjs from --app (ERR_MODULE_NOT_FOUND)' });
+    const thrown = await judge({ importModule: async () => ({ openState: async () => { throw errno('EIO'); } }) });
+    assert.deepEqual(thrown, { id: 'reminders', ok: false, detail: 'the reminders check could not run (EIO)' });
+  });
+
+  test('each reason of openState is the detail, followed by the way out', async () => {
+    const chmod = 'on the host run: sudo chown 1000:1000 <the data folder>/reminders.json and sudo chmod 600 <the data folder>/reminders.json';
+    const cases = [
+      ['reminders.json is not valid', 'reminders.json is not valid: see deploy/README.md, "Reminders (v1.8)"'],
+      ["reminders.json can't be read (EACCES)", `reminders.json can't be read (EACCES): ${chmod}`],
+      ["reminders.json can't be read (EPERM)", `reminders.json can't be read (EPERM): ${chmod}`],
+      ["reminders.json can't be read (EIO)", "reminders.json can't be read (EIO)"],
+      ['DATA_DIR is not set', 'DATA_DIR is not set: see the `data` check'],
+      ['DATA_DIR is not a folder', 'DATA_DIR is not a folder: see the `data` check'],
+      ['DATA_DIR is inside the served site', 'DATA_DIR is inside the served site: see the `data` check'],
+      ["DATA_DIR can't be written (EACCES)", "DATA_DIR can't be written (EACCES): see the `data` check"],
+    ];
+    for (const [reason, detail] of cases) {
+      // The loose mode beside it: openState's reason comes first.
+      const r = await judge({ fsx: stats(0o644), importModule: refuses(reason) });
+      assert.deepEqual(r, { id: 'reminders', ok: false, detail }, reason);
+    }
+  });
+
+  test('a mode that lets group or others in fails with the mode and the chmod of the file', async () => {
+    for (const [mode, shown] of [[0o644, '0644'], [0o640, '0640'], [0o604, '0604'], [0o660, '0660']]) {
+      const r = await judge({ fsx: stats(mode) });
+      assert.equal(r.ok, false, shown);
+      assert.equal(r.detail, `reminders.json has mode ${shown}: others can read the topics; on the host run: sudo chown 1000:1000 <the data folder>/reminders.json and sudo chmod 600 <the data folder>/reminders.json`);
+    }
+  });
+
+  test('a good file is ok and says the mode it really has', async () => {
+    assert.deepEqual(await judge({ fsx: stats(0o600) }), { id: 'reminders', ok: true, detail: 'reminders.json is valid, mode 0600' });
+    assert.deepEqual(await judge({ fsx: stats(0o400) }), { id: 'reminders', ok: true, detail: 'reminders.json is valid, mode 0400' });
+  });
+
+  test('it never mounts the reminder routes or starts the scheduler: the source names neither', () => {
+    const source = fs.readFileSync(path.join(REPO_ROOT, 'tools', 'check-container.mjs'), 'utf8');
+    assert.match(source, /statefile\.mjs/, 'the positive control: the source read is the tool');
+    for (const name of ['mountReminders', 'startReminders']) assert.ok(!source.includes(name), name);
+  });
+
+  const whyNotReal = (process.platform === 'win32' && 'POSIX file modes and links') || (process.getuid?.() === 0 && 'root reads every file whatever its mode');
+  describe('on real files, with the repository\'s own statefile.mjs', { skip: whyNotReal }, () => {
+    const TOPIC = 'planted-topic-0123456789';
+    const TITLE = 'planted title of a task';
+    const STATE = {
+      devices: [{ id: 'a'.repeat(16), label: 'owner', keyHash: 'b'.repeat(64), tokenHash: 'c'.repeat(64), topic: TOPIC, created: 1, lastSync: null }],
+      schedules: [{
+        id: 'a'.repeat(16), reminders: [{ rid: 'r1', fireAt: 60_000, title: TITLE }], batches: [],
+        firedTo: null, lastFire: null, sentAt: null, today: { day: 0, used: 0, sent: 0, limit: 0, late: 0, failed: 0 }, lastError: null,
+      }],
+      spent: { day: 0, keys: [] },
+    };
+    let base;
+    before(() => {
+      base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-reminders-')));
+    });
+    after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+    /** A data folder whose reminders.json the server itself wrote. */
+    async function written() {
+      const dir = fs.mkdtempSync(path.join(base, 'data-'));
+      const opened = await openState({ dir, root: REPO_ROOT });
+      assert.equal(opened.ok, true, opened.reason);
+      opened.write(STATE);
+      return { dir, file: path.join(dir, 'reminders.json') };
+    }
+
+    /** The result for `dir`; the file, its mode and the folder's names are as they were, and nothing planted is told. */
+    async function judged(dir) {
+      const file = path.join(dir, 'reminders.json');
+      const seen = () => {
+        const s = fs.lstatSync(file);
+        return {
+          names: fs.readdirSync(dir).sort(),
+          mode: s.mode,
+          mtime: s.mtimeMs,
+          content: s.isSymbolicLink() ? fs.readlinkSync(file) : s.isFile() && (s.mode & 0o400) !== 0 ? fs.readFileSync(file, 'utf8') : null,
+        };
+      };
+      const before = seen();
+      const r = await checkReminders({ data: dir, app: REPO_ROOT });
+      assert.deepEqual(seen(), before);
+      for (const planted of [TOPIC, TITLE, 'owner', dir]) assert.ok(!r.detail.includes(planted), r.detail);
+      return r;
+    }
+
+    test('the file the server writes is valid at 0600', async () => {
+      const { dir, file } = await written();
+      assert.match(fs.readFileSync(file, 'utf8'), new RegExp(`${TOPIC}.*${TITLE}`), 'the topic and the title are in the file');
+      assert.deepEqual(await judged(dir), { id: 'reminders', ok: true, detail: 'reminders.json is valid, mode 0600' });
+    });
+
+    test('mode 644 fails although the server would take the file', async () => {
+      const { dir, file } = await written();
+      fs.chmodSync(file, 0o644);
+      const r = await judged(dir);
+      assert.equal(r.ok, false);
+      assert.match(r.detail, /^reminders\.json has mode 0644: /);
+    });
+
+    test('mode 000, a damaged file, a link and a folder fail with the server\'s own reason', async () => {
+      const notValid = 'reminders.json is not valid: see deploy/README.md, "Reminders (v1.8)"';
+      const locked = await written();
+      fs.chmodSync(locked.file, 0o000);
+      const r = await judged(locked.dir);
+      assert.equal(r.ok, false);
+      assert.match(r.detail, /^reminders\.json can't be read \(EACCES\): .*sudo chmod 600 <the data folder>\/reminders\.json$/);
+
+      const damaged = await written();
+      fs.writeFileSync(damaged.file, fs.readFileSync(damaged.file, 'utf8').slice(0, -2));
+      assert.deepEqual(await judged(damaged.dir), { id: 'reminders', ok: false, detail: notValid });
+
+      const linked = await written();
+      fs.renameSync(linked.file, path.join(linked.dir, 'elsewhere'));
+      fs.symlinkSync('elsewhere', linked.file);
+      assert.deepEqual(await judged(linked.dir), { id: 'reminders', ok: false, detail: notValid });
+
+      const folder = fs.mkdtempSync(path.join(base, 'data-'));
+      fs.mkdirSync(path.join(folder, 'reminders.json'), { mode: 0o700 });
+      assert.deepEqual(await judged(folder), { id: 'reminders', ok: false, detail: notValid });
+    });
+
+    test('a data folder that cannot be written is the data check\'s matter: no chmod', async (t) => {
+      const { dir } = await written();
+      fs.chmodSync(dir, 0o500);
+      t.after(() => fs.chmodSync(dir, 0o700));
+      const r = await judged(dir);
+      assert.deepEqual(r, { id: 'reminders', ok: false, detail: "DATA_DIR can't be written (EACCES): see the `data` check" });
+    });
   });
 });

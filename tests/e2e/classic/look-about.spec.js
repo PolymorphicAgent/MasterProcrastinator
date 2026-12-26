@@ -132,6 +132,37 @@ characterize((base, dir) => {
   // Changes on purpose in v1.1.4 (B17): the notes' path is relative, so the error says `version-readmes/<major>.<minor>.md` and the title is that path.
   // Changes on purpose in v1.1.6: that file name is the one of VERSION (1.1.md after the bump); notesPath() reads it, so no later bump touches the two pins.
   // Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
+  // v1.8.3 (B40): the links had no rule and were the browser's dark blue on a dark theme. The colors are read against a probe that
+  // takes the theme's own --text and --link, so the test holds for a dark theme and a light one.
+  for (const [theme, stored] of [['Midnight', {}], ['Soft Light', { 'hw.mp_active_theme_v1': 'soft-light' }]]) {
+    test(`B40: in ${theme} both links of About are in the text color, underlined in the theme's link color`, async ({ page }) => {
+      await boot(page, base, { ...RETURNING_USER, ...stored });
+      await waitForLoaded(page);
+      await page.locator('#settingsBtn').click();
+      await page.locator('#settingsInfo').click();
+      await expect(dialog(page)).toBeVisible();
+      const links = page.locator('#readmeContent a');
+      await expect(links).toHaveText(['open the new version', 'Open an issue on GitHub']);
+
+      const wanted = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('span'));
+        const of = (name) => { probe.style.color = `var(${name})`; return getComputedStyle(probe).color; };
+        const out = { text: of('--text'), link: of('--link') };
+        probe.remove();
+        return out;
+      });
+      expect(wanted.text).not.toBe(wanted.link);
+      // the theme asked for is the one on the page
+      expect(wanted.link).toBe(theme === 'Midnight' ? 'rgb(96, 165, 250)' : 'rgb(37, 99, 235)');
+      const look = await links.evaluateAll((all) => all.map((a) => {
+        const s = getComputedStyle(a);
+        return { color: s.color, line: s.textDecorationLine, lineColor: s.textDecorationColor };
+      }));
+      const want = { color: wanted.text, line: 'underline', lineColor: wanted.link };
+      expect(look).toEqual([want, want]);
+    });
+  }
+
   test('when ABOUT.md cannot be loaded the dialog still opens, with a red error and the title Error', async ({ page }) => {
     await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
     await boot(page, base, {});

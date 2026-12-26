@@ -13,6 +13,9 @@ desktop.ini
 # Personal data: exports of the task list should never be committed
 todo-list*.json
 homework-list.json
+# The reminder server's file (topics and the titles of items) and copies of it
+reminders.json*
+reminders-*.json
 
 # Secrets / local config
 .env

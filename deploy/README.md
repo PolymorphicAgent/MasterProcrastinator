@@ -2,8 +2,8 @@
 
 This folder puts `server/mp-server.mjs` (v1.1.5) in a container on the homelab, behind the Cloudflare tunnel, serving
 `todo.polimorph.dev`. The image holds Node and the allowlisted site files and nothing else (`deploy/Dockerfile`), runs as
-user 1000:1000 with a read-only root and no capabilities, and mounts one writable folder, the data folder, which nothing
-uses before v1.8 but which is mounted from the start.
+user 1000:1000 with a read-only root and no capabilities, and mounts one writable folder, the data folder. Only the
+reminders (v1.8) keep anything in it, their one file `reminders.json`; it is mounted even while they are off.
 
 Every command below is run **from the repository root** (the checkout), as `docker compose -f deploy/docker-compose.mp.yml
 ...`: the compose file reads `deploy/.env` and resolves its relative paths from `deploy/`. Every `-v` host path below is
@@ -24,6 +24,8 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
 - A Cloudflare zone with `todo.polimorph.dev` on the tunnel. The zone also serves other sites, so every Cloudflare
   setting below is scoped to this hostname.
 - Root rights (sudo) for creating the data folder and giving it to 1000:1000, the container's user.
+- For reminders (v1.8) only: outbound HTTPS from the container to the ntfy server (`https://ntfy.sh` unless `NTFY_SERVER`
+  names another).
 
 ## Setup
 
@@ -35,11 +37,14 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    git checkout <the commit the parent names>
    ```
 
-2. **Settings.** Copy the example and leave it as it is unless you changed the data folder:
+2. **Settings.** Copy the example and leave it as it is unless you changed the data folder. Reminders stay off:
 
    ```sh
    cp deploy/.env.example deploy/.env
+   chmod 600 deploy/.env
    ```
+
+   The copy can later hold the ntfy token: keep it private and never commit it.
 
 3. **The tunnel's service URL.** The compose file needs no edit. In the Cloudflare Zero Trust dashboard, set the service of
    the tunnel's public hostname (`todo.polimorph.dev`, and the temporary hostname below) to `http://127.0.0.1:8385` (the
@@ -101,6 +106,10 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
 2. **The container, from the inside** (`check-container`): the user isn't root, the data folder is writable and a new file
    there gets mode 0600, the path resolver refuses a symlink, the capabilities are gone and the app folder is read-only.
    Its `precache` check compares the list of `sw.js` with the image's own files (the same names, each with its sha256).
+   Its `reminders` check, the last, looks at `reminders.json` in the data folder: with no file yet it passes
+   (`no reminders.json yet`); a file must load as the server loads it and be closed to group and others
+   (`reminders.json is valid, mode 0600`). After the first unlock, read for `is valid`. It doesn't say whether reminders are
+   on: `check-host`'s `health` does.
 
    ```sh
    docker compose -f deploy/docker-compose.mp.yml run --rm -v "$PWD/tools/check-container.mjs:/t/check-container.mjs:ro" mp node /t/check-container.mjs
@@ -199,6 +208,8 @@ added the header.
 - **HSTS: Cloudflare's zone-wide HSTS is accepted.** With it on (max-age 15552000, 6 months), the edge replaces the server's
   `max-age=31536000` header. `check-host --public` passes the delivered header when it is the server's own value or has a
   max-age of at least 15552000 (`includeSubDomains` and `preload` allowed) and says which; origin mode stays exact.
+- **Visitor addresses:** keep any setting that removes visitor addresses from requests off for this hostname. With
+  reminders on, the unlock limit is counted per address and needs `CF-Connecting-IP`; without it everybody shares one.
 - **Cache Rules, scoped to the hostname, two of them:**
   - one that **bypasses the edge cache** for HTML, `sw.js`, `version.json` and `/api/*` (`check-host --public`'s `edge-cache`
     check verifies it for `/sw.js`, `/version.json` and `/`);
@@ -225,6 +236,192 @@ opens without a connection. The copy holds only shipped files, never a task.
   the switch off, or `--kill-sw`.
 - **A Finalize that fails** after the stamp restores three files, not two: `git restore src/version.js version.json sw.js`.
 
+## Reminders (v1.8)
+
+The app sends reminders through [ntfy](https://ntfy.sh): a browser unlocks with an access key, the server keeps its
+schedule and posts each message to the browser's ntfy topic. They are off as long as `MP_KEYS` is unset. Every command here
+runs from the repository root, as above.
+
+**Recreate** below means: stop and read the shutdown line, as in "Redeploying", then
+`docker compose -f deploy/docker-compose.mp.yml up -d`. That is how a change of `deploy/.env` reaches the container.
+**Not `docker compose restart`**: it keeps the old settings.
+
+### Turning them on
+
+**For a first deploy**, finish Setup first (reminders are off, and the network exists), then take these steps. **For a host
+that is already set up**, check the new commit out first (as in "Redeploying"), and **add lines to the `deploy/.env` you have;
+never copy the example over it.** The container needs outbound HTTPS to the ntfy server (Requirements).
+
+1. **The data folder** is there from Setup; if it is missing, Setup's step 4 (`mkdir`, `chown`) creates it.
+   `reminders.json` appears in it at the first unlock.
+2. **A key.** Build the image, then make the key with it:
+
+   ```sh
+   docker compose -f deploy/docker-compose.mp.yml build mp
+   docker run --rm --pull never --network none --log-driver none mp:local node server/mp-server.mjs --new-key owner
+   ```
+
+   `--pull never`: only the image built here may make a key; a plain `run` would fetch the name `mp:local` from a registry if
+   the image were missing. The tool writes no file, and `--log-driver none` is there so that Docker keeps no log of it. It
+   must print four lines on your terminal: a heading, the key, a second heading and the entry for `MP_KEYS`. If nothing
+   shows, report it; a key you never saw is worth nothing, since its entry is nowhere. **The key is shown once**: put it into
+   a password manager. The entry can't be turned back into it. Keys come only from this tool; a password of your own never
+   works. Give each person their own key; a key has room for 10 devices.
+3. **The subnet** of the compose network. Docker should hand the tunnel's requests to the container from this network (if it
+   doesn't, the log says `forwarding header ignored`, "What the log says"):
+
+   ```sh
+   docker network inspect mp_default --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'
+   ```
+
+   If it prints several lines, they all go into `TRUSTED_PROXY_CIDRS`, with commas between them. Look again after
+   `docker compose down`, a network prune, or when the log says `forwarding header ignored`: a new network can have another
+   subnet.
+4. **The lines in `deploy/.env`** (in a fresh copy of the example they are there as comments: remove the `# ` and replace the
+   whole placeholder, angle brackets included):
+
+   1. `NTFY_DAILY_BUDGET=<messages a day>`: your ntfy tier's daily limit minus what else sends from this address ("The
+      budgets", below).
+   2. `MP_KEYS=<the entry the tool printed>:<messages a day for you>`. The tool prints no number: **add `:<reservation>` to
+      the end of your own entry**, for example `owner:<sha256>:100`. The reservation must be more than
+      `DEVICE_DAILY_BUDGET` (20), and all reservations together at most `NTFY_DAILY_BUDGET`, else reminders are
+      `misconfigured`. If your ntfy tier leaves less than 200 messages a day, reserve about half of `NTFY_DAILY_BUDGET`,
+      and more than `DEVICE_DAILY_BUDGET`. Several entries stand on this one line, with commas between them.
+   3. `TRUSTED_PROXY_CIDRS=<the subnet of mp_default>`.
+   4. `PUBLIC_URL=https://todo.polimorph.dev/`: without it a tap on a notification doesn't open the app.
+
+   Then:
+
+   ```sh
+   chmod 600 deploy/.env
+   ```
+
+5. **Apply**, as in "Redeploying": stop, read the shutdown line, `up -d --build`. Then run `check-host` (the first
+   pre-check): its `health` line must say `ok, reminders on`. **`ok, reminders off` passes too**, and means that `MP_KEYS`
+   didn't reach the container: its line is still a comment, or the shell you run Compose in exports another `MP_KEYS`, which
+   wins over `deploy/.env`.
+6. **The phone.** In the app, Settings ⚙️ › Notifications: enter the key, make a topic (**Generate**) and press **Unlock**.
+   In the ntfy app subscribe to that same topic; if `NTFY_SERVER` is set, give the ntfy app that server too. Then press
+   **Send test notification**. Anyone who knows the topic can read the reminders.
+7. **Run `check-container` again** (the second pre-check). **Now its line must read
+   `ok reminders reminders.json is valid, mode 0600`.** `no reminders.json yet` passes too, but after an unlock it means that
+   the file isn't where this check looks: look in the log for `reminders state not written`; if `MP_DATA_DIR` was changed
+   after the last `up -d`, recreate; right after the unlock, wait a few seconds and run it again. The check doesn't prove
+   that reminders are on: `check-host`'s `health` does.
+
+### The settings
+
+All nine go into `deploy/.env`; an empty value counts as unset. A variable of the same name exported in the shell you run
+Compose in wins over `deploy/.env`, for every one of them, `NTFY_TOKEN` included.
+
+| Setting | What it is | When unset |
+|---|---|---|
+| `MP_KEYS` | Who may unlock: `label:sha256` entries, each with an optional `:<reservation>`, commas between them | none: reminders are off |
+| `CLIENT_IP_HEADER` | The request header that holds the client's address | `cf-connecting-ip`, from the compose file |
+| `TRUSTED_PROXY_CIDRS` | The networks that header is believed from | none: the header is ignored |
+| `NTFY_SERVER` | The ntfy server's address | `https://ntfy.sh` |
+| `NTFY_TOKEN` | An access token of that server, sent with every message | none |
+| `NTFY_DAILY_BUDGET` | Messages a day in all | 200 |
+| `KEY_DAILY_BUDGET` | Messages a day for a key without a reservation | 50 |
+| `DEVICE_DAILY_BUDGET` | Messages a day for one device | 20 |
+| `PUBLIC_URL` | This site's address, opened by a tap on a notification | none: a tap doesn't open the site |
+
+### The budgets
+
+A budget counts messages a day, from 00:00 UTC. A test and a failed message count too; a message that is tried again counts
+once, and reminders of one device that are due in the same minute go as one message.
+
+`NTFY_DAILY_BUDGET` is your ntfy tier's daily limit minus what else sends from the same address (Folio's alerts): **look the
+limit up on ntfy's own page**; this file names no number for it. For a limit of your own, look on that page at what an account
+(its token goes into `NTFY_TOKEN`), a reserved topic or a paid tier gives.
+
+A reservation (`owner:<sha256>:100`) keeps that many for one key, and is also the most that key gets. All reservations must
+fit into `NTFY_DAILY_BUDGET`; if they fill it, keys without one get nothing. `DEVICE_DAILY_BUDGET` must be below every key's
+budget, so a reservation of 20 or less needs a lower one.
+
+### ntfy
+
+`NTFY_SERVER` is the server's address only, never a topic's (an address with a path is refused). With `http:`, `NTFY_TOKEN`
+and the messages go out readable. The token goes to whatever `NTFY_SERVER` is, and to `https://ntfy.sh` when that is unset or
+commented out: a token of your own server needs both lines, and `reminders on` doesn't show the mistake.
+
+### What leaked or was lost
+
+- **A key:** put a new key's entry in place of the old one, or remove the entry, then recreate; its devices are signed out.
+  **Not `docker compose restart`.** If that was the only entry, reminders are now off: see "Turning them off for everyone".
+  If all ten devices of a key are lost, only a new key helps at once, since forgetting a device needs one that is still
+  unlocked. (A device is also forgotten 30 days after it last synced, and no sooner than a day after its last reminder.)
+- **A topic, `reminders.json` or a backup of it: a new access key alone changes nothing**, because whoever knows a topic can
+  read its reminders. Give every device in the file a new topic (Settings ⚙️ › Notifications: **Generate**, **Save topic**)
+  and subscribe the ntfy app to the new one. Then delete the backups made before the change: restoring one would send to
+  the old topic again.
+- **A phone:** **Forget** it from another device with the same key (Settings ⚙️ › Notifications › Devices with this key);
+  with no other device, make a new key. If it was subscribed to a topic that other devices use, give those a new topic too.
+- **`NTFY_TOKEN`:** revoke it at the ntfy server, put the new one into `deploy/.env`, recreate.
+
+### `reminders.json`
+
+It is sensitive: topics, the titles people chose to include, hashes of keys and of tokens. It has mode 0600 and belongs to
+uid 1000. Use one server per data folder, on a local disk.
+
+- **Backup**, at any time (the server replaces the file whole), **into a folder outside the checkout**. Keep only a few:
+  old ones keep the titles of devices forgotten since.
+
+  ```sh
+  sudo install -d -m 700 <a private folder outside the checkout>
+  sudo cp -p /mnt/sata512/mp/data/reminders.json <that folder>/reminders-<date>.json
+  ```
+
+- **Restore.** An old file brings back devices forgotten since, and can repeat reminders of the last 6 hours. It also
+  brings back each device's old topic: if a topic was changed since because it leaked, give that device a new topic again
+  right after the restore (**Generate**, **Save topic**) and subscribe the ntfy app to it. Read the shutdown line after the
+  second command, as in "Redeploying".
+
+  ```sh
+  docker compose -f deploy/docker-compose.mp.yml stop mp
+  docker compose -f deploy/docker-compose.mp.yml logs --tail=5 mp
+  sudo install -m 600 -o 1000 -g 1000 <the backup> /mnt/sata512/mp/data/reminders.json
+  docker compose -f deploy/docker-compose.mp.yml up -d
+  ```
+
+- **`reminders.json is not valid`:** reminders are off and the file is left alone. Stop the container, then restore a backup,
+  or move the file to that private folder and start empty: then everyone unlocks again.
+- **`reminders.json can't be read (EACCES)`:** give the file back to the server, then recreate:
+  `sudo chown 1000:1000 /mnt/sata512/mp/data/reminders.json` and `sudo chmod 600 /mnt/sata512/mp/data/reminders.json`.
+- **The host's clock:** more than 30 days ahead, even briefly, expires devices; set back by more than a day, it can repeat
+  reminders.
+
+### Turning them off for everyone
+
+Remove `MP_KEYS` from `deploy/.env`, recreate, then delete `reminders.json`, `reminders.json.tmp` and the backups: without
+`MP_KEYS` the server doesn't touch the first two. (Removing one entry while others stay cleans up after itself.)
+
+```sh
+sudo rm -f /mnt/sata512/mp/data/reminders.json /mnt/sata512/mp/data/reminders.json.tmp
+```
+
+### What the log says
+
+```sh
+docker compose -f deploy/docker-compose.mp.yml logs mp
+```
+
+Each line starts with `mp-server: `. None holds a key, topic, title or address.
+
+| Line | Cause | Way out |
+|---|---|---|
+| `reminders misconfigured: <reason>` | A setting or the file is wrong. `/api/health` says `misconfigured`, every reminder route is a 404, the site itself runs | The reason names the first thing wrong (an `MP_KEYS` entry by its number): fix it and recreate. For the file, see "`reminders.json`" above |
+| `reminders module failed to load (<code or name>)` | The server couldn't load its reminder code, or it didn't start within 5 s (`ETIMEDOUT`: look at the data folder's disk) | Check the disk, deploy the commit again; if it stays, report the line |
+| `reminders handler failed (<code or name>)` | One request about reminders got a 500; everything else goes on | Report the line |
+| `forwarding header ignored <N> times: check TRUSTED_PROXY_CIDRS` | A request's address header came from outside those networks (or none are set), so everybody shares one unlock limit. Only requests about reminders can cause it | Read the subnet again (step 3 above), recreate |
+| `reminders state not written (<code or name>)` | The file couldn't be written; no reminder is sent while that lasts | Check the free space and that the data folder belongs to 1000:1000 (`check-container`'s `data`) |
+| `ntfy failed <N> times (last: <status or reason>)` | ntfy didn't take messages (at most one line an hour) | `401` or `403`: the token or the server; `429`: ntfy's limit, lower `NTFY_DAILY_BUDGET`; `5xx`: the ntfy server is failing, the message is tried again; a `3xx`: give the address it redirects to; `network`: no answer, check the outbound connection and `NTFY_SERVER` |
+| `reminders beat failed (<code or name>)` | A step of the sending timer failed; the next one is tried | If it repeats, report the line |
+| `module close failed (<code or name>)` | At shutdown the last write failed: the last changes may be lost | Check the data folder, as for `state not written` |
+
+**No `forwarding header ignored` line means that no header was ignored, not that the header arrives.** If something in front
+of the server removes it, or it holds no address, there is no line and everybody shares one unlock limit.
+
 ## Rollback
 
 A release that fails to boot is rolled back, not fixed forward. There are two rollbacks. From v1.7.2 a page that doesn't start
@@ -247,6 +444,12 @@ check, as above. **A page that didn't start asks nobody by itself: refresh it on
 by itself, at once or after about 10 s; keep it in front meanwhile. A tab that shows 'An older tab replaced your tasks' offers
 the new version and waits for Reload; an offline one waits too, and says why. A suspended tab moves when it wakes. `/v1/` tabs
 are left alone. For these targets nothing has to be closed first; the Oracle host below is different.
+
+**Reminders.** To a commit before v1.8 reminders stop. `reminders.json` stays on the disk with its topics and titles, and
+nobody can delete their data from the app meanwhile. Deploying forward again resumes the old schedules, up to 6 hours late:
+until a device has opened the new version, it can get reminders for tasks finished, moved or deleted during the rollback. If
+the rollback is to last, or you don't want that, move the file to a private folder or delete it before deploying forward;
+then everyone unlocks again.
 
 **Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of
 the site first. That host has no `version.json`, so no open tab learns of the rollback or stops its background work:
@@ -312,7 +515,9 @@ docker compose -f deploy/docker-compose.mp.yml logs --tail=5 mp
 ```
 
 The log must show `mp-server: stopped`. `mp-server: stopped (deadline)` means the shutdown flush did not finish within its
-8 s; no line at all means it did not run. Then update and start:
+8 s; no line at all means it did not run. With reminders on, `mp-server: stopped` also says that the last changes are in
+`reminders.json`; with `module close failed` before it, with `(deadline)` or with no line, they may be lost. Then update and
+start:
 
 ```sh
 git fetch --tags && git checkout <the commit the parent names>
@@ -344,4 +549,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `check-host`'s `precache` fails: "the placeholder (not stamped)", "the list lacks" or "not the bytes of the list's sha256" | The checkout isn't a stamped commit (a branch before Finalize, a hand-edited or CRLF file), or something between the server and the check changes a file | Deploy the commit the parent named; clone on the Linux host; turn off the edge feature that rewrites files; purge the cache |
 | `check-host --public`'s `edge-cache` fails with `HIT`, `STALE` or `UPDATING`, or warns with `MISS`, `EXPIRED` or `REVALIDATED` | The Cache Rule that bypasses the edge cache for HTML, `sw.js` and `version.json` is missing or doesn't match the hostname | Fix the rule (Cloudflare settings, above), purge the cache and run the check again |
 | `check-container`'s `precache` fails | The image's files aren't the ones `sw.js` lists: an unstamped checkout, or a file the image lost | Deploy the commit the parent named and build again |
-| `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |
+| `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | Reminders couldn't start: a setting or the file is wrong, or the module didn't load | Read the container's log for `reminders misconfigured: <reason>` or `reminders module failed to load (...)` ("What the log says" under "Reminders (v1.8)") |
+| `check-host`'s `health` says `ok, reminders off` after you turned them on | `MP_KEYS` didn't reach the container | Uncomment or add the line in `deploy/.env`, unset an exported `MP_KEYS`, recreate |
+| `check-container` fails `reminders` | `reminders.json` is damaged, can't be read by uid 1000, or others can read it | Do what the line says (`chown` and `chmod` take the file's name, never the folder's alone), then recreate and read `check-host`'s `health` (the server reads the file only when it starts); for "not valid" see "`reminders.json`" under "Reminders (v1.8)" |
+| `check-container`'s `reminders` says `no reminders.json yet` after an unlock | The file isn't where the check looks, or wasn't written yet | Look for `reminders state not written` in the log; recreate if `MP_DATA_DIR` changed; wait a few seconds and run it again |

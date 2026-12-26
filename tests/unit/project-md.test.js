@@ -19,6 +19,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { NOTES_MINORS } from '../../src/core/whatsnew.js';
 import { DATA_WORDS } from '../../src/ui/data-model.js';
+import { REMINDER_WORDS } from '../../src/ui/reminders-model.js';
 import {
   POLICY_NAME, TEXT_DEADLINE_MS, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
 } from '../../src/ui/project-md.js';
@@ -173,6 +174,16 @@ describe('the project\'s own files', () => {
       assert.match(text, /After one visit, the app opens without a connection/, what);
       assert.match(text, /An installed app too: open it once while connected\./, what);
       assert.doesNotMatch(text, /doesn't reload over a dialog|while your device is offline|\*\*Reload\*\* takes it/, what);
+    }
+  });
+
+  // v1.8.3: the two texts name the setting as the Notifications tab labels it.
+  test('ABOUT and the 1.8 notes call the time for items without one by its label (v1.8.3)', () => {
+    for (const name of [['ABOUT.md'], ['version-readmes', '1.8.md']]) {
+      const text = read(...name);
+      const what = name.join('/');
+      assert.doesNotMatch(text, /used for items without one/, what);
+      assert.ok(text.includes(`the **${REMINDER_WORDS.allDayLabel}**, used for items without a time`), what);
     }
   });
 

@@ -42,6 +42,22 @@ code {
     box-shadow: var(--card-shadow);
 }
 
+/* v1.8.3 (B40): the links of About and of the version notes. With no rule they were the browser's dark blue, unreadable on a dark theme. As
+   .reminders-line a does it (styles.css): the text color, with the theme's accent (--link) as the underline (--link as a text color is under
+   4.5:1 in Arctic Frost). */
+.markdown-body a,
+.markdown-body a:visited {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--link);
+  text-underline-offset: 2px;
+}
+
+.markdown-body a:hover,
+.markdown-body a:focus-visible {
+  text-decoration-thickness: 2px;
+}
+
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3 {

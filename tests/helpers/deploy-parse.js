@@ -1,5 +1,5 @@
-// Small parsers for the deploy files (v1.1.6, brief "Tests > Deploy"): a Dockerfile, a .dockerignore, and the YAML subset
-// that deploy/docker-compose.mp.yml uses. Each REFUSES (throws DeployParseError) what it does not know, so a file that grows
+// Small parsers for the deploy files (v1.1.6, brief "Tests > Deploy"): a Dockerfile, a .dockerignore, the YAML subset
+// that deploy/docker-compose.mp.yml uses, and (v1.8.3) deploy/.env with the one interpolation form the compose file uses. Each REFUSES (throws DeployParseError) what it does not know, so a file that grows
 // a construct the tests can't read fails loudly instead of passing by being read as empty. Node only, no dependencies, no
 // side effects when imported. tests/unit/deploy-parse.test.js tests the parsers themselves on planted inputs.
 //
@@ -13,6 +13,8 @@
 //                                       that matches a parent folder matches everything under it, as Docker's does)
 //   contextFiles(rules, files)       -> the files of `files` that the build context holds
 //   parseYaml(text)                  -> plain objects, arrays and scalars
+//   parseDotenv(text)                -> { NAME: 'value' }, from NAME=value and NAME='value' lines, read as Compose reads them
+//   interpolate(value, env)          -> the value with ${NAME:-default} resolved from `env`; a value without "$" is itself
 //
 // The readers at the end (readDockerfile, readDockerignore, readCompose) read the real files of a checkout and fail when a
 // parser read nothing: every deploy test goes through them, so "no FROM, COPY and CMD found" can never pass as "all fine".
@@ -390,6 +392,48 @@ export function parseYaml(text) {
   const result = parseBlock(rows[0].indent);
   if (pos < rows.length) throw new DeployParseError('unexpected content after the data', rows[pos].line);
   return result;
+}
+
+// --- deploy/.env and Compose's interpolation ----------------------------------------------------------------------------
+// Only what a .env of this project needs. Compose ends an unquoted value at some "#" and expands "$" in it, and reads
+// double quotes and `export` by rules of their own, so all of those are refused here instead of guessed at.
+
+const DOTENV_LINE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+const INTERPOLATION = /^\$\{([A-Za-z_][A-Za-z0-9_]*):-([^${}]*)\}$/;
+
+export function parseDotenv(text) {
+  if (typeof text !== 'string') throw new DeployParseError('the .env text is not a string');
+  const out = {};
+  text.replace(/^\uFEFF/, '').split(/\r?\n/).forEach((raw, i) => {
+    const lineNo = i + 1;
+    const line = raw.trim();
+    if (line === '' || line.startsWith('#')) return;
+    const m = DOTENV_LINE.exec(line);
+    if (!m) throw new DeployParseError('not a NAME=value line', lineNo);
+    const [, name, rest] = m;
+    let value = rest;
+    if (rest.startsWith("'")) {
+      if (rest.length < 2 || rest.indexOf("'", 1) !== rest.length - 1 || rest.includes('\\')) {
+        throw new DeployParseError(`${name}: a single-quoted value this parser does not know`, lineNo);
+      }
+      value = rest.slice(1, -1);
+    } else if (/^\s|[#$]/.test(rest)) {
+      throw new DeployParseError(`${name}: an unquoted value that starts with a space, or holds "#" or "$"`, lineNo);
+    }
+    if (value.includes('"')) throw new DeployParseError(`${name}: a double quote`, lineNo);
+    setKey(out, name, value, lineNo);
+  });
+  return out;
+}
+
+/** `value` as Compose would give it to the container, for `${NAME:-default}` (unset or empty gives the default) only. */
+export function interpolate(value, env) {
+  if (typeof value !== 'string') throw new DeployParseError('the value to interpolate is not a string');
+  if (!value.includes('$')) return value;
+  const m = INTERPOLATION.exec(value);
+  if (!m) throw new DeployParseError(`only \${NAME:-default} is read: ${JSON.stringify(value.slice(0, 60))}`);
+  const set = Object.hasOwn(env, m[1]) ? env[m[1]] : '';
+  return set === '' ? m[2] : set;
 }
 
 // --- the real files -----------------------------------------------------------------------------------------------------

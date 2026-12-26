@@ -5,13 +5,16 @@
 //     the deploy/ and tools/ paths of the commands), and every -v host path is absolute or starts with "$PWD" (a relative one
 //     would be resolved from deploy/ and Docker would create an empty folder there);
 //   - every check-host and check-container command parses with the tool's exported parseArgs;
-//   - the phrases the owner relies on are there, and the rollback section holds its own.
+//   - the phrases the owner relies on are there, and the rollback section holds its own;
+//   - (v1.8.3) "Reminders (v1.8)" against the server: the settings, their defaults, the key command, every log line.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { parseArgs as parseCheckContainer } from '../../tools/check-container.mjs';
+import { DEFAULT_SERVER } from '../../server/lib/ntfy.mjs';
+import { parseBudgets } from '../../server/lib/scheduler.mjs';
+import { checkReminders, parseArgs as parseCheckContainer } from '../../tools/check-container.mjs';
 import { parseArgs as parseCheckHost } from '../../tools/check-host.mjs';
 import { REPO_ROOT } from '../helpers/paths.js';
 
@@ -105,6 +108,8 @@ describe('the README\'s commands', () => {
       // paths named relative to the repo root: -f deploy/docker-compose.mp.yml, cp deploy/.env.example ...
       const cp = tokens[0] === 'cp' ? tokens.slice(1, -1) : null;
       for (const t of cp ?? tokens) {
+        // deploy/.env is the owner's own copy: git ignores it (deploy-compose.test.js), so it is never in the repository.
+        if (t === 'deploy/.env') continue;
         if (/^(deploy|tools|server)\/[\w./-]+$/.test(t) && !(t.startsWith('-') || mounts.has(t))) {
           assert.ok(exists(t), `${t} exists (${line})`);
           checked.add(t);
@@ -286,5 +291,131 @@ describe('the README\'s phrases', () => {
 
   test('Purge Everything is also at the cutover, as a separate step', () => {
     assert.ok(section('The cutover').includes('Purge Everything'));
+  });
+});
+
+// v1.8.3 (brief item 3): the reminders runbook, checked against the server files it describes.
+const SETTINGS = ['MP_KEYS', 'CLIENT_IP_HEADER', 'TRUSTED_PROXY_CIDRS', 'NTFY_SERVER', 'NTFY_TOKEN', 'NTFY_DAILY_BUDGET', 'KEY_DAILY_BUDGET', 'DEVICE_DAILY_BUDGET', 'PUBLIC_URL'];
+const flatten = (md) => md.replace(/\s+/g, ' ');
+
+/** The log lines a server file prints, as their text after "mp-server: " with each ${...} as "<>". Comment lines don't count. */
+function linesPrinted(rel, only = () => true) {
+  const code = fs
+    .readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8')
+    .split('\n')
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n');
+  return [...code.matchAll(/[`'"]mp-server: ((?:\$\{[^}]*\}|[^`'"])*)/g)]
+    .map((m) => m[1].replace(/\\n$/, '').replace(/\$\{[^}]*\}/g, '<>'))
+    .filter(only);
+}
+
+describe('the README\'s "Reminders (v1.8)"', () => {
+  const reminders = section('Reminders \\(v1\\.8\\)');
+  const flat = flatten(reminders);
+
+  test('it stands between "The service worker" and "Rollback"', () => {
+    const headings = [...README.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+    const at = headings.indexOf('Reminders (v1.8)');
+    assert.ok(at > 0, 'there is a Reminders heading');
+    assert.equal(headings[at - 1], 'The service worker (v1.7.1)');
+    assert.equal(headings[at + 1], 'Rollback');
+  });
+
+  test('it names the nine settings and the phrases the owner relies on', () => {
+    for (const name of SETTINGS) assert.ok(reminders.includes(`\`${name}`), `it names ${name}`);
+    for (const phrase of ['--pull never', '--log-driver none', 'chmod 600 deploy/.env', 'reminders on', 'reminders.json is valid', '00:00 UTC']) {
+      assert.ok(flat.includes(phrase), `it says: ${phrase}`);
+    }
+  });
+
+  test('the settings table gives the server\'s own defaults and the compose file\'s header', () => {
+    const rows = new Map(reminders.split('\n').filter((l) => /^\| `[A-Z_]+` \|/.test(l)).map((l) => {
+      const cells = l.split('|').map((c) => c.trim());
+      return [cells[1].replace(/`/g, ''), cells[3]];
+    }));
+    assert.deepEqual([...rows.keys()].sort(), [...SETTINGS].sort(), 'one row for each of the nine');
+    const { budgets } = parseBudgets({}, new Map());
+    assert.equal(rows.get('NTFY_DAILY_BUDGET'), String(budgets.total));
+    assert.equal(rows.get('KEY_DAILY_BUDGET'), String(budgets.key));
+    assert.equal(rows.get('DEVICE_DAILY_BUDGET'), String(budgets.device));
+    assert.equal(rows.get('NTFY_SERVER'), `\`${DEFAULT_SERVER}\``);
+    const compose = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'docker-compose.mp.yml'), 'utf8');
+    const header = /CLIENT_IP_HEADER: \$\{CLIENT_IP_HEADER:-([\w-]+)\}/.exec(compose)?.[1];
+    assert.ok(rows.get('CLIENT_IP_HEADER').startsWith(`\`${header}\``), `the header's default is ${header}`);
+  });
+
+  test('the key is made by the image built here, with no log: build first, then that one command', () => {
+    const build = commands.indexOf('docker compose -f deploy/docker-compose.mp.yml build mp');
+    const make = commands.indexOf('docker run --rm --pull never --network none --log-driver none mp:local node server/mp-server.mjs --new-key owner');
+    assert.ok(build !== -1 && make > build, `build ${build}, make ${make}`);
+    assert.equal(commands.filter((c) => c.includes('--new-key')).length, 1, 'no other command makes a key');
+  });
+
+  test('a leaked topic needs a new topic, and the Rollback section says that the old schedules resume', () => {
+    assert.match(flat, /A topic, `reminders\.json` or a backup of it: a new access key alone changes nothing.*Give every device in the file a new topic/);
+    assert.match(flatten(section('Rollback')), /Deploying forward again resumes the old schedules.*move the file to a private folder or delete it before deploying forward/);
+  });
+
+  test('a restore brings an old topic back, and the backups made before a topic change go', () => {
+    assert.match(flat, /restoring one would send to the old topic again/);
+    assert.match(flat, /It also brings back each device's old topic: if a topic was changed since because it leaked, give that device a new topic again right after the restore/);
+  });
+
+  test('check-container\'s two ok details and check-host\'s line are quoted as the tools print them', async () => {
+    const enoent = { lstatSync: () => { throw Object.assign(new Error('none'), { code: 'ENOENT' }); } };
+    const absent = await checkReminders({ data: '/data', app: '/app', fsx: enoent });
+    assert.ok(flat.includes(`\`${absent.detail.split(':')[0]}\``), `it quotes: ${absent.detail}`);
+    assert.ok(flat.includes('`ok reminders reminders.json is valid, mode 0600`'));
+    assert.ok(flat.includes('`ok, reminders on`') && flat.includes('`ok, reminders off` passes too'));
+  });
+
+  const PRINTED = [
+    ['server/routes/reminders.mjs', 1],
+    ['server/lib/addr.mjs', 1],
+    ['server/lib/scheduler.mjs', 3],
+    ['server/lib/modules.mjs', 1],
+    ['server/lib/create-server.mjs', 1, (l) => l.includes('reminders')],
+    ['server/lib/lifecycle.mjs', 1, (l) => l.includes('module close failed')],
+  ];
+  const holes = (text) => text.replace(/<[^<>\n]+>/g, '<>');
+
+  test('every line of the log table is one that those files print', () => {
+    const table = section('Reminders \\(v1\\.8\\)').split('### What the log says')[1] ?? '';
+    const rows = table.split('\n').filter((l) => l.startsWith('| `')).map((l) => holes(l.split('`')[1]));
+    assert.ok(rows.length >= 8, `the table has ${rows.length} lines`);
+    const printed = PRINTED.flatMap(([file, , only]) => linesPrinted(file, only));
+    for (const row of rows) assert.ok(printed.includes(row), `no server file prints: ${row}`);
+  });
+
+  test('every log line the reminder files print is in the README, word for word', () => {
+    const said = holes(README);
+    for (const [file, least, only] of PRINTED) {
+      const lines = linesPrinted(file, only);
+      assert.ok(lines.length >= least, `${file}: ${lines.length} lines found, at least ${least} expected`);
+      for (const line of lines) assert.ok(said.includes(`\`${line}\``), `the README lacks ${file}'s line: ${line}`);
+    }
+  });
+
+  test('"compose restart" appears only with its "not", and no network is written out', () => {
+    const all = flatten(README);
+    const uses = [...all.matchAll(/compose restart/g)];
+    assert.ok(uses.length >= 1, 'it is named');
+    for (const { index } of uses) assert.match(all.slice(Math.max(0, index - 16), index), /[Nn]ot `?docker $/, all.slice(index - 40, index + 20));
+    assert.ok(!/\b\d{1,3}(\.\d{1,3}){3}\/\d{1,2}\b/.test(README), 'no IPv4 network');
+  });
+
+  test('the rest of the README follows: Setup\'s chmod, check-container\'s paragraph, Redeploying, Cloudflare and Troubleshooting', () => {
+    assert.ok(commands.filter((c) => c === 'chmod 600 deploy/.env').length >= 2, 'in Setup and in the reminder steps');
+    assert.ok(flatten(section('Setup')).includes('chmod 600 deploy/.env'));
+    assert.ok(!flatten(README).includes('nothing uses before v1.8'));
+    assert.match(flatten(section('The pre-checks \\(before the cutover\\)')), /Its `reminders` check.*`no reminders\.json yet`.*read for `is valid`.*`check-host`'s `health` does/);
+    assert.match(flatten(section('Redeploying')), /With reminders on, `mp-server: stopped` also says that the last changes are in `reminders\.json`; with `module close failed`/);
+    assert.match(flatten(section('Cloudflare settings for this hostname')), /removes visitor addresses from requests off for this hostname.*`CF-Connecting-IP`/);
+    const trouble = section('Troubleshooting');
+    for (const row of ["| `check-container` fails `reminders` |", "| `check-container`'s `reminders` says `no reminders.json yet` after an unlock |"]) {
+      assert.ok(trouble.includes(row), row);
+    }
+    assert.match(trouble, /\| `reminders: misconfigured` in .*"Reminders \(v1\.8\)"/);
   });
 });

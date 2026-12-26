@@ -12,7 +12,8 @@ import vm from 'node:vm';
 import { describe, test } from 'node:test';
 import { promisify } from 'node:util';
 import { DEADLINE_MS } from '../../server/lib/lifecycle.mjs';
-import { parseEnv, readCompose, readDockerfile } from '../helpers/deploy-parse.js';
+import { parseDotenv, parseEnv, readCompose, readDockerfile } from '../helpers/deploy-parse.js';
+import { childEnv } from '../helpers/mpserver.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
 // Item 3's set, in the owner's key order.
@@ -35,14 +36,31 @@ function strings(value, trail = []) {
   return [];
 }
 
+// The reminder settings (v1.8.3): each is interpolated in the compose file and shown, commented out, in .env.example.
+const SETTINGS = [
+  'MP_KEYS', 'CLIENT_IP_HEADER', 'TRUSTED_PROXY_CIDRS', 'NTFY_SERVER', 'NTFY_TOKEN', 'NTFY_DAILY_BUDGET', 'KEY_DAILY_BUDGET',
+  'DEVICE_DAILY_BUDGET', 'PUBLIC_URL',
+];
+// The names of the compose file's environment that the reminder server does not read.
+const NOT_REMINDERS = ['HOST', 'PORT', 'CSP_MODE'];
+
+/** The names the reminder server reads from its environment: `env.NAME` in its files, and the scheduler's three budgets. */
+function namesTheServerReads() {
+  const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+  const names = new Set();
+  for (const rel of ['server/routes/reminders.mjs', 'server/lib/addr.mjs', 'server/lib/ntfy.mjs', 'server/lib/scheduler.mjs']) {
+    for (const m of read(rel).matchAll(/\benv(?:\??\.|\[['"])([A-Z][A-Z0-9_]*)/g)) names.add(m[1]);
+  }
+  // scheduler.mjs reads its budgets as env[setting], from its table of [name, setting, default].
+  const budgets = [...read('server/lib/scheduler.mjs').matchAll(/^\s*\['[a-z]+', '([A-Z][A-Z0-9_]*)', \d+\],$/gm)];
+  assert.ok(budgets.length >= 3, 'the scan read no budget table in scheduler.mjs');
+  for (const m of budgets) names.add(m[1]);
+  return [...names].sort();
+}
+
 function envFile() {
   const text = fs.readFileSync(path.join(REPO_ROOT, 'deploy', '.env.example'), 'utf8');
-  const assigned = {};
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
-    if (m) assigned[m[1]] = m[2].trim();
-  }
-  return { text, assigned };
+  return { text, assigned: parseDotenv(text) };
 }
 
 const dockerfilePort = () => {
@@ -175,13 +193,42 @@ describe('the published port: loopback only', () => {
 });
 
 describe('the environment, the shutdown and the healthcheck', () => {
-  test('HOST and PORT are literals (never ${...}), PORT is the Dockerfile\'s, and CSP_MODE is the only interpolated server setting', () => {
+  test('the environment is exactly the thirteen names: HOST, PORT, DATA_DIR, CSP_MODE and the nine reminder settings', () => {
+    assert.deepEqual(Object.keys(service().environment).sort(), ['CSP_MODE', 'DATA_DIR', 'HOST', 'PORT', ...SETTINGS].sort());
+  });
+
+  test('HOST, PORT and DATA_DIR are literals (never ${...}), and PORT is the Dockerfile\'s', () => {
     const env = service().environment;
-    assert.deepEqual(Object.keys(env).sort(), ['CSP_MODE', 'DATA_DIR', 'HOST', 'PORT']);
     assert.strictEqual(env.HOST, '0.0.0.0');
     assert.equal(String(env.PORT), dockerfilePort());
-    assert.equal(env.CSP_MODE, '${CSP_MODE:-}');
-    for (const [k, v] of Object.entries(env)) if (k !== 'CSP_MODE') assert.ok(!String(v).includes('$'), `${k} is interpolated: ${v}`);
+    for (const k of ['HOST', 'PORT', 'DATA_DIR']) assert.ok(!String(env[k]).includes('$'), `${k} is interpolated: ${env[k]}`);
+  });
+
+  test('every other value is exactly ${NAME:-} of its own name, and only CLIENT_IP_HEADER has a default', () => {
+    const env = service().environment;
+    for (const name of ['CSP_MODE', ...SETTINGS]) {
+      const fallback = name === 'CLIENT_IP_HEADER' ? 'cf-connecting-ip' : '';
+      assert.equal(env[name], `\${${name}:-${fallback}}`, name);
+    }
+  });
+
+  test('the names the reminder server reads are the compose file\'s, and childEnv strips every name of the compose file from a test server', () => {
+    const names = Object.keys(service().environment);
+    assert.deepEqual(namesTheServerReads(), names.filter((n) => !NOT_REMINDERS.includes(n)).sort());
+
+    const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    let kept;
+    try {
+      for (const n of names) process.env[n] = 'from-the-shell';
+      const env = childEnv();
+      kept = names.filter((n) => n in env);
+    } finally {
+      for (const [n, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[n];
+        else process.env[n] = v;
+      }
+    }
+    assert.deepEqual(kept, [], 'childEnv lets these through from the shell');
   });
 
   test("stop_grace_period exceeds v1.1.5's DEADLINE_MS by at least one second", () => {
@@ -214,13 +261,35 @@ describe('deploy/.env.example and .gitignore', () => {
     for (const v of vars) assert.ok(new RegExp(`\\b${v}\\b`).test(text), `${v} is not in deploy/.env.example`);
   });
 
-  test('.env.example assigns no HOST, PORT or CSP_MODE, assigns MP_DATA_DIR as an absolute path, and assigns nothing the compose file does not read', () => {
+  test('.env.example assigns MP_DATA_DIR only, as an absolute path, so a copied example is a deploy with reminders off', () => {
     const { assigned } = envFile();
-    for (const k of ['HOST', 'PORT', 'CSP_MODE']) assert.ok(!(k in assigned), `${k} is assigned in .env.example`);
-    assert.ok(path.posix.isAbsolute(assigned.MP_DATA_DIR ?? ''), `MP_DATA_DIR is ${assigned.MP_DATA_DIR}`);
-    const read = new Set();
-    for (const [, value] of strings(readCompose().doc)) for (const m of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)/g)) read.add(m[1]);
-    for (const k of Object.keys(assigned)) assert.ok(read.has(k), `${k} is assigned in .env.example but nothing reads it`);
+    assert.deepEqual(Object.keys(assigned), ['MP_DATA_DIR']);
+    assert.ok(path.posix.isAbsolute(assigned.MP_DATA_DIR), `MP_DATA_DIR is ${assigned.MP_DATA_DIR}`);
+  });
+
+  test('.env.example shows each of the nine settings in one commented line, and every placeholder has a space in it', () => {
+    const lines = envFile().text.split('\n');
+    const commented = lines.filter((l) => /^# [A-Z][A-Z0-9_]*=/.test(l));
+    assert.deepEqual(commented.map((l) => l.slice(2, l.indexOf('='))).sort(), ['CSP_MODE', ...SETTINGS].sort());
+    assert.ok(commented.includes('# CLIENT_IP_HEADER=cf-connecting-ip'), 'CLIENT_IP_HEADER does not show its value');
+    for (const name of SETTINGS.filter((n) => n !== 'CLIENT_IP_HEADER')) {
+      const line = commented.find((l) => l.startsWith(`# ${name}=`));
+      const placeholders = line.match(/<[^<>]*>/g) ?? [];
+      assert.ok(placeholders.length >= 1, `${name} has no <...> placeholder`);
+      // The space is what makes the server refuse a placeholder that was left in place.
+      for (const p of placeholders) assert.ok(p.includes(' '), `${name}: the placeholder ${p} has no space`);
+    }
+  });
+
+  test('the comment above NTFY_TOKEN says where the token goes: it names NTFY_SERVER and warns of http:', () => {
+    const lines = envFile().text.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('# NTFY_TOKEN='));
+    assert.ok(at > 0, 'no NTFY_TOKEN line');
+    let from = at;
+    while (from > 0 && lines[from - 1].startsWith('#') && !/^# [A-Z][A-Z0-9_]*=/.test(lines[from - 1])) from -= 1;
+    const comment = lines.slice(from, at).join('\n');
+    assert.match(comment, /\bNTFY_SERVER\b/);
+    assert.match(comment, /\bhttp:/);
   });
 
   test('.env.example shows the emergency switch commented out, with the fixed HOST and PORT noted', () => {
@@ -230,18 +299,46 @@ describe('deploy/.env.example and .gitignore', () => {
     assert.match(text, /check-host/);
   });
 
+  const ignored = async (file) => {
+    try {
+      await promisify(execFile)('git', ['-C', REPO_ROOT, 'check-ignore', '-q', '--no-index', '--', file], { env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
+      return true;
+    } catch (err) {
+      if (err.code === 1) return false;
+      return assert.fail(`git check-ignore could not run (${err.code ?? err.name}); this test needs git and a repository this user owns`);
+    }
+  };
+
   test('git ignores deploy/.env and deploy/data/x, and not deploy/.env.example', async () => {
-    const ignored = async (file) => {
-      try {
-        await promisify(execFile)('git', ['-C', REPO_ROOT, 'check-ignore', '-q', '--no-index', '--', file], { env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
-        return true;
-      } catch (err) {
-        if (err.code === 1) return false;
-        return assert.fail(`git check-ignore could not run (${err.code ?? err.name}); this test needs git and a repository this user owns`);
-      }
-    };
     assert.equal(await ignored('deploy/.env'), true, 'deploy/.env must be ignored');
     assert.equal(await ignored('deploy/data/x'), true, 'deploy/data/ must be ignored');
     assert.equal(await ignored('deploy/.env.example'), false, 'deploy/.env.example must be tracked');
+  });
+
+  test('git ignores reminders.json, its temporary file and a dated copy, and not the source file of that name', async () => {
+    for (const file of ['reminders.json', 'reminders.json.tmp', 'reminders-2026-01-01.json', 'deploy/reminders.json']) {
+      assert.equal(await ignored(file), true, `${file} must be ignored`);
+    }
+    assert.equal(await ignored('src/core/reminders.js'), false, 'src/core/reminders.js must be tracked');
+  });
+
+  // Keys, key hashes and tokens are 43 base64url characters or 64 hex digits. The files git ignores (.env, data/) are the
+  // owner's own and are not read. A failure names the place, never the text.
+  test('no file of deploy/ holds 64 hex digits or 43 or more base64url characters in a row', () => {
+    const folder = path.join(REPO_ROOT, 'deploy');
+    const own = (name) => name === 'data' || name === '.env' || (name.startsWith('.env.') && name !== '.env.example');
+    const files = fs.readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => path.join(e.parentPath, e.name))
+      .filter((file) => !path.relative(folder, file).split(path.sep).some(own));
+    const names = files.map((file) => path.relative(folder, file));
+    for (const name of ['.env.example', 'Dockerfile', 'README.md', 'docker-compose.mp.yml']) assert.ok(names.includes(name), `${name} was not read`);
+    const found = [];
+    for (const file of files) {
+      fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+        if (/[0-9a-fA-F]{64}|[A-Za-z0-9_-]{43}/.test(line)) found.push(`${path.relative(folder, file)}:${i + 1}`);
+      });
+    }
+    assert.deepEqual(found, []);
   });
 });
