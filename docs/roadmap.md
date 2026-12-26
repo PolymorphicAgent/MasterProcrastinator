@@ -3036,7 +3036,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - spoofed forwarding headers from an untrusted peer, and the warning count;
     - the body caps (the 4 KB one; the 256 KB cap's test is v1.8.1's, with the schedule route).
 - [ ] **v1.8.1 — Reminder schedules and the ntfy scheduler** ★
-  - **Status (2026-12-26 05:10 UTC):** built (294 reminder tests; `npm test` green but 3 load failures that pass alone); in review.
+  - **Status (2026-12-26 05:28 UTC):** reviewed (6 minor findings, all test gaps; no fix loop); in Finalize.
   - **Schedules.**
     - `PUT /api/reminders/schedule {reminders: [{rid, fireAt, title?}]}` replaces the calling device's schedule.
     - `rid` matches `^[A-Za-z0-9_-]{1,40}$` and is unique. `fireAt` lies within 400 days. Titles are at most 120
