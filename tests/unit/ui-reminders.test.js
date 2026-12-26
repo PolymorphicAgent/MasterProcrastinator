@@ -524,6 +524,18 @@ describe('buildNotifications: pause and resume', () => {
     assert.equal(t.status(), '');
   });
 
+  test('the status asked after a press may fail too (offline, the server down): the press\'s sentence stays', async () => {
+    mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+    const t = setup(on());
+    await settle();
+    mock.timers.tick(1);
+    t.reminders.answers.pause = () => { t.reminders.set({ mode: 'paused', waiting: true, cause: 'offline' }); return { status: 'failed', cause: 'offline' }; };
+    t.reminders.answers.status = { status: 'failed', cause: 'offline' };
+    await t.press(t.button('Pause'));
+    assert.equal(t.reminders.named('status').length, 2, 'asked at the opening and after the press');
+    assert.equal(t.status(), W.pauseOffline);
+  });
+
   test('a flag that can\'t be written: nothing changed, and the storage sentence stays', async () => {
     const t = setup(on());
     t.reminders.answers.pause = { status: 'failed', cause: 'storage' };

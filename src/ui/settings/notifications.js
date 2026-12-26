@@ -364,8 +364,9 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
         said = result;
         draw();
       } else {
+        // `status` follows a press too (offline, or the server down, it fails there): what the press said stays
         const text = failureText(result, 'list');
-        if (text !== '') say(text);
+        if (text !== '' && line.textContent === '') say(text);
       }
     }, throwLater);
   }
