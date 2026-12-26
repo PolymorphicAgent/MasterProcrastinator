@@ -299,18 +299,46 @@ describe('deploy/.env.example and .gitignore', () => {
     assert.match(text, /check-host/);
   });
 
+  const ignored = async (file) => {
+    try {
+      await promisify(execFile)('git', ['-C', REPO_ROOT, 'check-ignore', '-q', '--no-index', '--', file], { env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
+      return true;
+    } catch (err) {
+      if (err.code === 1) return false;
+      return assert.fail(`git check-ignore could not run (${err.code ?? err.name}); this test needs git and a repository this user owns`);
+    }
+  };
+
   test('git ignores deploy/.env and deploy/data/x, and not deploy/.env.example', async () => {
-    const ignored = async (file) => {
-      try {
-        await promisify(execFile)('git', ['-C', REPO_ROOT, 'check-ignore', '-q', '--no-index', '--', file], { env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
-        return true;
-      } catch (err) {
-        if (err.code === 1) return false;
-        return assert.fail(`git check-ignore could not run (${err.code ?? err.name}); this test needs git and a repository this user owns`);
-      }
-    };
     assert.equal(await ignored('deploy/.env'), true, 'deploy/.env must be ignored');
     assert.equal(await ignored('deploy/data/x'), true, 'deploy/data/ must be ignored');
     assert.equal(await ignored('deploy/.env.example'), false, 'deploy/.env.example must be tracked');
+  });
+
+  test('git ignores reminders.json, its temporary file and a dated copy, and not the source file of that name', async () => {
+    for (const file of ['reminders.json', 'reminders.json.tmp', 'reminders-2026-01-01.json', 'deploy/reminders.json']) {
+      assert.equal(await ignored(file), true, `${file} must be ignored`);
+    }
+    assert.equal(await ignored('src/core/reminders.js'), false, 'src/core/reminders.js must be tracked');
+  });
+
+  // Keys, key hashes and tokens are 43 base64url characters or 64 hex digits. The files git ignores (.env, data/) are the
+  // owner's own and are not read. A failure names the place, never the text.
+  test('no file of deploy/ holds 64 hex digits or 43 or more base64url characters in a row', () => {
+    const folder = path.join(REPO_ROOT, 'deploy');
+    const own = (name) => name === 'data' || name === '.env' || (name.startsWith('.env.') && name !== '.env.example');
+    const files = fs.readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => path.join(e.parentPath, e.name))
+      .filter((file) => !path.relative(folder, file).split(path.sep).some(own));
+    const names = files.map((file) => path.relative(folder, file));
+    for (const name of ['.env.example', 'Dockerfile', 'README.md', 'docker-compose.mp.yml']) assert.ok(names.includes(name), `${name} was not read`);
+    const found = [];
+    for (const file of files) {
+      fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+        if (/[0-9a-fA-F]{64}|[A-Za-z0-9_-]{43}/.test(line)) found.push(`${path.relative(folder, file)}:${i + 1}`);
+      });
+    }
+    assert.deepEqual(found, []);
   });
 });
