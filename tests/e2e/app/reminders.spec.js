@@ -521,6 +521,9 @@ test('RM8. a list that can\'t be read, and one the old-tab question is open for:
     await run(page, PERIOD_MS);
     expect(server.calls).toEqual([]);
     expect(await remindersState(page)).toMatchObject({ mode: 'on', waiting: true });
+    const { panel } = await openTab(page);
+    await expect(panel.getByText(W.unreadable, { exact: true })).toBeVisible();
+    await expect(panel.getByText(W.waiting, { exact: true }), 'the reason replaces the general line').toHaveCount(0);
   });
   await test.step('an open question: no request until it is answered, then the kept list', async () => {
     await seedReminders(page, { mode: 'on', list: LIST() });
@@ -532,6 +535,8 @@ test('RM8. a list that can\'t be read, and one the old-tab question is open for:
     await edit(page, 'Alpha, changed');
     await run(page, 3000);
     await expect.poll(() => server.count('schedule')).toBe(2);
+    const { panel } = await openTab(page); // open under the question: it says why nothing goes
+    await expect(panel.getByText(W.unreadable, { exact: true })).toHaveCount(0);
     await setFake(page, { putFail: 'backups' });
     const old = await context.newPage();
     await old.route(`**${SEED_URL}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>old</title>' }));
@@ -547,13 +552,86 @@ test('RM8. a list that can\'t be read, and one the old-tab question is open for:
     await run(page, PERIOD_MS + 60_000); // the waits for the locks end on this clock too, so the cause may change; what counts is that nothing goes
     expect((await remindersState(page)).waiting).toBe(true);
     expect(server.count('schedule')).toBe(2);
+    await expect(panel.getByText(W.unreadable, { exact: true })).toBeVisible();
     await question.getByRole('button', { name: "Keep the other tab's list", exact: true }).click();
     await expect(question).toBeHidden();
     await run(page, 3000);
     await expect.poll(() => server.count('schedule')).toBe(3);
     expect(server.reminders).toHaveLength(1);
     await expect.poll(async () => (await remindersState(page)).waiting).toBe(false);
+    await expect(panel.getByText(W.unreadable, { exact: true })).toHaveCount(0);
   });
+  expect(server.problems).toEqual([]);
+});
+
+test('RM9. each refusal of a send or a press has its sentence; a 409 or a 413 waits for the next change, a 429 for its Retry-After', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await seedReminders(page, { mode: 'on', list: LIST() });
+  await openReady(page);
+  await expect.poll(() => server.count('schedule')).toBe(1);
+  const { dialog, panel } = await openTab(page);
+  const warnings = panel.locator('.notify-lines.notify-warn li');
+  const sent = async (n) => {
+    await expect.poll(() => server.count('schedule')).toBe(n);
+    await expect.poll(async () => (await remindersState(page)).running).toBe(false);
+  };
+  await expect(warnings).toHaveCount(0);
+
+  await test.step('409 and 413: said, not retried on a timer, gone with the next change\'s send', async () => {
+    let n = 1;
+    for (const [status, words] of [[409, W.full], [413, W.large]]) {
+      server.answer('schedule', { status, body: { error: 'refused' } }, { times: 1 });
+      await edit(page, `${status}, the first change`);
+      await run(page, 2500);
+      await sent(n += 1);
+      await expect(warnings).toHaveText([words]);
+      await run(page, 200_000); // past a retry's 30 s and 2 min, and short of the 20-minute tick, which would send what waits
+      expect(server.count('schedule'), `${status}: no retry`).toBe(n);
+      await edit(page, `${status}, the next change`);
+      await run(page, 2500);
+      await sent(n += 1);
+      await expect(warnings).toHaveCount(0);
+    }
+    expect(n).toBe(5);
+  });
+
+  await test.step('429: again after Retry-After, not before', async () => {
+    await run(page, 700_000);
+    server.answer('schedule', tooMany(120), { times: 1 });
+    await edit(page, '429');
+    await run(page, 2500);
+    await sent(6);
+    await expect(warnings).toHaveText([W.waiting]);
+    await run(page, 110_000);
+    expect(server.count('schedule'), 'before the 120 s').toBe(6);
+    await run(page, 12_000);
+    await sent(7);
+    await expect(warnings).toHaveCount(0);
+  });
+
+  await test.step('404: the server doesn\'t send reminders; a press says the same, or how long to wait', async () => {
+    await run(page, 700_000);
+    server.answer('schedule', OFF, { times: 1 });
+    await edit(page, '404');
+    await run(page, 2500);
+    await sent(8);
+    await expect(warnings).toHaveText([W.off]);
+    const line = panel.locator('.notify-status');
+    const save = panel.getByRole('button', { name: W.saveTopic, exact: true });
+    server.answer('topic', tooMany(120), { times: 1 });
+    await save.click();
+    await expect(line).toHaveText(W.tries('2 minutes'));
+    server.answer('topic', OFF, { times: 1 });
+    await save.click();
+    await expect(line).toHaveText(W.off);
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    server.answer('status', OFF);
+    server.answer('devices', OFF);
+    const again = await openTab(page);
+    await expect(again.panel.locator('.notify-status')).toHaveText(W.off);
+  });
+  expect((await remindersStored(page)).device.token, 'no refusal forgets the device').toBe(TOKEN);
   expect(server.problems).toEqual([]);
 });
 
