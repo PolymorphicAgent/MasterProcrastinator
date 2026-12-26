@@ -37,7 +37,7 @@ node server/mp-server.mjs --dev --port 8080     # or: npm run serve
   script) whose one link opens the new version (`/?v2`), so a broken `/v1/` never strands a browser that chose classic.
 - `/sw.js` is a route: the root's `sw.js` (the app's service worker, v1.7.1) if present, else the built-in tombstone that retires installed service workers (a rollback target without `sw.js`).
   Where the worker is installed, a refresh after an edit shows the old code: press Reload, or tick "Bypass for network".
-- `GET /api/health` answers `{"ok":true,"reminders":"off|on|misconfigured"}`; the optional `server/routes/reminders.mjs` arrives in v1.8.
+- `GET /api/health` answers `{"ok":true,"reminders":"off|on|misconfigured"}`; the optional `server/routes/reminders.mjs` (v1.8.0) is dormant without `MP_KEYS`.
 
 Detail: docs/codebase.md, Running it.
 
@@ -90,6 +90,7 @@ The new app (ES modules, no DOM in `src/core/`):
 Server, tools and tests:
 
 - `server/mp-server.mjs`, `server/lib/`: the static server and its libraries (`v1page.mjs`: the `/v1/` page; `swblock.mjs`: the format of `sw.js`'s block; `live.mjs`: `--dev`'s live stamped files).
+- `server/routes/reminders.mjs`, `server/lib/{keys,devices,limiter,addr}.mjs` (v1.8.0): the reminder server's routes, keys, devices, limits and client address.
 - `tools/`: `look.mjs` (the look check), `check-host.mjs`, `check-container.mjs`, `doctor.mjs`, `stamp.mjs` (Finalize only).
 - `deploy/`, `.dockerignore`: the production image and compose files. `package.json`, `playwright.config.js`: dev tooling only.
 - `tests/`: `unit/`, `server/`, `e2e/` (classic, core, app, infra, sw, helpers), `helpers/` (its README is the guide), `harness/`, `fixtures/`.
@@ -197,6 +198,7 @@ The new app:
 - **Stored files (v1.7.3):** `cleanup.js` is the one writer of `mp.cleanupCandidates` and the one user of `listFileIds`; the press queues, only the processor deletes; both phases refuse while any holder can't be read; a new holder of file ids joins `refs.js`' `HOLDERS` and `cleanup.js`' held set; no text tells the user to delete a backup. Spec: `tests/e2e/app/data-cleanup`.
 - **WebGL in app specs:** every spec of `tests/e2e/app/` except `particles`, `settings`, `no-movement` and `matrix` has a file-level `noWebGL(context)` `beforeEach` (`app-webgl.test.js` fails otherwise).
 - Static imports in `src/` point at allowlisted, existing, same-case files. `index.html` and `src/` carry no `?v=`. `src/version.js` and `version.json` are written only by `tools/stamp.mjs`, run only by Finalize, never by hand.
+- **Reminder server (v1.8.0):** dormant without `MP_KEYS`; a bad setting is `misconfigured` with one log line naming the entry's number, never its text; keys and tokens are stored as SHA-256 only, and no secret, id or address is logged; the handler calls `who` once, first; tries are counted before the body is read; every unlock failure is the same 403; a body route needs `application/json`; `childEnv` keeps the shell's reminder settings from every test server. Tests: `tests/server/reminders-*`.
 
 Detail: docs/codebase.md, Conventions.
 

@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-25 12:38, UTC** (v1.7.3's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-26 03:10, UTC** (v1.8.0's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -101,13 +101,23 @@ this file at the next Finalize.
 - **v1.7.1 (Service worker, ★) is merged (346e8a0):** after one visit the app opens without a connection, from one whole, checked build; a new build is downloaded in the background and taken at **Reload** by every open tab, each when it is safe (after its saves, imports, restores and exports, and after an open dialog closes), and a refresh no longer brings it. `sw.js`'s precache block is written by the stamp; a failed or partial download leaves the old build serving. Ways out: `--kill-sw`, and a rollback to a version without `sw.js` (the built-in tombstone moves browsers by itself and, until v1.7.2, navigates a visible tab after 10 s even over a dialog). **It stores nothing new** (no key, field or migration; nothing under `v1/` or `vendor/`). New `sw.js`, `src/net/worker.js`, `server/lib/swblock.mjs`, `server/lib/live.mjs` (`--dev` serves the stamped files live), `npm run test:sw-prod` (Finalize, after `check:stamp`), `check-host`'s `precache` and `edge-cache`. The review's ten minor findings were fixed in Finalize, with no fix loop. Tests: unit 6713, server 538, e2e 4889 passed, 334 skipped and 5 load failures that pass alone in Integrate's full run (no full e2e run after Finalize's changes; `tests/e2e/sw/` run again), the matrix 1140 PNGs (38 scenes, unchanged). Committed stamp `1.7.1`. Told, not asked (the row in `docs/decisions.md`); what only real devices and the live edge show is `docs/progress/v1.7.1.md`, Untestable, and CP-3a.
 - **v1.7.2 (Retire and boot watchdog, ★) is merged (df6cfb2):** after a rollback every open tab goes back by itself, each when it is safe (after its saves, imports, restores and exports, and after an open dialog closes); a build that doesn't start makes the page look once for a newer one, take it and reload once; the fallback text has a Reload link. **It stores nothing new** (one flag in the tab's `sessionStorage`; no key, field or migration; nothing under `v1/`, `vendor/`, `src/core/`, `src/ui/` or `styles/`). `src/boot/classic.js` (the retire listener, the watchdog, the guard), `src/main.js`, `src/net/worker.js` (register only on the own build), the dev fault `tombstone`, `deploy/README.md`; new specs `tests/e2e/sw/retire`, `retire-frozen`, `watchdog`. The rollback to tag `v1.3` is tested for real. The review found one major and four minor points, fixed in fix loop 1 and in Finalize. Committed stamp `1.7.2`. Told, not asked (the row in `docs/decisions.md`); what only real devices show is `docs/progress/v1.7.2.md`, Untestable, and CP-3a.
 - **v1.7.3 (Storage tools, ★ 🚩 CP-3a) is merged (5b08c1c; the Windows fixes 6685f4a and 2c0db52) and live, CP-3a signed off 2026-12-25:** Settings › Data › **Stored files**: the files that wait for deferred deletion, and the cleanup of files nothing uses (a look, at least a day, a confirmed press that only **queues** them, then the processor 24 h later). It refuses while anything that could use a file can't be read. One new key, `mp.cleanupCandidates` (`src/core/cleanup.js` alone; v2 only, never backed up); no migration; nothing under `v1/`, `vendor/`, `server/`, `deploy/` or `styles/`. Review: three minors, no fix loop (C24-1 a test, D24-1 a third known limit in roadmap §4.8, U24-1 deferred: Tab after a look, older than this version). This completes v1.7. Committed stamp `1.7.3`.
-- **Next step: v1.8.0, the first version of roadmap §7's v1.8 (Reminders; v1.8.0 → v1.8.3 is a chain, then CP-3b).** CP-3a is signed off (2026-12-25, `docs/progress/checkpoints.md`): `main` at 5cb5ae8 is live at todo.polimorph.dev (stamp 1.7.3, build b7d67495b8c76dbd); no tag. Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
+- **v1.8.0 (Reminder server: keys, devices, limits, ★) is done; its merge is pending** (branch `v1.8.0-reminder-keys`):
+  `server/routes/reminders.mjs` and `server/lib/{keys,devices,limiter,addr}.mjs`, dormant without `MP_KEYS`; devices are
+  in memory only until v1.8.1. Server only: no served file, storage key or stamp changed (the site stays at 1.7.3).
+  Review: eight minors, closed in Finalize (one behaviour, the rest tests). Tests: unit 6960, server 631; Integrate's full
+  e2e had 3 load failures that pass alone. Told and provisional points: `docs/decisions.md` and
+  `docs/progress/v1.8.0.md`; what only the deploy shows is its Untestable list, for CP-3b.
+- **Next step: v1.8.1 (reminder schedules and the ntfy scheduler), after v1.8.0 has merged** (roadmap §7, the v1.8 header:
+  v1.8.0 → v1.8.3 is a chain, then CP-3b). Before v1.8.2 is cut, the stack takes `main` in as that header says. CP-3a is
+  signed off (2026-12-25, `docs/progress/checkpoints.md`): `main` at 5cb5ae8 is live at todo.polimorph.dev (stamp 1.7.3,
+  build b7d67495b8c76dbd); no tag. Deferred: the intermittent `ui-task-dialog.test.js` file failure and
+  `check-container`'s `EPERM` on Windows, and U24-1.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
-None.
+`v1.8.0-reminder-keys`: finalized, waiting for its merge.
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
@@ -155,6 +165,7 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.7.1 service worker (★) | 346e8a0 | `sw.js`, `src/net/worker.js`, `server/lib/swblock.mjs`, `server/lib/live.mjs` (new); `updates.js`, `update-prompt.js`, `main.js`, `settings/about.js`, `boot/classic.js`, `layout.css`, `overlays.css`; `tools/{stamp,check-host,check-container,look}.mjs`; the allowlist, `create-server.mjs`, `fault.mjs`, `mp-server.mjs`, Dockerfile, `.dockerignore`, `deploy/README.md`; `package.json` (`test:sw-prod`); `version-readmes/1.7.md`, `ABOUT.md`, `README.md`; `tests/e2e/sw/app*.spec.js`, `e2e/infra/sw-blocked`, `sw`, `net-worker`, `live`; stamp `1.7.1`; no stored data, no `v1/` or vendor change |
 | v1.7.2 retire and boot watchdog (★) | df6cfb2 | `src/boot/classic.js`, `src/main.js`, `src/net/worker.js`, `index.html`, `server/lib/fault.mjs`, `deploy/README.md`; `tests/e2e/sw/{retire,retire-frozen,watchdog}.spec.js`, `tests/helpers/{deploy,rawchrome}.js`; stamp `1.7.2`; no stored data, no `v1/` or vendor change |
 | v1.7.3 storage tools (★, CP-3a) | the merge after its Finalize commit | `src/core/cleanup.js` (new); `refs.js` (`readHolders`), `db.js` (`listFileIds`), `schema.js`, `store.js`; `src/ui/data-model.js`, `settings/data.js`; `version-readmes/1.7.md`, `ABOUT.md`; `tests/e2e/app/data-cleanup.spec.js`, the matrix's `data-files` |
+| v1.8.0 reminder server: keys, devices, limits (★) | the merge after its Finalize commit | `server/routes/reminders.mjs`, `server/lib/{keys,devices,limiter,addr}.mjs` (new); `tests/server/reminders.helpers.js`, `reminders-{lib,api,process}.test.js`; no existing server, client, deploy or vendor file, no stamp |
 
 ## Merge order (roadmap §7)
 
@@ -213,6 +224,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.7.1's integrate | 28 logical | about 62 GB | 12 (`MP_WORKERS`) | v1.7.1 607935a (unit with Finalize's nine) | 6713 | 538 | 4889 passed, 334 skipped, 5 load failures (`data-notices` N9 in desktop, tablet and mobile, `[webkit] events-list` EL1, `[webkit] bugs-b21:422`; each 3 of 3 alone; load averages above 100 at the end); timing pass 59 passed, 2 skipped (run alone; Finalize added W2k and W8c to it); the matrix (at 7 workers) 270 passed, 1140 PNGs | e2e first pass 25.7 min, timing pass 7.2 min |
 | New machine, v1.7.2's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.7.2 3aed771 | 6783 | 540 | 4896 passed, 336 skipped, 2 load failures (`[tablet] data-notices` N9 and `[webkit] events-list` EL1, each a 60 s timeout, each 3 of 3 alone; load average 143 at the end); timing pass 87 passed, 2 skipped (run alone); the matrix (at 7 workers) 270 passed, 1140 PNGs | e2e first pass 24.6 min, timing pass 11.8 min |
 | New machine, v1.7.3's Finalize | 28 logical | about 62 GB | 8 (`MP_WORKERS`) | v1.7.3 0bdaccd | 6959 | 540 | 4922 passed, 380 skipped, 3 load failures (`[desktop]` and `[tablet] data-notices` N9 and `[webkit] events-list` EL1, each a 60 s timeout, each 3 of 3 alone; another project's tests on the machine, load up to about 80); timing pass 87 passed, 2 skipped (run alone); the matrix (at 7 workers) 270 passed, 1170 PNGs | e2e first pass 26.3 min, timing pass 12.1 min |
+| New machine, v1.8.0's integrate | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.0 3a06e14 (server with Finalize's two: 631) | 6960 | 629 | 4922 passed, 380 skipped, 3 load failures (`[mobile] task-keys` K7, `[webkit] events-list` EL1, `[webkit] bugs-b21` B21; each 3 of 3 alone); timing pass 87 passed, 2 skipped (run alone); no matrix (server only) | e2e first pass 24 min, timing pass 14 min |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -338,6 +350,8 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
 - **v1.7.1 (build and integrate).** Part 3's app run at 8 workers had N9 in desktop and tablet (3 of 3 alone, as fast as before the branch). Integrate's full run at 12 workers (another project's test suite ran on the machine; load averages above 100 at the end) had `data-notices` N9 in desktop, tablet and mobile and `[webkit] events-list` EL1 (60 s test timeouts) and classic `[webkit] bugs-b21:422` (a download that did not come), each 3 of 3 alone; the failed first pass stopped the timing pass, which was run alone and passed. None is in a v1.7.1 spec.
 - **v1.7.2 (integrate, fix loop 1 and Finalize), at 10 workers:** the full runs had `data-notices` N9 (tablet) and `[webkit] events-list` EL1 (60 s test timeouts) and, in Integrate's, classic `[webkit] bugs-b21:422`, each 3 of 3 alone; the failed first pass stopped the timing pass, which was run alone and passed. None is in a v1.7.2 spec.
 - **v1.7.3 (integrate and Finalize):** `data-notices` N9 and `[webkit] events-list` EL1 again (60 s test timeouts, each 3 of 3 alone). N9 and EL1 are in almost every full run since v1.4.2 and v1.5.3 and take about 11 to 13 s alone; no test is loosened.
+- **v1.8.0 (integrate, a server-only branch):** `[webkit] events-list` EL1 again, `[webkit] bugs-b21` B21 (no download within the
+  wait) and, new, `[mobile] task-keys` K7 (after Ctrl+Z the description held "t", not ""); each 3 of 3 alone, no test changed.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

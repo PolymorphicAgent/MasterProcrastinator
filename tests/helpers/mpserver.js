@@ -33,6 +33,10 @@ export function childEnv(extra) {
   if (!('HOST' in (extra ?? {}))) delete env.HOST;
   if (!('PORT' in (extra ?? {}))) delete env.PORT;
   if (!('CSP_MODE' in (extra ?? {}))) delete env.CSP_MODE;
+  // The reminder settings (v1.8) of the shell that runs the tests never reach a server; a test that needs one passes it.
+  for (const k of ['MP_KEYS', 'CLIENT_IP_HEADER', 'TRUSTED_PROXY_CIDRS', 'DATA_DIR', 'PUBLIC_URL', 'NTFY_SERVER', 'NTFY_TOKEN', 'NTFY_DAILY_BUDGET', 'KEY_DAILY_BUDGET']) {
+    if (!(k in (extra ?? {}))) delete env[k];
+  }
   return env;
 }
 
