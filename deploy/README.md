@@ -37,7 +37,7 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    git checkout <the commit the parent names>
    ```
 
-2. **Settings.** Copy the example and leave it as it is unless you changed the data folder (reminders are off then):
+2. **Settings.** Copy the example and leave it as it is unless you changed the data folder. Reminders stay off:
 
    ```sh
    cp deploy/.env.example deploy/.env
