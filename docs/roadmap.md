@@ -3174,7 +3174,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - The privacy promise (§5) is updated in ABOUT, README and the About tab. `/v1/ABOUT.md` gets one line pointing to
     it (a compatibility patch).
 - [ ] **v1.8.3 — Release 1.8** 🚩 CP-3b (security review dimension)
-  - **Status (2026-12-26 13:30 UTC):** planned (brief: 6 items, 4 parts and Integrate); building on `v1.8.3-release`.
+  - **Status (2026-12-26 14:58 UTC):** built on `v1.8.3-release` (4 parts and Integrate; unit 7293, server 848, e2e 4994 passed with 1 load failure that passes alone); in review.
   - **Deploy README:**
     - keys (`--new-key`), and reserving a budget for the owner's own key;
     - the settings `MP_KEYS`, `NTFY_SERVER`, `NTFY_TOKEN`, the three budgets, `PUBLIC_URL`, `CLIENT_IP_HEADER` and `TRUSTED_PROXY_CIDRS`;
