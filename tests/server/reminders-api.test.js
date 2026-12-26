@@ -2,7 +2,7 @@
 // (reminders.helpers.js). The clock is injected where a limit's window matters; nothing here sleeps.
 
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { after, afterEach, before, describe, mock, test } from 'node:test';
 import { newSecret, sha256Hex } from '../../server/lib/keys.mjs';
 import { mountReminders } from '../../server/routes/reminders.mjs';
 import { rawRequest, request } from '../helpers/mpserver.js';
@@ -25,6 +25,14 @@ const TOO_LARGE = '{"error":"too large"}';
 const TOO_MANY = '{"error":"too many requests"}';
 const NOT_ACCEPTED = '{"error":"not accepted"}';
 const BAD_TOPIC = '{"error":"bad topic"}';
+
+// Besides the lines of `log`, nothing is printed: not by the module, and no error line by the hook.
+const printed = [];
+before(() => {
+  for (const name of ['log', 'info', 'warn', 'error']) mock.method(console, name, (...args) => printed.push(args.join(' ')));
+});
+after(() => mock.restoreAll());
+afterEach(() => assert.deepEqual(printed.splice(0), []));
 
 function clock() {
   const c = { t: T0, now: () => c.t };
@@ -688,7 +696,6 @@ describe('bodies and connections', () => {
     const app = await start(t);
     app.server.requestTimeout = 1000;
     app.server.headersTimeout = 1000;
-    const errors = t.mock.method(console, 'error', () => {});
     const open = await openRequest(app, { path: `${BASE}/unlock`, headers: { 'Content-Type': 'application/json', 'Content-Length': 100 } });
     t.after(open.destroy);
     open.send('{"key":');
@@ -699,13 +706,11 @@ describe('bodies and connections', () => {
     await call.done;
     assert.equal(call.res.headersSent, false);
     assert.equal((await unlock(app, A.key)).status, 200);
-    assert.equal(errors.mock.callCount(), 0);
     assert.deepEqual(app.lines, []);
   });
 
   test('a client that leaves mid-body: the handler ends without an answer and makes no device', { timeout: 30_000 }, async (t) => {
     const app = await start(t);
-    const errors = t.mock.method(console, 'error', () => {});
     const body = JSON.stringify({ key: A.key, topic: TOPIC });
     const open = await openRequest(app, { path: `${BASE}/unlock`, headers: { 'Content-Type': 'application/json', 'Content-Length': body.length + 1 } });
     open.send(body);
@@ -714,7 +719,6 @@ describe('bodies and connections', () => {
     await call.done;
     assert.equal(call.res.headersSent, false);
     assert.deepEqual(app.devices.snapshot(), []);
-    assert.equal(errors.mock.callCount(), 0);
     assert.deepEqual(app.lines, []);
   });
 });
@@ -824,5 +828,16 @@ describe('not on', () => {
       assert.equal(app.calls.length, 0);
       assert.deepEqual(app.lines, lines);
     }
+  });
+
+  test('on: plain properties too, and nothing is logged at mount', async () => {
+    const logged = [];
+    const mounted = await mountReminders({ MP_KEYS: KEYS, ...PROXY }, { log: (line) => logged.push(line) });
+    assert.equal(mounted.state, 'on');
+    assert.deepEqual(Object.keys(mounted), ['state', 'handler', 'close']);
+    for (const name of Object.keys(mounted)) assert.ok('value' in Object.getOwnPropertyDescriptor(mounted, name), name);
+    await mounted.close();
+    await mounted.close();
+    assert.deepEqual(logged, []);
   });
 });
