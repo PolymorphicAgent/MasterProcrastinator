@@ -7,8 +7,15 @@
 //   RM1  the tab not given the engine; a title sent after an unlock; the status not asked again once the first schedule landed
 //   RM2  a send at the load, or at a change, without a device
 //   RM2b main.js not telling the engine of the load, the page hidden or shown, `online` or the tick
-//   RM8  an unreadable list sent as an empty one; the old-tab question not asked for
+//   RM3  a refusal that clears the key field; a 403 or a 409 said as no answer; a lost write of the device that leaves it on the server
+//   RM4  no toast at `forgotten`; the toast's button opening another tab; the device not removed, or `enabled` left true
+//   RM5  a change of "Include titles" or of the all-day time that sends nothing; the held-titles line never drawn
+//   RM6  Test enabled while the topic field differs; a topic saved on this side only; a Forget answered 404 said as a failure
+//   RM7  an offline Turn off that keeps no `leaving` state, or never deletes later; an unlock that keeps the old "Include titles"
+//   RM8  an unreadable list sent as an empty one; the old-tab question not asked for; the tab not saying why nothing is sent
+//   RM9  a 409 or 413 retried on a timer; a 429 retried before Retry-After; each answer's sentence not shown
 //   RM10 main.js not handing the list the engine; the defaults given to an Edit or while locked
+//   RM11 a row of the tab that doesn't wrap at 390 or 320 px; a control that can't be reached or pressed by keyboard; the focus lost
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -16,9 +23,13 @@ import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { setFake, fakes } from '../classic/inline-support.js';
 import { cardOfApp, noWebGL, openEdit, storedList, storeIdle, waitBooted } from './support.js';
-import { ACCESS_KEY, NEW_TOKEN, mockReminders, remindersState, remindersStored, seedReminders } from './reminders-support.js';
+import {
+  ACCESS_KEY, DEVICE_ID, NEW_TOKEN, OFF, TOKEN, TOPIC, UNAUTHORIZED, mockReminders, remindersState, remindersStored, seedReminders, tooMany,
+} from './reminders-support.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { REMINDER_WORDS as W } from '../../../src/ui/reminders-model.js';
+import { ALWAYS_CLASSIC_TEXT, CLASSIC_REMINDER_WORDS as CW } from '../../../src/ui/settings/about.js';
 
 const NOW = new Date(2026, 11, 19, 10, 0, 0);
 const PERIOD_MS = 20 * 60 * 1000; // main.js' PERIOD_MS (its module boots the page when imported, so it is not imported here)
@@ -30,7 +41,19 @@ test.beforeEach(async ({ context }) => {
 
 const aborted = { match: /net::ERR_FAILED/, reason: 'the test aborts a send on purpose' };
 
-guard({ allow: (testInfo) => (testInfo.title.startsWith('RM2b. ') ? [aborted] : []) });
+/** The browser's own console line for an answer the test gives with a refused status (only that test's). */
+const refused = (statuses, why) => ({ match: new RegExp(`status of (${statuses})`), reason: `the test answers ${why}` });
+
+/** By a test's name: what its own refused and aborted requests print. */
+const ALLOWED = {
+  RM2b: [aborted],
+  RM3: [aborted, refused('403|404|409|429|500', 'an unlock with each refusal')],
+  RM4: [refused('401', 'the load\'s send with the server\'s own 401')],
+  RM6: [aborted, refused('404|429', 'a test, a Forget and a topic with refusals')],
+  RM9: [refused('404|409|413|429', 'sends, a press and the status with each refusal')],
+};
+
+guard({ allow: (testInfo) => ALLOWED[testInfo.title.split('.')[0]] ?? [] });
 
 const desktopOnly = (testInfo) => test.skip(testInfo.project.name !== 'desktop', 'storage and requests do not depend on the width (brief v1.8.2, Tests)');
 
@@ -178,6 +201,312 @@ test('RM2b. with a device: sent at the load, 2 s after a change, at once when hi
 
   await page.clock.fastForward(86_400_000); // the interval fires once; nothing more, or the deadline of its check would pass before the answer
   await landed(7, 'the heartbeat');
+  expect(server.problems).toEqual([]);
+});
+
+test('RM3. each refusal of an unlock has its own sentence and keeps the key; after a success the key is nowhere', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await seedReminders(page, { mode: 'locked', list: LIST() });
+  await openReady(page);
+  const { panel } = await openTab(page);
+  const topic = panel.getByRole('textbox', { name: 'ntfy topic' });
+  const key = panel.getByLabel('Access key');
+  const unlock = panel.getByRole('button', { name: 'Unlock', exact: true });
+  const line = panel.locator('.notify-status'); // the tab's role="status" line
+
+  await test.step('a topic or a key this browser can see is wrong: said before anything is sent', async () => {
+    await unlock.click();
+    await expect(line).toHaveText(W.topicShape);
+    await topic.fill('too-short');
+    await unlock.click();
+    await expect(line).toHaveText(W.topicShape);
+    await expect(topic).toBeFocused();
+    await topic.fill(`  ${TOPIC} `);
+    await unlock.click();
+    await expect(line).toHaveText(W.keyNeeded);
+    await expect(key).toBeFocused();
+    expect(server.calls).toEqual([]);
+  });
+
+  await test.step('each refusal of the server', async () => {
+    const cases = [
+      ['403, the mock\'s own for a wrong key', 'not-the-key', null, W.refused],
+      ['409', ACCESS_KEY, { status: 409, body: { error: 'too many devices' } }, W.many],
+      ['429', ACCESS_KEY, tooMany(300), W.tries('5 minutes')],
+      ['404', ACCESS_KEY, OFF, W.off],
+      ['500', ACCESS_KEY, { status: 500, body: { error: 'error' } }, W.noAnswer],
+      ['a proxy\'s page', ACCESS_KEY, { status: 200, body: '<!doctype html><title>a portal</title>', headers: { 'Content-Type': 'text/html' } }, W.noAnswer],
+      ['no answer', ACCESS_KEY, 'abort', W.noAnswer],
+    ];
+    let sent = 0;
+    for (const [name, typed, answer, words] of cases) {
+      await key.fill(typed);
+      if (answer !== null) server.answer('unlock', answer, { times: 1 });
+      await unlock.click();
+      sent += 1;
+      await expect(line, name).toHaveText(words);
+      expect(server.count('unlock'), name).toBe(sent);
+      await expect(key, `${name}: the key stays, to be corrected`).toHaveValue(typed);
+      expect((await remindersStored(page)), name).toEqual({ settings: null, device: null });
+    }
+    await server.offline(true);
+    await unlock.click();
+    await expect(line).toHaveText(W.offline);
+    expect(server.count('unlock')).toBe(sent);
+    await server.offline(false);
+  });
+
+  await test.step('a device that can\'t be saved here is removed from the server again', async () => {
+    await page.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      window.__setItem = set;
+      Storage.prototype.setItem = function (name, value) {
+        if (name === 'mp.reminders.device') throw new DOMException('full', 'QuotaExceededError');
+        set.call(this, name, value);
+      };
+    });
+    await unlock.click();
+    await expect(line).toHaveText(W.unlockStorage);
+    await expect(key).toHaveValue(ACCESS_KEY);
+    expect(server.calls.filter((c) => c.route === 'device').map((c) => c.token)).toEqual([NEW_TOKEN]);
+    expect([...server.devices.keys()]).toEqual([TOKEN]);
+    expect((await remindersStored(page)).device).toBeNull();
+    await page.evaluate(() => { Storage.prototype.setItem = window.__setItem; });
+  });
+
+  await test.step('the right key: on, and the key is in no field, no element and no storage entry', async () => {
+    await unlock.click();
+    await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
+    await expect.poll(() => server.count('schedule')).toBe(1);
+    await expect(panel.locator('input[type="password"]')).toHaveValue('');
+    const held = await page.evaluate(() => [document.documentElement.outerHTML, ...[...document.querySelectorAll('input, textarea')].map((e) => e.value)].join('\n'));
+    expect(held).not.toContain(ACCESS_KEY);
+    expect(JSON.stringify(await snapshot(page))).not.toContain(ACCESS_KEY);
+  });
+  expect(server.problems).toEqual([]);
+});
+
+test('RM4. the server\'s own 401 at the load: the device is forgotten, a toast says so and opens Settings › Notifications', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  server.devices.delete(TOKEN); // forgotten from another device
+  await seedReminders(page, { mode: 'on', list: LIST(), settings: { includeTitles: true, later: 'kept' } });
+  await openReady(page);
+  const toast = page.locator('.toast').filter({ hasText: 'Reminders stopped: this device was forgotten.' });
+  await expect(toast).toBeVisible();
+  expect(server.count('schedule')).toBe(1);
+  expect(await remindersStored(page)).toEqual({ settings: { enabled: false, paused: false, includeTitles: true, later: 'kept' }, device: null });
+
+  await toast.getByRole('button', { name: 'Open Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(dialog.getByRole('tab', { name: 'Notifications', exact: true })).toHaveAttribute('aria-selected', 'true');
+  const panel = dialog.locator('#settings-panel-notifications');
+  await expect(panel.getByText(W.forgotten, { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
+  await run(page, PERIOD_MS);
+  expect(server.calls.map((c) => c.route), 'a forgotten browser asks nothing more').toEqual(['schedule']);
+
+  await panel.getByRole('button', { name: 'Generate', exact: true }).click();
+  await panel.getByLabel('Access key').fill(ACCESS_KEY);
+  await panel.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
+  await expect(panel.getByText(W.forgotten, { exact: true })).toBeHidden();
+  await expect.poll(() => server.count('schedule')).toBe(2);
+  expect(server.schedules()[1].map((r) => r.title), 'every unlock starts without titles').toEqual([undefined, undefined]);
+  expect(server.problems).toEqual([]);
+});
+
+test('RM5. "Include titles" and the all-day time are sent at once, on and off', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  const list = [item('t_a', 'Alpha'), item('t_g', 'Gamma', { due: '2026-12-28', dueTime: '', reminders: [1440] })];
+  await seedReminders(page, { mode: 'on', list });
+  await openReady(page);
+  await expect.poll(() => server.count('schedule')).toBe(1);
+  const { panel } = await openTab(page);
+  const titles = panel.getByRole('switch', { name: W.titlesLabel, exact: true });
+  const allDay = panel.getByLabel(W.allDayLabel, { exact: true });
+  const sentAt = (n) => server.schedules()[n - 1];
+  const gamma = (n) => sentAt(n).at(-1).fireAt;
+  const landed = async (n) => {
+    await expect.poll(() => server.count('schedule')).toBe(n);
+    await expect.poll(async () => (await remindersState(page)).running).toBe(false);
+  };
+  await expect(titles).not.toBeChecked();
+  await expect(allDay).toHaveValue('09:00');
+  expect(sentAt(1).map((r) => r.title)).toEqual([undefined, undefined]);
+  expect(gamma(1)).toBe(new Date(2026, 11, 27, 9, 0).getTime());
+
+  await titles.check();
+  await landed(2);
+  expect(sentAt(2).map((r) => r.title)).toEqual(['Alpha', 'Gamma']);
+  expect((await remindersStored(page)).settings.includeTitles).toBe(true);
+  await expect(panel.getByText(W.titlesHeld, { exact: true })).toBeHidden();
+
+  const release = server.hold('schedule');
+  await titles.uncheck();
+  await expect.poll(() => server.count('schedule')).toBe(3);
+  await expect(panel.getByText(W.titlesHeld, { exact: true })).toBeVisible();
+  release();
+  await landed(3);
+  await expect(panel.getByText(W.titlesHeld, { exact: true })).toBeHidden();
+  expect(sentAt(3).map((r) => r.title)).toEqual([undefined, undefined]);
+
+  await allDay.fill('07:30');
+  await landed(4);
+  expect(gamma(4)).toBe(new Date(2026, 11, 27, 7, 30).getTime());
+  expect((await remindersStored(page)).settings).toMatchObject({ includeTitles: false, allDayTime: '07:30' });
+
+  await allDay.fill('');
+  await expect(allDay, 'an empty value puts the stored one back').toHaveValue('07:30');
+  await run(page, 3000);
+  expect(server.count('schedule')).toBe(4);
+  expect(server.problems).toEqual([]);
+});
+
+test('RM6. the test notification, a new topic, and the devices with Forget', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  const day = 86_400_000;
+  const second = 'a'.repeat(43);
+  const third = 'b'.repeat(43);
+  server.devices.set(second, { id: '1111111111111111', created: NOW.getTime() - 3 * day, lastSync: NOW.getTime() - 2 * day });
+  server.devices.set(third, { id: '2222222222222222', created: NOW.getTime() - 4 * day, lastSync: null });
+  await seedReminders(page, { mode: 'on', list: LIST() });
+  await openReady(page);
+  await expect.poll(() => server.count('schedule')).toBe(1);
+  const { panel } = await openTab(page);
+  const line = panel.locator('.notify-status'); // the tab's role="status" line
+  const test_ = panel.getByRole('button', { name: W.sendTest, exact: true });
+  const topic = panel.getByRole('textbox', { name: 'ntfy topic' });
+  const save = panel.getByRole('button', { name: W.saveTopic, exact: true });
+
+  await test.step('a test: sent, not sent with why, too many, the daily limit', async () => {
+    await test_.click();
+    await expect(line).toHaveText(W.testSent);
+    for (const [answer, words] of [
+      [{ status: 200, body: { sent: false, error: { at: NOW.getTime(), reason: 'rejected', status: 404 } } }, `${W.testNotSent} ${W.errors.rejected}`],
+      [tooMany(300), W.tests('5 minutes')],
+      [{ status: 429, body: { error: 'daily limit reached' }, headers: { 'Retry-After': '60' } }, W.testLimit],
+    ]) {
+      server.answer('test', answer, { times: 1 });
+      await test_.click();
+      await expect(line).toHaveText(words);
+    }
+    expect(server.count('test')).toBe(4);
+  });
+
+  await test.step('a typed topic: no test until it is saved; Save sends and stores it', async () => {
+    await expect(topic).toHaveValue(TOPIC);
+    await topic.fill('another-topic_123456');
+    await expect(test_).toHaveAttribute('aria-disabled', 'true');
+    await expect(test_).toHaveAccessibleDescription(W.saveFirst);
+    await test_.click({ force: true });
+    await expect(line).toHaveText(W.saveFirst);
+    expect(server.count('test')).toBe(4);
+    server.answer('topic', 'abort', { times: 1 });
+    await save.click();
+    await expect(line).toHaveText(W.noAnswer);
+    await expect(topic, 'the typed text stays').toHaveValue('another-topic_123456');
+    expect((await remindersStored(page)).device.topic).toBe(TOPIC);
+    await save.click();
+    await expect(line).toHaveText(W.topicSaved);
+    expect(server.calls.filter((c) => c.route === 'topic').map((c) => c.body)).toEqual([{ topic: 'another-topic_123456' }, { topic: 'another-topic_123456' }]);
+    expect((await remindersStored(page)).device.topic).toBe('another-topic_123456');
+    await expect(test_).not.toHaveAttribute('aria-disabled', /./);
+  });
+
+  const rows = panel.locator('.notify-device-row');
+  const question = page.getByRole('dialog', { name: W.forgetTitle, exact: true });
+  const forgetOf = (date) => panel.getByRole('button', { name: W.forgetName(date), exact: true });
+  await test.step('the devices: each with its dates, this one marked', async () => {
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText(W.thisDevice);
+    await expect(rows.nth(1)).toContainText(`${W.added('Dec 16, 2026')} · ${W.lastSent('Dec 17, 2026')}`);
+    await expect(rows.nth(2)).toContainText(`${W.added('Dec 15, 2026')} · ${W.nothingSent}`);
+    await panel.getByRole('button', { name: W.forgetOwnName, exact: true }).click();
+    const off = page.getByRole('dialog', { name: W.turnOffTitle, exact: true });
+    await expect(off, 'this device\'s Forget is Turn off').toContainText(W.turnOffText);
+    await off.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(server.count('device')).toBe(0);
+  });
+
+  await test.step('Forget asks, keeps the row when it fails, and drops it', async () => {
+    await forgetOf('Dec 16, 2026').click();
+    await expect(question).toContainText(W.forgetText);
+    await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(server.count('device')).toBe(0);
+    server.answer('device', 'abort', { times: 1 });
+    await forgetOf('Dec 16, 2026').click();
+    await question.getByRole('button', { name: W.forget, exact: true }).click();
+    await expect(line).toHaveText(W.noAnswer);
+    await expect(rows).toHaveCount(3);
+    await forgetOf('Dec 16, 2026').click();
+    await question.getByRole('button', { name: W.forget, exact: true }).click();
+    await expect(rows).toHaveCount(2);
+    expect(server.calls.filter((c) => c.route === 'device').map((c) => c.id)).toEqual(['1111111111111111', '1111111111111111']);
+  });
+
+  await test.step('answered 404 (somebody else forgot it first): the row goes, with no error', async () => {
+    server.answer('device', () => {
+      server.devices.delete(third);
+      return OFF;
+    });
+    const asked = server.count('devices');
+    await forgetOf('Dec 15, 2026').click();
+    await question.getByRole('button', { name: W.forget, exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect.poll(() => server.count('devices')).toBeGreaterThan(asked);
+    await expect(line).toHaveText('');
+    await expect(rows.nth(0)).toContainText(W.thisDevice);
+    expect(server.devices.get(TOKEN).id).toBe(DEVICE_ID);
+  });
+  expect(server.problems).toEqual([]);
+});
+
+test('RM7. Turn reminders off while offline: kept as leaving until the server can be told; a new unlock sends no title', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await seedReminders(page, { mode: 'on', list: LIST(), settings: { includeTitles: true } });
+  await openReady(page);
+  await expect.poll(() => server.count('schedule')).toBe(1);
+  expect(server.schedules()[0].map((r) => r.title)).toEqual(['Alpha', 'Bravo']);
+  const { panel } = await openTab(page);
+  const line = panel.locator('.notify-status'); // the tab's role="status" line
+  const tryAgain = panel.getByRole('button', { name: W.tryAgain, exact: true });
+  const unlock = panel.getByRole('button', { name: 'Unlock', exact: true });
+
+  await server.offline(true);
+  await panel.getByRole('button', { name: W.turnOff, exact: true }).click();
+  const question = page.getByRole('dialog', { name: W.turnOffTitle, exact: true });
+  await expect(question).toContainText(W.turnOffText);
+  await question.getByRole('button', { name: W.turnOffConfirm, exact: true }).click();
+  await expect(panel.getByText(W.leaving, { exact: true })).toBeVisible();
+  await expect(line).toHaveText(W.offline);
+  await expect(unlock, 'no unlock while the old device is still on the server').toBeHidden();
+  const stored = await remindersStored(page);
+  expect(stored.settings).toMatchObject({ enabled: false, paused: false });
+  expect(stored.device.token).toBe(TOKEN);
+  await tryAgain.click();
+  await expect(line).toHaveText(W.offline);
+  expect(server.count('device')).toBe(0);
+
+  await server.offline(false);
+  await expect.poll(() => server.count('device')).toBe(1);
+  await expect(unlock).toBeVisible();
+  await expect(panel.getByText(W.leaving, { exact: true })).toBeHidden();
+  expect((await remindersStored(page)).device).toBeNull();
+  expect(server.calls.filter((c) => c.route === 'device')[0]).toMatchObject({ token: TOKEN, id: DEVICE_ID });
+
+  await panel.getByRole('button', { name: 'Generate', exact: true }).click();
+  await panel.getByLabel('Access key').fill(ACCESS_KEY);
+  await unlock.click();
+  await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
+  await expect.poll(() => server.count('schedule')).toBe(2);
+  expect(server.schedules()[1]).toHaveLength(2);
+  expect(server.schedules()[1].filter((r) => 'title' in r)).toEqual([]);
+  await expect(panel.getByRole('switch', { name: W.titlesLabel, exact: true })).not.toBeChecked();
   expect(server.problems).toEqual([]);
 });
 
