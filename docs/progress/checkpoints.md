@@ -13,6 +13,19 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 | CP-2b | `main` at b3c67ee (site files as the switch-over's merge 870db17; stamp 1.3.9, build 97bfa05cfd375592), on the homelab with `deploy/README.md`; tag `v1.3` on the sign-off merge | 2026-12-21 | 2026-12-21 | none | Rollback: CP-2a's eb736a3, §2.9 and `deploy/README.md`, "Back to classic". Deployed 6 days before the 14-day point (2026-12-27) by the owner's choice: no one else uses the site (`docs/decisions.md`). The owner: "I checked things in my browser, and they are looking good. Everything's deployed, so I'm signing off". On the homelab: the image built, the container started. `check-host --public https://todo.polimorph.dev`: 12 checks, 0 failed, 2 warnings: `bytes` (Cloudflare Web Analytics' beacon in `/`, `/index.html` and `/v1/index.html`, accepted 2026-12-13) and `switch-over`, its first real run (`/next.html` a 308 to `/` with the query kept, `no-cache`, no CSP; a missing file under `/v1/` a 404 with the server's `/v1/` page, `no-cache` and the classic CSP, once the beacon is taken out of that page: the same accepted warning); `cache-as-delivered`: 8 paths, `cf-cache-status: DYNAMIC`. |
 | CP-3a | `main` at 5cb5ae8 (site files as the Windows fixes' merge 2c0db52; stamp 1.7.3, build b7d67495b8c76dbd), on the homelab with `deploy/README.md`; no tag | 2026-12-25 | 2026-12-25 | `fix/v1.7.3-windows-live-test`, `fix/v1.7.3-windows` (before the message) | Rollback: the tag `v1.3` (08806ed), §2.9 and `deploy/README.md`'s Rollback; then refresh once any page that didn't start. The owner: "I ran through that checklist, and I found no issues! Signing off on this checkpoint." The told points of v1.4.0 to v1.7.3 and v1.7.3's two provisional points (the press queues files for 24 h; the rows show count, size and date, no names) stand as built. Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` clean-up on Windows; U24-1 (Tab after a look goes to the close button). |
 
+## Before CP-3b
+
+### The CP-3b candidate (roadmap §8)
+
+- **2026-12-26:** v1.8.3 (Release 1.8) is done in its Finalize (branch `v1.8.3-release`; stamp 1.8.3, build
+  **2e02d6440bc9be5e**), and its merge is the **CP-3b candidate**. Finalize's checks: unit 7295, server 848, e2e 4994
+  passed and 453 skipped with 1 load failure that passes alone, the timing pass 88 passed and 2 skipped, `tests/e2e/sw/` 59
+  passed and 2 skipped, `check:stamp` and `test:sw-prod` ok, the look check (only classic's About differs);
+  no matrix (`docs/progress/v1.8.3.md`). Before the message: one `npm test` on the Windows side of the merged commit
+  (§2.4 step 5). From the message on, only CP-3b's fixes merge to `main` (D22).
+- **Rollback: the CP-3a commit, 5cb5ae8** (stamp 1.7.3, build b7d67495b8c76dbd; no tag). Reminders stop;
+  `reminders.json` stays on the disk (`deploy/README.md`, "Rollback").
+
 ## Before CP-3a (signed off 2026-12-25, row above)
 
 ### The CP-3a candidate (roadmap §8)
