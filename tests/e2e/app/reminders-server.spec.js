@@ -161,7 +161,7 @@ async function serverStatus(srv, token) {
   return JSON.parse(res.text);
 }
 
-test('RS1. unlock, the first schedule, the status, a test that reaches ntfy and a new topic; forgotten from outside, the next load drops the device', async ({ page, site }) => {
+test('RS1. unlock, the first schedule, the status, a test that reaches ntfy and a new topic; forgotten from outside, the next load drops the device', async ({ page, context, site }) => {
   const { srv, key, ntfy } = site;
   expect(JSON.parse((await request(srv, '/api/health')).text)).toEqual({ ok: true, reminders: 'on' });
   await seedReminders(page, { mode: 'locked', list: LIST() });
@@ -188,14 +188,14 @@ test('RS1. unlock, the first schedule, the status, a test that reaches ntfy and 
   expect(JSON.parse((await ntfy.next(2)).body).topic).toBe(NEW_TOPIC);
 
   // another device of the key forgets this one, while no page of the app is open: the tab's own look at the status after a press would be the first to hear it
-  await page.goto('about:blank');
+  await page.close();
   const other = JSON.parse((await unlock(srv, key.key, { topic: TOPIC })).text);
   expect((await api(srv, 'DELETE', `device/${device.deviceId}`, { token: other.token })).status).toBe(204);
-  await page.goto(REAL_URL);
-  expect(await waitBooted(page)).toBe('ready');
-  await expect(page.getByText('Reminders stopped: this device was forgotten.', { exact: true })).toBeVisible();
-  await expect.poll(async () => (await remindersState(page)).mode).toBe('locked');
-  const stored = await remindersStored(page);
+  const next = await context.newPage();
+  await openReady(next);
+  await expect(next.getByText('Reminders stopped: this device was forgotten.', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await remindersState(next)).mode).toBe('locked');
+  const stored = await remindersStored(next);
   expect([stored.device, stored.settings.enabled]).toEqual([null, false]);
 });
 
