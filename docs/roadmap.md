@@ -1286,7 +1286,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Layer | Tool | What |
 |---|---|---|
 | Unit | `node --test "tests/unit/**/*.test.js"` (Node 24, no dependencies) | `src/core` through adapters (Map-backed fakes for storage and IndexedDB), the server libs, the tools (stamp, vendor manifest), the frozen formats (§4.12) and the source greps (§3). |
-| Server | `node --test "tests/server/**/*.test.js"` | Real HTTP on a free port, a fake ntfy upstream and a fake clock (`node:test` mock timers): static serving and headers in both modes, auth, limits, budgets, schedules, firing, persistence across restart. |
+| Server | `node --test "tests/server/**/*.test.js"` | Real HTTP on a free port, a fake ntfy upstream and a fake clock (an injected clock and timers, not `node:test` mock timers): static serving and headers in both modes, auth, limits, budgets, schedules, firing, persistence across restart. |
 | E2E | `@playwright/test` pinned to **1.64.1** (it reuses the installed Chromium build 1248), against `mp-server --dev` | Every feature at 1440 / 1024 / 390 px under the production CSP and allowlist. Fixtures seed `localStorage` and IndexedDB. |
 | Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark`. **nowebgl:** Chromium with `--disable-3d-apis`: WebGL contexts are null, in workers and on `OffscreenCanvas` too, while 2d canvases keep working (an init script that nulled `getContext` would break those as well). **touch:** the `mobile` project's `hasTouch` and `isMobile`, with CDP `Input.dispatchTouchEvent` from the test (`tests/helpers/touch.js`, v1.3.5; Chromium only). **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests, and any test in another project that uses `/__dev/fault` or a simulated deploy, gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
@@ -2957,7 +2957,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
 
 v1.8.0–v1.8.1 are built ∥ with v1.4–v1.7 and merge after v1.7.3 and CP-3a, in order; v1.8.0 → v1.8.3 is a chain
 (§2.6). Because v1.1.5's hook mounts them, they own only new files:
-- `server/lib/{keys,devices,schedules,scheduler,ntfy,addr,limiter}.mjs`;
+- `server/lib/{keys,devices,schedules,scheduler,ntfy,statefile,addr,limiter}.mjs`;
 - `server/routes/reminders.mjs`;
 - `tests/server/reminders*`.
 
@@ -3035,18 +3035,21 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - both limiters and 429s, and the 409;
     - spoofed forwarding headers from an untrusted peer, and the warning count;
     - the body caps (the 4 KB one; the 256 KB cap's test is v1.8.1's, with the schedule route).
-- [ ] **v1.8.1 — Reminder schedules and the ntfy scheduler** ★
-  - **Status (2026-12-26 05:28 UTC):** reviewed (6 minor findings, all test gaps; no fix loop); in Finalize.
+- [x] **v1.8.1 — Reminder schedules and the ntfy scheduler** ★
   - **Schedules.**
     - `PUT /api/reminders/schedule {reminders: [{rid, fireAt, title?}]}` replaces the calling device's schedule.
     - `rid` matches `^[A-Za-z0-9_-]{1,40}$` and is unique. `fireAt` lies within 400 days. Titles are at most 120
-      characters, with control characters removed. At most 1,000 per device.
+      characters, with control characters removed; a longer one is cut, not refused. At most 1,000 per device.
+    - Fire times are rounded up to the whole minute. A reminder whose time has passed is ignored, unless the server
+      already holds it unsent.
     - A global cap of 50,000 reminders.
     - `GET /api/reminders/status` returns the device's topic, count, last sync, "expires on", sends today, drops today
       with the reason, and the last error.
   - **Sending.**
     - Through ntfy's JSON publish API: `POST NTFY_SERVER` (default `https://ntfy.sh`) with the body `{topic, title, message, click, tags}`.
     - User text goes only in the body. `NTFY_TOKEN` is supported.
+    - `NTFY_SERVER` is the server's address only: one with a topic or a path makes reminders `'misconfigured'`.
+    - A message is claimed and written to the state file before it is sent, so a restart never sends it twice.
     - The click URL is `PUBLIC_URL` from the config, never from the client.
     - One device's reminders due in the same minute become one message ("3 items are due"). Titles are included only if
       the device sent them; descriptions and locations never are.
@@ -3066,12 +3069,13 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - **Expiry.**
     - A device expires at the later of two dates: 30 days after its last sync, and 1 day after its last `fireAt`.
     - Fired and removed reminders are deleted, titles included.
-  - `POST /api/reminders/test`: 3 per 10 minutes per key.
+  - `POST /api/reminders/test`: 3 per 10 minutes per key. A test counts against the budgets.
   - **State:** `DATA_DIR/reminders.json`.
     - Writes are coalesced to at most one every 2 s, and the latest state wins. `close()` (on SIGTERM or SIGINT, v1.1.5)
       writes any pending state before the process exits, so a fire just before a redeploy is never sent twice.
     - Each write is atomic (a temp file, then rename), with mode 0600.
-    - `DATA_DIR` writability is checked at start, as in Folio; if it fails, reminders are `'misconfigured'`.
+    - `DATA_DIR` writability is checked at start, as in Folio; if it fails, reminders are `'misconfigured'`. So does an
+      unset `DATA_DIR`, or a damaged `reminders.json`, whose bytes are left as they are.
   - Server tests with a fake clock and a fake ntfy:
     - firing and merging;
     - every budget, including a key that uses up its budget without reducing another key's deliveries, and a device
@@ -3112,6 +3116,12 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - an offline retry queue;
     - status text from `/status`, including when the device expires;
     - if the serialized schedule would pass 240 KB, it is sent without titles, and status says so;
+    - it sends whole minutes, leaves out what is over 400 days ahead and all but the 1,000 soonest, and cuts titles
+      itself;
+    - the body stays under 262,144 bytes of UTF-8 (1,000 titles of 120 Cyrillic letters are more): titles are left
+      out from the latest reminders first, then the latest reminders, and a 413 shows as an error;
+    - a 409 "this server holds too many reminders" is shown; status numbers and reasons are turned into words, and a
+      test's `{ sent: false }` is read;
     - a 401 shows "This device was forgotten. Enter your access key again."
   - Turning on "Always open classic" while reminders are on asks: "Reminders update only while the new version is open.
     Pause them?", with Pause, "Keep them running" and Cancel.
@@ -3174,6 +3184,18 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     `CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-cf-connecting-ip}`, so forgotten networks show as the warning line and not as
     a silent shared limit. `.env.example` explains `TRUSTED_PROXY_CIDRS` in a comment.
   - **check-container** covers `reminders.json`, as CP-3b step 2 says.
+  - **Deploy README, from v1.8.1:**
+    - set `PUBLIC_URL`;
+    - a reservation of 20 or less needs a lower `DEVICE_DAILY_BUDGET`, and reservations that add up to the whole global
+      budget leave other keys nothing;
+    - what to do about "reminders.json is not valid";
+    - one server per data folder, on a local disk;
+    - `NTFY_SERVER` is the server only, never a topic's address, and with `http:` `NTFY_TOKEN` goes out readable;
+    - after removing `MP_KEYS` altogether, delete `reminders.json` (and `reminders.json.tmp`), which the server
+      doesn't touch then;
+    - restoring an old `reminders.json` brings back devices forgotten since and can repeat reminders of the last
+      6 hours;
+    - the new log lines.
   - The version notes for 1.4–1.8 are complete.
   - Checkpoint CP-3b (§8).
 

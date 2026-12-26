@@ -90,7 +90,7 @@ The new app (ES modules, no DOM in `src/core/`):
 Server, tools and tests:
 
 - `server/mp-server.mjs`, `server/lib/`: the static server and its libraries (`v1page.mjs`: the `/v1/` page; `swblock.mjs`: the format of `sw.js`'s block; `live.mjs`: `--dev`'s live stamped files).
-- `server/routes/reminders.mjs`, `server/lib/{keys,devices,limiter,addr}.mjs` (v1.8.0): the reminder server's routes, keys, devices, limits and client address.
+- `server/routes/reminders.mjs`, `server/lib/{keys,devices,limiter,addr,schedules,scheduler,ntfy,statefile}.mjs` (v1.8.0, v1.8.1): the reminder server's routes, keys, devices, limits, client address, schedules, scheduler, ntfy sending and its one file.
 - `tools/`: `look.mjs` (the look check), `check-host.mjs`, `check-container.mjs`, `doctor.mjs`, `stamp.mjs` (Finalize only).
 - `deploy/`, `.dockerignore`: the production image and compose files. `package.json`, `playwright.config.js`: dev tooling only.
 - `tests/`: `unit/`, `server/`, `e2e/` (classic, core, app, infra, sw, helpers), `helpers/` (its README is the guide), `harness/`, `fixtures/`.
@@ -122,6 +122,7 @@ Detail: docs/codebase.md, Layout.
 
 IndexedDB `masterProcrastinator` v1, store `files`: `{ id: 'f_...', blob, name, type }`; v2 adds `addedAt` and `b_<kind>_<createdAt>` backup
 records (classic never lists the store). The preview's database is `mpPreview` (`kv`, `files`). File ids match `^f_[a-z0-9]+$` and are chosen **before** the put.
+The server's one stored format is `DATA_DIR/reminders.json` (v1.8.1, `version: 1`, written only by `server/lib/statefile.mjs`): a change to it needs a migration.
 
 - **An action never deletes a file record that something may still use.** A release appends `{id, notBefore: now + 24 h}` to
   `mp.pendingDeletes`; `processDueDeletes` deletes a due entry only if neither `hw.tasks` nor `mp.protectedFiles` references it. Only records
@@ -199,6 +200,7 @@ The new app:
 - **WebGL in app specs:** every spec of `tests/e2e/app/` except `particles`, `settings`, `no-movement` and `matrix` has a file-level `noWebGL(context)` `beforeEach` (`app-webgl.test.js` fails otherwise).
 - Static imports in `src/` point at allowlisted, existing, same-case files. `index.html` and `src/` carry no `?v=`. `src/version.js` and `version.json` are written only by `tools/stamp.mjs`, run only by Finalize, never by hand.
 - **Reminder server (v1.8.0):** dormant without `MP_KEYS`; a bad setting is `misconfigured` with one log line naming the entry's number, never its text; keys and tokens are stored as SHA-256 only, and no secret, id or address is logged; the handler calls `who` once, first; tries are counted before the body is read; every unlock failure is the same 403; a body route needs `application/json`; `childEnv` keeps the shell's reminder settings from every test server. Tests: `tests/server/reminders-*`.
+- **Schedules and sending (v1.8.1):** one timer and one beat; a batch is marked `sending` and written to `DATA_DIR/reminders.json` (atomic, 0600, at most one write per 2 s, and at shutdown) before its one POST, so nothing is sent twice across a restart; a passed reminder is kept only if held unsent; budgets are counted by label and written; user text only in the JSON body; no topic or title in a log line; a test server always sets `NTFY_SERVER`.
 
 Detail: docs/codebase.md, Conventions.
 

@@ -1,18 +1,22 @@
-// The reminder server as it is deployed (v1.8.0): the checkout's own server/mp-server.mjs as a child process. Off and
-// misconfigured, what check-host says, the key tool, a client that leaves, and everything the process prints.
+// The reminder server as it is deployed (v1.8.0, v1.8.1): the checkout's own server/mp-server.mjs as a child process. Off
+// and misconfigured, what check-host says, the key tool, a client that leaves, stops and restarts over the file, and
+// everything the process prints. ntfy is a fake on this machine, or nowhere.
 //
-// Nothing here waits by the clock: output is read after the child has closed, so all of it is there.
+// Nothing here waits by the clock: output is read after the child has closed, so all of it is there, and a write of the
+// file is waited for by watching its folder. The only waits are the server's own first beat, 2 s after a start, and the
+// 2 s a stop gives an open POST.
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { runChecks } from '../../tools/check-host.mjs';
 import { REPO_ROOT, rawRequest, request, runServer, startServer } from '../helpers/mpserver.js';
-import { TOPIC, cleanEnv, makeKey, openRequest, unlock } from './reminders.helpers.js';
+import { NOWHERE, TOPIC, api, cleanEnv, fakeNtfy, makeKey, openRequest, unlock } from './reminders.helpers.js';
 
 const A = makeKey('phone');
 const B = makeKey('laptop');
@@ -20,24 +24,86 @@ const C = makeKey('filler');
 const BASE = '/api/reminders';
 const HEADER = 'CF-Connecting-IP';
 const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+const POSIX = process.platform !== 'win32';
+const MINUTE = 60_000;
+const DAY = 86_400_000;
 
-// DATA_DIR of every server here: v1.8.0 neither reads it nor makes it.
+// The folder of every DATA_DIR here. `neverMade` is what a server that is off is given: it neither reads nor makes it.
 let tmp;
-let dataDir;
+let neverMade;
 before(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-reminders-'));
-  dataDir = path.join(tmp, 'never-made');
+  neverMade = path.join(tmp, 'never-made');
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-/** A server with `env` and none of the shell's reminder settings. finish() stops it and resolves once its output is in. */
+/** A new DATA_DIR, for a server that is on (changes on purpose in v1.8.1: it needs one). */
+const dataFolder = () => fs.mkdtempSync(path.join(tmp, 'data-'));
+
+const fileIn = (dir) => path.join(dir, 'reminders.json');
+const stateIn = (dir) => JSON.parse(fs.readFileSync(fileIn(dir), 'utf8'));
+
+/** A device of `key` with `reminders`, as a state file holds it: { id, token, device, schedule }. */
+function seeded(key, topic, reminders) {
+  const now = Date.now();
+  const id = crypto.randomBytes(8).toString('hex');
+  const token = makeKey().key;
+  const today = { day: Math.floor(now / DAY), used: 0, sent: 0, limit: 0, late: 0, failed: 0 };
+  return {
+    id,
+    token,
+    device: { id, label: key.label, keyHash: key.hash, tokenHash: sha256(token), topic, created: now, lastSync: now },
+    schedule: { id, reminders, batches: [], firedTo: null, lastFire: null, sentAt: null, today, lastError: null },
+  };
+}
+
+/** Write reminders.json into `dir` as the server would, with these seeded() devices. */
+function writeState(dir, entries) {
+  const state = {
+    version: 1,
+    devices: entries.map((entry) => entry.device),
+    schedules: entries.map((entry) => entry.schedule),
+    spent: { day: Math.floor(Date.now() / DAY), keys: [] },
+  };
+  fs.writeFileSync(fileIn(dir), JSON.stringify(state), { mode: 0o600 });
+}
+
+/** Resolves when the text of reminders.json in `dir` passes `check`. The folder is watched: the file is renamed over. */
+function fileWhen(dir, check, ms = 30_000) {
+  return new Promise((resolve, reject) => {
+    let deadline;
+    let watcher;
+    const end = () => {
+      clearTimeout(deadline);
+      watcher.close();
+    };
+    const look = () => {
+      const text = fs.readFileSync(fileIn(dir), 'utf8');
+      if (!check(text)) return;
+      end();
+      resolve(text);
+    };
+    watcher = fs.watch(dir, look);
+    deadline = setTimeout(() => {
+      end();
+      reject(new Error(`reminders.json was not written as awaited in ${ms} ms`));
+    }, ms);
+    look();
+  });
+}
+
+/**
+ * A server with `env` and none of the shell's reminder settings; NTFY_SERVER is nowhere unless `env` gives one. finish()
+ * stops it and resolves to its exit code once its output is in.
+ */
 async function start(t, env) {
-  const srv = await startServer({ env: cleanEnv(env) });
+  const srv = await startServer({ env: cleanEnv({ NTFY_SERVER: NOWHERE, ...env }) });
   const closed = new Promise((resolve) => srv.child.once('close', resolve));
   t.after(srv.stop);
   srv.finish = async () => {
     srv.child.kill('SIGTERM');
     await closed;
+    return srv.child.exitCode;
   };
   return srv;
 }
@@ -68,7 +134,7 @@ describe('off', () => {
     ['empty', { MP_KEYS: '' }],
   ]) {
     test(`MP_KEYS ${name}: every route and method is 404, health says off, nothing on stderr`, async (t) => {
-      const srv = await start(t, { ...nonsense, DATA_DIR: dataDir, ...keys });
+      const srv = await start(t, { ...nonsense, DATA_DIR: neverMade, ...keys });
       for (const route of ['', '/unlock', '/devices', '/device/0123456789abcdef', '/topic']) {
         for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
           const res = await request(srv, `${BASE}${route}`, { method });
@@ -81,6 +147,7 @@ describe('off', () => {
       await srv.finish();
       assert.equal(srv.stderr(), '');
       assert.equal(srv.output(), startLines(srv));
+      assert.equal(fs.existsSync(neverMade), false);
     });
   }
 });
@@ -106,8 +173,44 @@ describe('misconfigured: the site runs, reminders are off, one line says why', (
     ['::/0', proxy('::/0'), notNetwork(1)],
     ['networks without a header', { MP_KEYS: A.entry, TRUSTED_PROXY_CIDRS: '172.18.0.0/16' }, 'TRUSTED_PROXY_CIDRS is set but CLIENT_IP_HEADER is not'],
   ];
-  for (const [name, env, reason, mark] of rows) {
+  // v1.8.1. Each row that is not about DATA_DIR has a good one, so a setting that were let through would turn it on.
+  const withData = (more) => () => ({ MP_KEYS: A.entry, DATA_DIR: dataFolder(), ...more });
+  const notAddress = 'NTFY_SERVER is not an http or https address';
+  const damaged = '{"version":1,"devices":"FILEMARK"';
+  let damagedFile;
+  rows.push(
+    ['a budget that is no number', withData({ DEVICE_DAILY_BUDGET: 'BUDGETMARK' }), 'DEVICE_DAILY_BUDGET is not a whole number from 1 to 999999', 'BUDGETMARK'],
+    ['reservations over the global budget', withData({ MP_KEYS: `${A.entry}:150,${B.entry}:150` }), 'the budgets in MP_KEYS add up to more than NTFY_DAILY_BUDGET'],
+    ["a key's budget not above a device's", withData({ MP_KEYS: `${A.entry}:20` }), "DEVICE_DAILY_BUDGET is not lower than every key's budget"],
+    ['DATA_DIR unset', { MP_KEYS: A.entry }, 'DATA_DIR is not set'],
+    [
+      'DATA_DIR a file',
+      () => {
+        const file = path.join(tmp, 'DIRMARK-a-file');
+        fs.writeFileSync(file, '');
+        return { MP_KEYS: A.entry, DATA_DIR: file };
+      },
+      'DATA_DIR is not a folder',
+      'DIRMARK',
+    ],
+    [
+      'a damaged reminders.json, which stays as it is',
+      () => {
+        const dir = dataFolder();
+        damagedFile = fileIn(dir);
+        fs.writeFileSync(damagedFile, damaged);
+        return { MP_KEYS: A.entry, DATA_DIR: dir };
+      },
+      'reminders.json is not valid',
+      'FILEMARK',
+    ],
+    ['NTFY_SERVER with a topic', withData({ NTFY_SERVER: 'http://127.0.0.1:9/NTFYMARK' }), "NTFY_SERVER must be the server's address without a topic or path", 'NTFYMARK'],
+    ['NTFY_SERVER with a password', withData({ NTFY_SERVER: 'http://user:PASSMARK@127.0.0.1:9' }), notAddress, 'PASSMARK'],
+    ['NTFY_TOKEN that is no token', withData({ NTFY_TOKEN: 'TOKENMARK TOKENMARK' }), 'NTFY_TOKEN is not a token', 'TOKENMARK'],
+  );
+  for (const [name, given, reason, mark] of rows) {
     test(name, async (t) => {
+      const env = typeof given === 'function' ? given() : given;
       const srv = await start(t, env);
       assert.equal((await request(srv, '/')).status, 200);
       assert.equal(await health(srv), '{"ok":true,"reminders":"misconfigured"}');
@@ -115,6 +218,7 @@ describe('misconfigured: the site runs, reminders are off, one line says why', (
       await srv.finish();
       assert.equal(srv.stderr(), `mp-server: reminders misconfigured: ${reason}\n`);
       if (mark) assert.ok(!`${srv.output()}${srv.stderr()}`.includes(mark));
+      if (env.DATA_DIR && damagedFile === fileIn(env.DATA_DIR)) assert.equal(fs.readFileSync(damagedFile, 'utf8'), damaged);
     });
   }
 });
@@ -123,7 +227,7 @@ describe('check-host with the real module', () => {
   const healthCheck = (srv) => runChecks({ mode: 'origin', base: srv.url, repo: REPO_ROOT, ids: ['health'] });
 
   test('a valid MP_KEYS passes its health check', async (t) => {
-    const srv = await start(t, { MP_KEYS: A.entry });
+    const srv = await start(t, { MP_KEYS: A.entry, DATA_DIR: dataFolder() });
     assert.deepEqual(await healthCheck(srv), [{ id: 'health', ok: true, detail: 'ok, reminders on' }]);
   });
 
@@ -179,7 +283,7 @@ describe('the key tool', () => {
 
   test('round trip: its entry in MP_KEYS, its key unlocks', async (t) => {
     const { key, entry } = await newKey('tablet');
-    const srv = await start(t, { MP_KEYS: entry });
+    const srv = await start(t, { MP_KEYS: entry, DATA_DIR: dataFolder() });
     assert.equal(await health(srv), '{"ok":true,"reminders":"on"}');
     const res = await unlock(srv, key);
     assert.equal(res.status, 200);
@@ -190,7 +294,7 @@ describe('the key tool', () => {
 
 describe('a client that leaves', () => {
   test('mid-body, at unlock and at PUT topic: the server answers the next request and says nothing', async (t) => {
-    const srv = await start(t, { MP_KEYS: A.entry });
+    const srv = await start(t, { MP_KEYS: A.entry, DATA_DIR: dataFolder() });
     const leave = async (method, route, body, headers = {}) => {
       const open = await openRequest(srv, {
         method,
@@ -316,25 +420,165 @@ describe('the log', () => {
     for (let i = 7; i <= 60; i += 1) await expect(200, 'GET', 'devices', { headers: phone.auth });
     await expect(429, 'GET', 'devices', { headers: phone.auth });
 
+    // A schedule, a refused one, the status, and a test that ntfy refuses (v1.8.1).
+    const put = (status, reminder) =>
+      expect(status, 'PUT', 'schedule', { headers: { ...json, ...laptop.auth }, body: JSON.stringify({ reminders: [reminder] }) });
+    await put(204, { rid: 'RIDMARK-kept', fireAt: Date.now() + DAY, title: 'TITLEMARK kept' });
+    await put(400, { rid: 'RIDMARK refused', fireAt: 0, title: 'TITLEMARK refused' });
+    await expect(200, 'GET', 'status', { headers: laptop.auth });
+    const tested = await expect(200, 'POST', 'test', { headers: laptop.auth });
+    assert.equal(JSON.parse(tested.text).error.status, 403);
+
     await expect(204, 'DELETE', `device/${laptop.id}`, { headers: laptop.auth });
     await expect(401, 'PUT', 'topic', { headers: { ...json, ...laptop.auth }, body: JSON.stringify({ topic: topics[1] }) });
     assert.equal(await health(srv), '{"ok":true,"reminders":"on"}');
     return secrets;
   }
 
-  for (const [name, networks, headerTrusted, stderr] of [
-    ['a server that trusts the peer prints only its start and stop lines', '127.0.0.0/8', true, ''],
-    ['one that does not adds the warning line, once', '10.0.0.0/8', false, 'mp-server: forwarding header ignored 1 times: check TRUSTED_PROXY_CIDRS\n'],
+  // Changes on purpose in v1.8.1: ntfy refuses a due reminder, so its one line is there too.
+  for (const [name, networks, headerTrusted, more] of [
+    ['a server that trusts the peer prints only its start and stop lines and that ntfy failed', '127.0.0.0/8', true, []],
+    ['one that does not adds the warning line, once', '10.0.0.0/8', false, ['mp-server: forwarding header ignored 1 times: check TRUSTED_PROXY_CIDRS']],
   ]) {
     test(name, { timeout: 60_000 }, async (t) => {
-      const srv = await start(t, { MP_KEYS: `${A.entry},${B.entry},${C.entry}`, CLIENT_IP_HEADER: HEADER, TRUSTED_PROXY_CIDRS: networks, DATA_DIR: dataDir });
+      const fake = await fakeNtfy(t);
+      const refusal = { status: 403, body: 'NTFYBODYMARK' };
+      fake.script(refusal, refusal);
+      const token = 'NTFYTOKENMARK';
+      const dir = dataFolder();
+      const due = { rid: 'RIDMARK-due', fireAt: Math.floor(Date.now() / MINUTE) * MINUTE, title: 'TITLEMARK due' };
+      const other = seeded(B, 'SENTTOPIC-seeded-000000', [due]);
+      writeState(dir, [other]);
+      const srv = await start(t, {
+        MP_KEYS: `${A.entry},${B.entry},${C.entry}`,
+        CLIENT_IP_HEADER: HEADER,
+        TRUSTED_PROXY_CIDRS: networks,
+        DATA_DIR: dir,
+        NTFY_SERVER: fake.url,
+        NTFY_TOKEN: token,
+      });
+      const first = await fake.next(1);
+      assert.equal(JSON.parse(first.body).message, due.title);
+      assert.equal(first.headers.authorization, `Bearer ${token}`);
       const secrets = await everything(srv, { headerTrusted });
       await srv.finish();
+      assert.equal(fake.requests.length, 2, 'the due reminder and the test');
       assert.equal(srv.output(), startLines(srv));
-      assert.equal(srv.stderr(), stderr);
+      const lines = ['mp-server: ntfy failed 1 times (last: 403)', ...more];
+      assert.deepEqual(srv.stderr().split('\n').sort(), ['', ...lines].sort());
+      secrets.push(token, 'TITLEMARK', 'RIDMARK', 'NTFYBODYMARK', fake.url, dir, other.id, other.token, other.device.tokenHash, other.device.topic);
       const printed = `${srv.output()}${srv.stderr()}`;
       for (const secret of secrets) assert.ok(!printed.includes(secret), `the output holds ${secret}`);
-      assert.equal(fs.existsSync(dataDir), false);
     });
   }
+});
+
+// SIGTERM runs the server's own shutdown on POSIX only.
+describe('SIGTERM with a message on its way', { skip: !POSIX }, () => {
+  for (const [name, answer, firstSent] of [
+    ['an accepted one is in the file as sent, and the next server never sends it again', {}, true],
+    ['an unanswered one stays `sending` in the file, ends as failed at the next start and is not sent again', { hold: true }, false],
+  ]) {
+    test(name, { timeout: 60_000 }, async (t) => {
+      const fake = await fakeNtfy(t);
+      fake.script(answer);
+      const dir = dataFolder();
+      const minute = Math.floor(Date.now() / MINUTE) * MINUTE;
+      const first = { rid: 'first', fireAt: minute - MINUTE, title: 'FIRST' };
+      writeState(dir, [seeded(A, TOPIC, [first])]);
+      const env = { MP_KEYS: A.entry, DATA_DIR: dir, NTFY_SERVER: fake.url };
+
+      const srv = await start(t, env);
+      assert.equal(JSON.parse((await fake.next(1)).body).message, 'FIRST');
+      assert.equal(await srv.finish(), 0);
+      assert.equal(srv.stderr(), '');
+      assert.equal(srv.output(), startLines(srv));
+      const state = stateIn(dir);
+      const [schedule] = state.schedules;
+      assert.deepEqual(schedule.reminders, firstSent ? [] : [first]);
+      assert.deepEqual(
+        schedule.batches.map((batch) => [batch.fireAt, batch.tries, batch.sending]),
+        firstSent ? [] : [[first.fireAt, 1, true]],
+      );
+      assert.equal(schedule.today.sent, firstSent ? 1 : 0);
+
+      // The sentinel: the same device, due too and not late, after the first one. A wrong resend would go before it.
+      schedule.sentAt -= MINUTE;
+      schedule.reminders.push({ rid: 'sentinel', fireAt: minute, title: 'SENTINEL' });
+      fs.writeFileSync(fileIn(dir), JSON.stringify(state));
+      const next = await start(t, env);
+      assert.equal(JSON.parse((await fake.next(2)).body).message, 'SENTINEL');
+      assert.equal(await next.finish(), 0);
+      assert.equal(next.stderr(), '');
+      assert.equal(fake.requests.length, 2, 'two requests from both runs');
+      const [after] = stateIn(dir).schedules;
+      assert.deepEqual(after.reminders, []);
+      assert.deepEqual([after.today.sent, after.today.failed], firstSent ? [2, 0] : [1, 1]);
+    });
+  }
+});
+
+describe('the file over restarts', () => {
+  test('devices and schedules stay; a removed label loses its own, and no trace of them stays', { skip: !POSIX, timeout: 60_000 }, async (t) => {
+    const dir = dataFolder();
+    const both = { MP_KEYS: `${A.entry},${B.entry}`, DATA_DIR: dir };
+    const srv = await start(t, both);
+    const add = async (key, mark) => {
+      const res = await unlock(srv, key.key, { topic: `${mark}TOPIC-000000000` });
+      assert.equal(res.status, 200, res.text);
+      const { deviceId, token } = JSON.parse(res.text);
+      const reminders = [{ rid: `${mark}rid`, fireAt: Date.now() + DAY, title: `${mark}TITLE` }];
+      assert.equal((await api(srv, 'PUT', 'schedule', { token, body: { reminders } })).status, 204);
+      return { id: deviceId, token };
+    };
+    const kept = await add(A, 'KEPT');
+    const gone = await add(B, 'GONE');
+    assert.equal(await srv.finish(), 0);
+    const traces = ['GONE', gone.id, sha256(gone.token), B.hash, B.label];
+    const marks = ['KEPTrid', 'KEPTTITLE', 'KEPTTOPIC', kept.id, ...traces];
+    const written = fs.readFileSync(fileIn(dir), 'utf8');
+    for (const mark of marks) assert.ok(written.includes(mark), `the file lacks ${mark}`);
+
+    const one = { MP_KEYS: A.entry, DATA_DIR: dir };
+    const second = await start(t, one);
+    // No request: the first beat alone writes what the start has dropped.
+    const corrected = await fileWhen(dir, (text) => !text.includes(gone.id));
+    for (const mark of traces) assert.ok(!corrected.includes(mark), `the file still holds ${mark}`);
+    assert.deepEqual(fs.readdirSync(dir), ['reminders.json']);
+    assert.equal((await api(second, 'GET', 'status', { token: gone.token })).status, 401);
+    assert.equal(await second.finish(), 0);
+
+    const third = await start(t, one);
+    const res = await api(third, 'GET', 'status', { token: kept.token });
+    assert.equal(res.status, 200, res.text);
+    const { topic, count } = JSON.parse(res.text);
+    assert.deepEqual([topic, count], ['KEPTTOPIC-000000000', 1]);
+  });
+
+  test('a server whose port is taken changes no byte of the file and sends nothing', async (t) => {
+    const fake = await fakeNtfy(t);
+    const dir = dataFolder();
+    const minute = Math.floor(Date.now() / MINUTE) * MINUTE;
+    writeState(dir, [seeded(A, TOPIC, [{ rid: 'due', fireAt: minute - MINUTE }])]);
+    // What a running server would correct at its first beat.
+    fs.chmodSync(fileIn(dir), 0o644);
+    fs.writeFileSync(`${fileIn(dir)}.tmp`, 'LEFTOVER');
+    const before = fs.readFileSync(fileIn(dir));
+    const mode = fs.statSync(fileIn(dir)).mode;
+    const taken = net.createServer();
+    await new Promise((resolve) => taken.listen(0, '127.0.0.1', resolve));
+    t.after(() => taken.close());
+
+    const { code, stderr } = await runServer({
+      args: ['--port', String(taken.address().port)],
+      env: cleanEnv({ MP_KEYS: A.entry, DATA_DIR: dir, NTFY_SERVER: fake.url }),
+    });
+    assert.equal(code, 1);
+    assert.match(stderr, /^mp-server: cannot listen on 127\.0\.0\.1:\d+: EADDRINUSE\n$/);
+    assert.deepEqual(fs.readFileSync(fileIn(dir)), before);
+    assert.equal(fs.statSync(fileIn(dir)).mode, mode);
+    assert.equal(fs.readFileSync(`${fileIn(dir)}.tmp`, 'utf8'), 'LEFTOVER');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['reminders.json', 'reminders.json.tmp']);
+    assert.equal(fake.requests.length, 0);
+  });
 });

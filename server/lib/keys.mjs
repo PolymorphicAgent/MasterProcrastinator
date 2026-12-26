@@ -14,8 +14,8 @@ import crypto from 'node:crypto';
 /** The shape of a key and of a device token: 32 bytes as base64url. */
 export const SECRET_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
-const LABEL = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
-const HASH = /^[0-9a-f]{64}$/;
+export const LABEL = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+export const HASH = /^[0-9a-f]{64}$/;
 const BUDGET = /^[1-9][0-9]{0,5}$/;
 
 export const KEY_USAGE =

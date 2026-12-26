@@ -4,22 +4,27 @@
 // only its SHA-256 is kept. A device belongs to its key, not only to the key's label: a saved record whose label is gone
 // from MP_KEYS, or now has another key, is dropped at start (revocation).
 //
-// Everything is synchronous, so a check and the change it allows are one step: callers add no await inside. Records live
-// in memory; v1.8.1 writes snapshot() to a file, when onChange() says so, and passes it back as `saved`. Every record
-// that leaves this module is a copy. Lookups are in Maps, so no id, label or token can reach a prototype.
+// Everything is synchronous, so a check and the change it allows are one step: callers add no await inside. This module
+// writes no file: onChange() says when there is something new, statefile.mjs writes snapshot() to DATA_DIR, and what it
+// reads back arrives here as `saved` (v1.8.1). Every record that leaves this module is a copy. Lookups are in Maps, so no
+// id, label or token can reach a prototype.
 
 import crypto from 'node:crypto';
 import { SECRET_SHAPE, newSecret, sha256Hex } from './keys.mjs';
 
 /** The most devices one key (label) may have. */
 export const MAX_DEVICES = 10;
+/** The shape of an ntfy topic. */
+export const TOPIC = /^[A-Za-z0-9_-]{16,64}$/;
+/** The shape of a device id: 8 random bytes as hex. */
+export const DEVICE_ID = /^[0-9a-f]{16}$/;
 
 /**
  * @param {object} options
  *   keys: parseKeys' Map (label to { label, hash, budget }).
  *   now: () => milliseconds.
  *   saved: records from an earlier snapshot(), already validated by the caller.
- *   onChange: runs once after each add, setTopic and remove that changed something.
+ *   onChange: runs once after each add, setTopic, touch and remove that changed something.
  */
 export function createDevices({ keys, now, saved = [], onChange = () => {} }) {
   const byId = new Map();
@@ -58,6 +63,21 @@ export function createDevices({ keys, now, saved = [], onChange = () => {} }) {
       if (typeof token !== 'string' || !SECRET_SHAPE.test(token)) return null;
       const record = byTokenHash.get(sha256Hex(token));
       return record ? { ...record } : null;
+    },
+
+    /** A copy of one device's record, or null for an unknown id. */
+    get(id) {
+      const record = byId.get(id);
+      return record ? { ...record } : null;
+    },
+
+    /** The device sent its schedule now: set lastSync. False for an unknown id. */
+    touch(id) {
+      const record = byId.get(id);
+      if (!record) return false;
+      record.lastSync = now();
+      onChange();
+      return true;
     },
 
     /** The devices of one label, oldest first: { id, created, lastSync } only. */

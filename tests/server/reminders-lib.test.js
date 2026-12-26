@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { describe, test } from 'node:test';
 import { createAddr } from '../../server/lib/addr.mjs';
-import { MAX_DEVICES, createDevices } from '../../server/lib/devices.mjs';
+import { DEVICE_ID, MAX_DEVICES, createDevices } from '../../server/lib/devices.mjs';
 import { matchKey, newSecret, parseKeys, runNewKey, sha256Hex } from '../../server/lib/keys.mjs';
 import { createLimiter } from '../../server/lib/limiter.mjs';
 
@@ -534,6 +534,30 @@ describe('createDevices', () => {
     const after = JSON.stringify(devices.snapshot());
     assert.ok(!after.includes(sha256Hex(token)) && !after.includes(TOPIC_2) && !after.includes(id));
     assert.equal(devices.remove('phone', id), false);
+    assert.equal(changes.length, 3);
+  });
+
+  // Changes on purpose in v1.8.1: get and touch.
+  test('get: a copy of one record, null for an unknown id', () => {
+    const { devices } = make();
+    const { id } = devices.add(phone, TOPIC);
+    assert.match(id, DEVICE_ID);
+    assert.deepEqual(devices.get(id), devices.snapshot()[0]);
+    devices.get(id).topic = TOPIC_2;
+    assert.equal(devices.get(id).topic, TOPIC);
+    for (const other of ['0'.repeat(16), '__proto__', 'constructor', undefined]) assert.equal(devices.get(other), null, String(other));
+  });
+
+  test('touch sets lastSync to now, on that device only, and says so', () => {
+    const { c, changes, devices } = make();
+    const one = devices.add(phone, TOPIC);
+    const two = devices.add(phone, TOPIC);
+    c.t += 5_000;
+    assert.equal(devices.touch(one.id), true);
+    assert.equal(devices.get(one.id).lastSync, c.t);
+    assert.equal(devices.get(two.id).lastSync, null);
+    assert.equal(changes.length, 3);
+    for (const other of ['0'.repeat(16), '__proto__']) assert.equal(devices.touch(other), false, other);
     assert.equal(changes.length, 3);
   });
 
