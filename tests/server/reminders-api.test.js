@@ -361,6 +361,19 @@ describe('the routes', () => {
 });
 
 describe('limits', () => {
+  // Another origin can send the first of these without a preflight, so it must neither pass nor cost the visitor a try.
+  test('a type that only holds or starts with application/json is 415 and costs no try', async (t) => {
+    const app = await start(t, { env: PROXY, now: clock().now });
+    const ip = '198.51.100.9';
+    for (const type of ['text/plain; x=application/json', 'application/jsonx', 'application/json-patch+json']) {
+      const res = await unlock(app, 'wrong', { ip, headers: { 'Content-Type': type } });
+      assert.deepEqual([res.status, res.text], [415, NOT_JSON], type);
+    }
+    for (let i = 0; i < 10; i += 1) assert.equal((await unlock(app, 'wrong', { ip })).status, 403, `try ${i + 1}`);
+    assert.equal((await unlock(app, 'wrong', { ip })).status, 429);
+    assert.deepEqual(app.lines, []);
+  });
+
   test('ten unlock tries per address in ten minutes: the eleventh is 429, another address passes', async (t) => {
     const c = clock();
     const app = await start(t, { env: PROXY, now: c.now });
@@ -372,7 +385,10 @@ describe('limits', () => {
     assert.equal(res.headers['cache-control'], 'no-store');
     assert.equal(res.headers['content-type'], 'application/json; charset=utf-8');
     assert.equal((await unlock(app, A.key, { ip: '198.51.100.8' })).status, 200);
-    c.t += 10 * MINUTE - 1;
+    // Refused tries are not recorded: enough of them to fill the limit, half-way, change nothing.
+    c.t += 5 * MINUTE;
+    for (let i = 0; i < 10; i += 1) assert.equal((await unlock(app, A.key, { ip })).status, 429);
+    c.t += 5 * MINUTE - 1;
     assert.equal((await unlock(app, A.key, { ip })).headers['retry-after'], '1');
     c.t += 1;
     assert.equal((await unlock(app, A.key, { ip })).status, 200);
@@ -401,7 +417,20 @@ describe('limits', () => {
     assert.deepEqual(app.lines, []);
   });
 
-  test('1,000 unlock tries an hour for everyone together; a blocked address\'s tries don\'t count', async (t) => {
+  test('a DELETE forgets the limit of the device it removed: not the caller\'s, and none when it removed nothing', async (t) => {
+    const app = await start(t, { env: PROXY, now: clock().now });
+    const a = await device(app, A);
+    const second = await device(app, A);
+    const b = await device(app, B);
+    for (let i = 0; i < 59; i += 1) assert.equal((await api(app, 'GET', 'devices', { token: a.token })).status, 200);
+    assert.equal((await api(app, 'DELETE', `device/${second.deviceId}`, { token: a.token })).status, 204);
+    assert.equal((await api(app, 'GET', 'devices', { token: a.token })).status, 429, 'after its own DELETE');
+    assert.equal((await api(app, 'DELETE', `device/${a.deviceId}`, { token: b.token })).status, 404);
+    assert.equal((await api(app, 'GET', 'devices', { token: a.token })).status, 429, 'after another key\'s refused DELETE');
+    assert.deepEqual(app.lines, []);
+  });
+
+  test('1,000 unlock tries an hour for everyone together; a refused try counts for neither limit', async (t) => {
     const c = clock();
     const app = await start(t, { env: PROXY, now: c.now });
     const blocked = [];
@@ -415,7 +444,10 @@ describe('limits', () => {
     }
     const res = await unlock(app, A.key, { ip: '198.51.100.250' });
     assert.deepEqual([res.status, res.text, res.headers['retry-after']], [429, TOO_MANY, '3600']);
-    c.t += 60 * MINUTE;
+    // Just before the hour ends, a new address is refused by everyone's limit ten times: none of it counts for the address.
+    c.t += 60 * MINUTE - 1;
+    for (let i = 0; i < 10; i += 1) assert.equal((await unlock(app, A.key, { ip: '198.51.100.250' })).status, 429);
+    c.t += 1;
     assert.equal((await unlock(app, A.key, { ip: '198.51.100.250' })).status, 200);
     assert.deepEqual(app.lines, []);
   });

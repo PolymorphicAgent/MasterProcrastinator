@@ -229,21 +229,30 @@ describe('createLimiter', () => {
     assert.equal(limiter.wait('k'), 10); // 9,999 ms: until the second one expires
   });
 
-  test('recording one drops every key that has nothing left', () => {
+  // The keys a call takes out of a Map: the limiter's own map can't be seen any other way.
+  const deletedBy = (t, call) => {
+    const spy = t.mock.method(Map.prototype, 'delete');
+    call();
+    const keys = spy.mock.calls.map((c) => c.arguments[0]);
+    spy.mock.restore();
+    return keys;
+  };
+
+  test('recording one drops every key that has nothing left', (t) => {
     const { c, limiter } = make(1);
     limiter.add('gone');
     c.t += 10_000;
-    limiter.add('other');
+    assert.deepEqual(deletedBy(t, () => limiter.add('other')), ['gone']);
     // A clock set back would bring a kept timestamp to life again: there is none.
     c.t -= 10_000;
     assert.equal(limiter.wait('gone'), 0);
   });
 
-  test('forget drops the key', () => {
+  test('forget drops the key', (t) => {
     const { limiter } = make(1);
     limiter.add('k');
     limiter.add('other');
-    limiter.forget('k');
+    assert.deepEqual(deletedBy(t, () => limiter.forget('k')), ['k']);
     assert.equal(limiter.wait('k'), 0);
     assert.equal(limiter.wait('other'), 10);
   });
@@ -305,11 +314,13 @@ describe('createAddr', () => {
     assert.equal(addr.who(req('127.0.0.1', { constructor: '203.0.113.9' })), '203.0.113.9');
   });
 
-  test('no peer', () => {
-    const { addr } = build(TUNNEL);
+  // A client that resets its connection leaves no peer: that says nothing about the trusted networks.
+  test('no peer: unknown, and no warning', () => {
+    const { addr, lines } = build(TUNNEL);
     assert.equal(addr.who(req(undefined)), 'unknown');
     assert.equal(addr.who({ headers: {} }), 'unknown');
     assert.equal(addr.who(req(undefined, header('203.0.113.9'))), 'unknown');
+    assert.deepEqual(lines, []);
   });
 
   test('two addresses of one /64 count as one, however they are written; of two /64 as two', () => {

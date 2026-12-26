@@ -107,7 +107,8 @@ export function createAddr({ env, now, log }) {
       if (header !== null && Object.hasOwn(req.headers, header)) {
         if (peer !== null && trusted !== null && trusted.check(peer.address, peer.family)) {
           client = parseAddress(req.headers[header]) ?? peer;
-        } else {
+        } else if (peer !== null) {
+          // No peer (a connection already reset) says nothing about the trusted networks.
           warn();
         }
       }
