@@ -287,28 +287,30 @@ describe('the hold: waited for 20 s, fresh, and the only way in', () => {
 
   test('a write whose wait for mp.tasks ends after 20 s is failed lock-wait and writes nothing; before that it waits', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+    const release = await holdLock('mp.tasks');
     try {
-      const release = await holdLock('mp.tasks');
       const w = world({ [D]: j(DEVICE) });
       let result = null;
       const p = w.keys.patch({ paused: true }).then((r) => { result = r; });
       await settle(19999, 1000);
       assert.equal(result, null, 'still waiting at 19,999 ms');
       await settle(1);
-      await finish(p);
-      assert.deepEqual(result, { status: 'failed', cause: 'lock-wait' });
+      await settle(0);
+      assert.deepEqual(result, { status: 'failed', cause: 'lock-wait' }, 'ended at 20,000 ms');
+      await p;
       await release();
       await settle(100);
       assert.deepEqual(w.snapshot(), { [D]: j(DEVICE) });
     } finally {
+      await release();
       mock.timers.reset();
     }
   });
 
   test('a write granted before 20 s is not cut off by the timer afterwards', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+    const release = await holdLock('mp.tasks');
     try {
-      const release = await holdLock('mp.tasks');
       const w = world();
       const p = w.keys.patch({ paused: true });
       await settle(19000, 1000);
@@ -316,6 +318,7 @@ describe('the hold: waited for 20 s, fresh, and the only way in', () => {
       assert.deepEqual(await finish(p), { status: 'ok' });
       assert.equal(w.stored(S), j({ paused: true }));
     } finally {
+      await release();
       mock.timers.reset();
     }
   });
@@ -428,6 +431,7 @@ describe('readForSend: one fresh read, and never an empty list for one it cannot
     await assert.rejects(() => w.keys.readForSend(), /readForSend: trusted/);
     await assert.rejects(() => w.keys.readForSend({ trusted: () => true }), /readForSend: trusted\(\)/);
     await assert.rejects(() => w.keys.readForSend({ trusted: () => ({ hasItems: true }) }), /readForSend: trusted\(\)/);
+    await assert.rejects(() => w.keys.readForSend({ trusted: () => ({ pendingForeign: null }) }), /readForSend: trusted\(\)/);
     assert.throws(() => createRemindersKeys({}), /createRemindersKeys: local/);
   });
 });
@@ -533,6 +537,12 @@ describe('buildSchedule: what is in it', () => {
     const off = build(items);
     assert.equal(off.body.includes('title'), false);
     assert.equal(off.body.includes('Plain'), false);
+  });
+
+  test('sorted by fire time, then rid: the eleventh repeat of an id stands before the second', () => {
+    const r = build(Array.from({ length: 11 }, () => it('same')));
+    const hash = r.list[0].rid.slice(0, 16);
+    assert.deepEqual(r.list.map((x) => x.rid), [`${hash}-0`, `${hash}-0-10`, `${hash}-0-11`, ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${hash}-0-${n}`)]);
   });
 
   test('the views are only read', () => {
