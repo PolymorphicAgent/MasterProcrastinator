@@ -3093,8 +3093,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - after `DELETE` of a device, `reminders.json` holds no trace of its topic or any of its titles once the coalesced
       write lands;
     - expiry, coalesced writes, and persistence across a restart.
-- [ ] **v1.8.2 — Reminders in the app** ★ (O24, U3; after v1.8.1; classic coexistence dimension, for the `/v1/` patch)
-  - **Status (2026-12-26 05:37 UTC):** planning (v1.8.1 merged 724fafd).
+- [x] **v1.8.2 — Reminders in the app** ★ (O24, U3; after v1.8.1; classic coexistence dimension, for the `/v1/` patch)
   - **Notifications tab:**
     - the access key and Unlock. The key field is then cleared, and only the token is stored, in `mp.reminders.device`;
     - the topic, with Generate (16 random bytes from `crypto.getRandomValues`, base64url). Nothing is pre-filled.
@@ -3128,8 +3127,8 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
       row), or during a send, leaves the server on the old schedule until the next visit (never `keepalive`, which
       could land a full schedule after a Pause's empty one);
     - status text from `/status`, including when the device expires;
-    - it sends whole minutes, leaves out what is over 400 days ahead and all but the 1,000 soonest, and cuts titles
-      itself;
+    - it sends whole minutes, leaves out what is over 399 days ahead (a day of margin under the server's 400) and all but
+      the 1,000 soonest, and cuts titles itself;
     - one budget, 245,760 bytes of UTF-8 (240 KB; the server's cap is 262,144): over it, titles are left out from
       the latest reminders back until the body fits, and status says how many. No reminder is dropped for size
       (1,000 without titles always fit), and a 413 shows as an error;
