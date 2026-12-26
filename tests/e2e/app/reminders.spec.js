@@ -10,7 +10,7 @@
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
-import { REAL_URL } from '../../helpers/urls.js';
+import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { setFake, fakes } from '../classic/inline-support.js';
 import { noWebGL, storeIdle, waitBooted } from './support.js';
@@ -155,8 +155,8 @@ test('RM8. a list that can\'t be read, and one the old-tab question is open for:
     await expect.poll(() => server.count('schedule')).toBe(2);
     await setFake(page, { putFail: 'backups' });
     const old = await context.newPage();
-    await old.route('**/old-tab', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>old</title>' }));
-    await old.goto('/old-tab');
+    await old.route(`**${SEED_URL}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>old</title>' }));
+    await old.goto(SEED_URL);
     await old.evaluate((list) => localStorage.setItem('hw.tasks', JSON.stringify(list)), [item('t_c', 'From an old tab')]);
     const question = page.locator('dialog.mp-foreign');
     await expect(async () => {
