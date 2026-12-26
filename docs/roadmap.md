@@ -3001,6 +3001,8 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - `node server/mp-server.mjs --new-key <label>` prints a new random key (32 bytes, base64url) once, plus the line to
       add to `MP_KEYS`: `label:sha256`, optionally followed by `:<reserved daily budget>` (v1.8.1).
     - A malformed entry makes reminders `'misconfigured'`; the site keeps serving.
+    - `TRUSTED_PROXY_CIDRS` set without `CLIENT_IP_HEADER`, or a network with a prefix of 0 (it would trust every peer),
+      makes reminders `'misconfigured'` too.
   - **`POST /api/reminders/unlock {key, topic}`:**
     - compares the key's hash with each configured one in constant time;
     - on success it creates a device with a server-chosen `deviceId` and that topic, and returns a random 256-bit token;
@@ -3008,7 +3010,8 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - every failure gets the same answer;
     - an 11th device on one key gets 409: "this key already has 10 devices".
   - **Auth.** Every other call sends `Authorization: Bearer <token>`, never in a URL or a cookie, so CSRF doesn't apply.
-    - Removing a label from `MP_KEYS` revokes its devices at the next start.
+    - Removing a label from `MP_KEYS` revokes its devices at the next start. So does putting a new key under an old label:
+      a device belongs to its key, not only to the label (provisional, for CP-3b).
     - `GET /api/reminders/devices` lists the key's devices (id, created, last sync), and
       `DELETE /api/reminders/device/<id>` forgets one of them, including the caller. Forgetting removes the device's
       token hash, topic, schedule and titles, and schedules a state write.
@@ -3019,8 +3022,8 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - authenticated calls are limited to 60 per 10 minutes per device;
     - body caps of 4 KB for unlock and 256 KB for schedules.
   - **The client address** is the socket peer.
-    - `CLIENT_IP_HEADER` (`cf-connecting-ip`) is used only when the peer is in `TRUSTED_PROXY_CIDRS`. `.env.example` sets
-      it to the tunnel network, e.g. `172.18.0.0/16`, with a comment explaining why.
+    - `CLIENT_IP_HEADER` (`cf-connecting-ip`) is used only when the peer is in `TRUSTED_PROXY_CIDRS`. What `.env.example`
+      and the compose file set for both comes with v1.8.3: this version adds only new files.
     - A request that carries the header from an untrusted peer is counted. The server logs one warning line with only the
       count: "forwarding header ignored N times: check TRUSTED_PROXY_CIDRS".
   - **Data structures:** devices and schedules live in `Map`s (or `Object.create(null)`). Client JSON is parsed with the
@@ -3029,12 +3032,10 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - Server tests:
     - dormancy and the key tool; a malformed `MP_KEYS` still serves `/` with 200, and `/api/health` says `'misconfigured'`;
     - token auth, revocation and the device list;
-    - after `DELETE` of a device, `reminders.json` holds no trace of its topic or any of its titles once the coalesced
-      write lands (with v1.8.1's state file);
     - isolation between keys and between devices;
     - both limiters and 429s, and the 409;
     - spoofed forwarding headers from an untrusted peer, and the warning count;
-    - the body caps.
+    - the body caps (the 4 KB one; the 256 KB cap's test is v1.8.1's, with the schedule route).
 - [ ] **v1.8.1 — Reminder schedules and the ntfy scheduler** ★
   - **Schedules.**
     - `PUT /api/reminders/schedule {reminders: [{rid, fireAt, title?}]}` replaces the calling device's schedule.
@@ -3081,6 +3082,9 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - permanent and transient failures;
     - titles with emoji, RTL text and CR/LF, and the 120-character cap;
     - `rid` validation and duplicates;
+    - the 256 KB body cap of the schedule route;
+    - after `DELETE` of a device, `reminders.json` holds no trace of its topic or any of its titles once the coalesced
+      write lands;
     - expiry, coalesced writes, and persistence across a restart.
 - [ ] **v1.8.2 — Reminders in the app** ★ (O24, U3; after v1.8.1; classic coexistence dimension, for the `/v1/` patch)
   - **Notifications tab:**
@@ -3160,6 +3164,16 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
       form `CMD` from v1.1.6 makes sure SIGTERM reaches node).
 
     `.env.example` is updated to match.
+  - **Deploy README, also:** how to run the key tool in the container so that the key reaches only the terminal; keys
+    come only from the key tool; `TRUSTED_PROXY_CIDRS` is the subnet of the compose network (`mp_default`); a leaked key
+    is replaced or its label removed, then a restart; a user who has lost all ten devices needs a new key, since
+    forgetting one needs a token.
+  - **Settings reach the container** (before CP-3b; without this reminders can't be turned on):
+    `deploy/docker-compose.mp.yml` passes every reminder setting (`MP_KEYS`, `CLIENT_IP_HEADER`, `TRUSTED_PROXY_CIDRS`
+    and v1.8.1's), with `deploy-compose.test.js` and `.env.example` in the same commit. It sets
+    `CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-cf-connecting-ip}`, so forgotten networks show as the warning line and not as
+    a silent shared limit. `.env.example` explains `TRUSTED_PROXY_CIDRS` in a comment.
+  - **check-container** covers `reminders.json`, as CP-3b step 2 says.
   - The version notes for 1.4–1.8 are complete.
   - Checkpoint CP-3b (§8).
 
@@ -3443,8 +3457,8 @@ page that didn't start. Tell us if a browser stays on the new version.
 **CP-3b (after v1.8.3): reminders.** While waiting, v1.9.0 may be built.
 1. Generate your key(s) with `--new-key` (reserve a budget for yours), set the environment, and create the data folder.
    With the CP-3a build open in a browser tab, deploy.
-2. Run `check-host --public` (it fails if reminders are `'misconfigured'`), and check-container (it now covers
-   `reminders.json`).
+2. Run `check-host --public` (it fails if reminders are `'misconfigured'`, for example when `TRUSTED_PROXY_CIDRS` is
+   set without `CLIENT_IP_HEADER`), and check-container (v1.8.3 extends it to cover `reminders.json`).
 3. Within 20 minutes, the open tab shows the update toast, and Reload brings up the new version. This is the first real
    update through Cloudflare.
 4. Unlock reminders on your phone and your computer, and subscribe to your topic in the ntfy app. The test
