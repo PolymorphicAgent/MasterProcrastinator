@@ -2,6 +2,7 @@
 // variables. B28: one rule colours `.desc a` and `.desc a:visited` with `var(--link)` (getComputedStyle reports a visited
 // link with its unvisited colour in every engine, and visiting a link would load another origin, which the guard fails on,
 // so the E2E checks the unvisited colour and this test pins the visited half).
+// v1.8.3 (B40): the same pin for the links of About and the version notes (`.markdown-body a`), whose visited half a browser can't show either.
 // Since v1.3.0 the rules run over every classic folder (CLASSIC_DIRS: the root and the snapshot v1/).
 
 import assert from 'node:assert/strict';
@@ -48,6 +49,27 @@ for (const dir of CLASSIC_DIRS) {
         assert.doesNotMatch(body, /\b(rgb|rgba|hsl|hsla|hwb|lab|lch|oklch)\(/, `${selectors} has a color function`);
         assert.doesNotMatch(body, /\b(red|blue|green|black|white|gray|grey|orange|yellow|purple|pink|cyan|magenta)\b/i, `${selectors} has a color keyword`);
       }
+    });
+  });
+
+  describe(`classic in ${dir}: B40: a link in About and in the version notes`, () => {
+    const rules = rulesOf(read('readmeModal.css'));
+    const only = (a, b) => {
+      const found = rules.filter((r) => r.selectors.includes(a) && r.selectors.includes(b));
+      assert.equal(found.length, 1, `exactly one rule has both ${a} and ${b}`);
+      return found[0].declarations;
+    };
+
+    test('one rule colours .markdown-body a and a:visited with var(--text), underlined with var(--link)', () => {
+      const d = only('.markdown-body a', '.markdown-body a:visited');
+      assert.equal(d.get('color'), 'var(--text)');
+      assert.equal(d.get('text-decoration'), 'underline');
+      assert.equal(d.get('text-decoration-color'), 'var(--link)');
+      assert.equal(d.get('text-underline-offset'), '2px');
+    });
+
+    test('the underline is 2 px on hover and on a keyboard focus', () => {
+      assert.equal(only('.markdown-body a:hover', '.markdown-body a:focus-visible').get('text-decoration-thickness'), '2px');
     });
   });
 
