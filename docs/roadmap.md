@@ -2994,7 +2994,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 `who()` trusts `CLIENT_IP_HEADER` only when the socket peer is in `TRUSTED_PROXY_CIDRS`, while Folio's trusts it from any peer.
 
 - [ ] **v1.8.0 — Reminder server: keys, devices, limits** ★
-  - **Status (2026-12-26 02:56 UTC):** built (89 new server tests; `npm test` green but 3 load failures that pass alone); in review.
+  - **Status (2026-12-26 03:06 UTC):** reviewed (8 minor findings, all test gaps but one log line; no fix loop); in Finalize.
   - **Dormant until configured.** Without `MP_KEYS`, every `/api/reminders/*` route answers 404 and the scheduler
     doesn't start. An invalid configuration does the same and is reported as `'misconfigured'` (above). Tested.
   - **Access keys.**
