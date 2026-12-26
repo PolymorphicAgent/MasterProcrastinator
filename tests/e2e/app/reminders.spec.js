@@ -51,6 +51,7 @@ const ALLOWED = {
   RM4: [refused('401', 'the load\'s send with the server\'s own 401')],
   RM6: [aborted, refused('404|429', 'a test, a Forget and a topic with refusals')],
   RM9: [refused('404|409|413|429', 'sends, a press and the status with each refusal')],
+  RM11: [aborted],
 };
 
 guard({ allow: (testInfo) => ALLOWED[testInfo.title.split('.')[0]] ?? [] });
@@ -701,5 +702,148 @@ test('RM10. the task dialog says what becomes of the lead times; while unlocked 
     await shows(dialogOf('New task'), TASK_WORDS.remindLocked, false);
     await cancel(dialogOf('New task'));
   });
+  expect(server.problems).toEqual([]);
+});
+
+/** What doesn't fit in a dialog on a narrow screen: a sideways scroll (of the page, the dialog or a box in it), or a control outside the dialog. */
+const misfits = (dialog) => dialog.evaluate((root) => {
+  const box = root.getBoundingClientRect();
+  const found = [];
+  const page = document.scrollingElement;
+  if (page.scrollWidth > page.clientWidth) found.push('the page scrolls sideways');
+  if (box.left < -0.5 || box.right > window.innerWidth + 0.5) found.push('the dialog is wider than the screen');
+  for (const node of [root, ...root.querySelectorAll('*')]) {
+    if (node.tagName === 'INPUT' || node.clientWidth === 0) continue; // a long topic scrolls inside its own field
+    if (getComputedStyle(node).overflowX !== 'visible' && node.scrollWidth > node.clientWidth + 1) found.push(`${node.className || node.tagName} scrolls sideways`);
+  }
+  for (const node of root.querySelectorAll('button, input, a, select, label.switch')) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue; // hidden
+    if (rect.left < box.left - 0.5 || rect.right > box.right + 0.5) found.push(`"${(node.textContent || node.type).slice(0, 30)}" is outside the dialog`);
+  }
+  return found;
+});
+
+test('RM11. at 390 and 320 px the tab (locked, on with a long topic and ten devices, leaving), About\'s question and its line fit: no sideways scroll, every control inside', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name === 'tablet', 'the narrow screens are set here; the desktop and the phone projects are enough (brief v1.8.2, Tests)');
+  const server = await mockReminders(context, { now: NOW.getTime(), topic: 'W'.repeat(64) });
+  for (let i = 1; i < 10; i += 1) server.devices.set(String(i).repeat(43), { id: String(i).repeat(16), created: NOW.getTime() - i * 86_400_000, lastSync: i % 2 ? NOW.getTime() : null });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const at = `${width}px`;
+
+    await test.step(`${at}: locked`, async () => {
+      await seedReminders(page, { mode: 'locked', list: LIST() });
+      await openReady(page);
+      const { dialog, panel } = await openTab(page);
+      await panel.getByRole('button', { name: 'Generate', exact: true }).click();
+      await panel.getByRole('button', { name: 'Unlock', exact: true }).scrollIntoViewIfNeeded();
+      expect(await misfits(dialog), at).toEqual([]);
+    });
+
+    await test.step(`${at}: on, a 64-character topic and ten devices`, async () => {
+      await seedReminders(page, { mode: 'on', list: LIST(), device: { token: TOKEN, deviceId: DEVICE_ID, topic: 'W'.repeat(64) } });
+      await openReady(page);
+      const { dialog, panel } = await openTab(page);
+      await expect(panel.locator('.notify-device-row')).toHaveCount(10);
+      await expect(panel.getByRole('textbox', { name: 'ntfy topic' })).toHaveValue('W'.repeat(64));
+      expect(await misfits(dialog), at).toEqual([]);
+      await panel.getByRole('button', { name: W.turnOff, exact: true }).scrollIntoViewIfNeeded();
+      expect(await misfits(dialog), `${at}, scrolled to the end`).toEqual([]);
+    });
+
+    await test.step(`${at}: About's question and the line of a failed Pause`, async () => {
+      await seedReminders(page, { mode: 'on', list: LIST() });
+      await openReady(page);
+      await expect.poll(async () => (await remindersState(page)).running).toBe(false);
+      await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+      await settings.getByRole('tab', { name: 'About', exact: true }).click();
+      const choice = settings.getByRole('switch', { name: ALWAYS_CLASSIC_TEXT, exact: true });
+      await choice.click();
+      const question = page.getByRole('dialog', { name: CW.title, exact: true });
+      await expect(question).toBeVisible();
+      expect(await misfits(question), at).toEqual([]);
+      server.answer('schedule', 'abort', { times: 1 });
+      await question.getByRole('button', { name: CW.pause, exact: true }).click();
+      const line = settings.locator('.classic-note');
+      await expect(line).toHaveText(`${CW.pausedUnconfirmed} ${CW.again}`);
+      await line.scrollIntoViewIfNeeded();
+      expect(await misfits(settings), at).toEqual([]);
+    });
+
+    await test.step(`${at}: leaving`, async () => {
+      server.answer('device', 'abort');
+      await seedReminders(page, { mode: 'leaving', list: LIST() });
+      await openReady(page);
+      const { dialog, panel } = await openTab(page);
+      await expect(panel.getByText(W.leaving, { exact: true })).toBeVisible();
+      await panel.getByRole('button', { name: W.tryAgain, exact: true }).click();
+      await expect(panel.locator('.notify-status')).toHaveText(W.noAnswer);
+      expect(await misfits(dialog), at).toEqual([]);
+      server.answer('device', null);
+    });
+  }
+  expect(server.problems).toEqual([]);
+});
+
+test('RM11. by keyboard: unlock, Pause and Resume, Turn off; the focus stays on a button that stays, else goes to the heading', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  await seedReminders(page, { mode: 'locked', list: LIST() });
+  await openReady(page);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const tab = dialog.getByRole('tab', { name: 'Notifications', exact: true });
+  const panel = dialog.locator('#settings-panel-notifications');
+  await dialog.getByRole('tab', { selected: true }).focus();
+  for (let i = 0; i < 8 && (await tab.getAttribute('aria-selected')) !== 'true'; i += 1) await page.keyboard.press('ArrowDown');
+  await expect(tab).toBeFocused();
+  const heading = panel.getByRole('heading', { name: W.title, exact: true });
+  const press = async (locator, key = 'Enter') => {
+    for (let i = 0; i < 40; i += 1) {
+      if (await locator.evaluate((e) => e === document.activeElement)) break;
+      await page.keyboard.press('Tab');
+    }
+    await expect(locator).toBeFocused();
+    await page.keyboard.press(key);
+  };
+
+  await press(panel.getByRole('button', { name: 'Generate', exact: true }));
+  await expect(panel.getByRole('textbox', { name: 'ntfy topic' })).not.toHaveValue('');
+  const key = panel.getByLabel('Access key');
+  await press(key, 'Home');
+  await page.keyboard.type(ACCESS_KEY);
+  await page.keyboard.press('Enter');
+  await run(page, 1000);
+  expect(server.calls, 'Enter in the field sends nothing (B11)').toEqual([]);
+  await press(panel.getByRole('button', { name: 'Unlock', exact: true }));
+  await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
+  await expect(heading, 'Unlock is gone').toBeFocused();
+
+  const pause = panel.getByRole('button', { name: W.pause, exact: true });
+  const resume = panel.getByRole('button', { name: W.resume, exact: true });
+  await press(pause);
+  await expect(panel.getByText(W.paused, { exact: true })).toBeVisible();
+  await expect(resume, 'the same button, in the same place').toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(panel.getByText(W.on, { exact: true })).toBeVisible();
+  await expect(pause).toBeFocused();
+
+  const off = panel.getByRole('button', { name: W.turnOff, exact: true });
+  const question = page.getByRole('dialog', { name: W.turnOffTitle, exact: true });
+  await press(off);
+  await expect(question.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(question).toBeHidden();
+  await expect(off).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(question).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(question.getByRole('button', { name: W.turnOffConfirm, exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panel.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
+  await expect(heading, 'Turn off is gone').toBeFocused();
   expect(server.problems).toEqual([]);
 });
