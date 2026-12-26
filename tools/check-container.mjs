@@ -7,8 +7,8 @@
 //   node check-container.mjs [--app <dir>] [--data <dir>] [--json]       --app default /app, --data default $DATA_DIR, else /data
 //
 // Linux only. `--help` is answered (exit 0) before the platform check, on every OS; any other run elsewhere prints "run this inside
-// the container" and exits 2. This file imports nothing of the repository except <app>/server/lib/{paths,allowlist,swblock}.mjs
-// (the image's own copies), because it runs from a single-file mount.
+// the container" and exits 2. This file imports nothing of the repository except
+// <app>/server/lib/{paths,allowlist,swblock,statefile}.mjs (the image's own copies), because it runs from a single-file mount.
 //
 // Checks (each id can fail on the setting it exists for; a test in tests/unit/check-container.test.js plants each one):
 //   user       uid, gid and every supplementary group are not 0 (group root can write root-group files)
@@ -24,9 +24,13 @@
 //              non-root process has CapEff 0 whatever cap_drop says
 //   read-only  creating <app>/.mp-ro-probe-<pid>-<8 hex> fails with EROFS (or /proc/self/mountinfo shows the mount as ro). EACCES
 //              fails: /app is root-owned, so uid 1000 gets EACCES with or without read_only, and only EROFS proves the mount
+//   reminders  (v1.8.3) <data>/reminders.json, judged by the image's own statefile.mjs (openState, which changes nothing) and
+//              then by its mode: nothing for group and others. No file yet passes, with a detail of its own. It prints no
+//              value of the file, and never mounts the reminder routes or starts the scheduler (a second one would send)
 // Output and exit codes are those of tools/look.mjs: one line per check "ok|FAIL|warn <id> <detail>", a summary, --json for
 // [{ id, ok, detail }]; exit 0 all passed, 1 a check failed, 2 a usage error or the tool couldn't run. The only files it writes
-// are its probe files, each with a unique name and removed in a `finally`. Importing it prints nothing and starts nothing.
+// are its probe files (and the one openState makes), each with a unique name and removed again. Importing it prints nothing and
+// starts nothing.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -36,7 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
 export const USAGE = 'usage: node check-container.mjs [--app <dir>] [--data <dir>] [--json]   (Linux only: run it inside the container)';
-export const CHECK_IDS = Object.freeze(['user', 'data', 'resolver', 'precache', 'pid1', 'caps', 'read-only']);
+export const CHECK_IDS = Object.freeze(['user', 'data', 'resolver', 'precache', 'pid1', 'caps', 'read-only', 'reminders']);
 const SELF = fileURLToPath(import.meta.url);
 
 class UsageError extends Error {}
@@ -361,6 +365,53 @@ export function probeReadOnly({ app, fsx = fs, pid, hex, readMountInfo = () => n
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// reminders
+
+const STATE_FILE = 'reminders.json';
+// A placeholder, not this machine's folder; always with the file's name, since mode 600 on the folder would lock the server out.
+const STATE_ON_HOST = `<the data folder>/${STATE_FILE}`;
+
+/** The reason openState gave (it holds no value and no path), followed by the way out. */
+function refusal(reason) {
+  if (reason.startsWith('DATA_DIR')) return `${reason}: see the \`data\` check`;
+  if (reason === `${STATE_FILE} is not valid`) return `${reason}: see deploy/README.md, "Reminders (v1.8)"`;
+  if (/can't be read \((EACCES|EPERM)\)$/.test(reason)) return `${reason}: on the host run: sudo chown 1000:1000 ${STATE_ON_HOST} and sudo chmod 600 ${STATE_ON_HOST}`;
+  return reason;
+}
+
+/**
+ * <data>/reminders.json, as the server would take it: the image's own statefile.mjs judges it (openState changes nothing), and
+ * the mode is looked at here, since openState accepts a file that others can read. Nothing of the file is printed, and neither
+ * the reminder routes nor the scheduler are touched.
+ */
+export async function checkReminders({ data, app, fsx = fs, importModule = (url) => import(url) }) {
+  let stats;
+  try {
+    stats = fsx.lstatSync(path.join(data, STATE_FILE));
+  } catch (err) {
+    if (err?.code === 'ENOENT') return pass('reminders', `no ${STATE_FILE} yet: the server writes it at the first unlock`);
+    return fail('reminders', `cannot look at ${STATE_FILE} (${codeOf(err)}): see the \`data\` check`);
+  }
+  let statefile;
+  try {
+    statefile = await importModule(pathToFileURL(path.join(app, 'server', 'lib', 'statefile.mjs')).href);
+  } catch (err) {
+    return fail('reminders', `cannot load server/lib/statefile.mjs from --app (${codeOf(err)})`);
+  }
+  let state;
+  try {
+    state = await statefile.openState({ dir: data, root: app });
+  } catch (err) {
+    return fail('reminders', `the reminders check could not run (${codeOf(err)})`);
+  }
+  if (!state.ok) return fail('reminders', refusal(state.reason));
+  const mode = stats.mode & 0o777;
+  const shown = mode.toString(8).padStart(4, '0');
+  if (mode & 0o077) return fail('reminders', `${STATE_FILE} has mode ${shown}: others can read the topics; on the host run: sudo chmod 600 ${STATE_ON_HOST}`);
+  return pass('reminders', `${STATE_FILE} is valid, mode ${shown}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // the run
 
 const readQuietly = (fsx, file) => {
@@ -386,6 +437,7 @@ export async function runChecks({ app, data }, deps = {}) {
     judgePid1(readQuietly(fsx, '/proc/1/cmdline'), deps.selfPath ?? SELF),
     judgeCaps(readQuietly(fsx, '/proc/self/status')),
     probeReadOnly({ app, fsx, pid, hex: hex(), readMountInfo: () => readQuietly(fsx, '/proc/self/mountinfo') }),
+    await checkReminders({ data, app, fsx, importModule: deps.importModule }),
   ];
 }
 
