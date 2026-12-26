@@ -16,13 +16,14 @@
 //   RM9  a 409 or 413 retried on a timer; a 429 retried before Retry-After; each answer's sentence not shown
 //   RM10 main.js not handing the list the engine; the defaults given to an Edit or while locked
 //   RM11 a row of the tab that doesn't wrap at 390 or 320 px; a control that can't be reached or pressed by keyboard; the focus lost
+//   RM12 the raw export holding a reminder key (classic's twin is in sync-notices.spec.js); an unreadable list sent as an empty one
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { setFake, fakes } from '../classic/inline-support.js';
-import { cardOfApp, noWebGL, openEdit, storedList, storeIdle, waitBooted } from './support.js';
+import { cardOfApp, downloadOf, noWebGL, openEdit, storedList, storeIdle, waitBooted } from './support.js';
 import {
   ACCESS_KEY, DEVICE_ID, NEW_TOKEN, OFF, TOKEN, TOPIC, UNAUTHORIZED, mockReminders, remindersState, remindersStored, seedReminders, tooMany,
 } from './reminders-support.js';
@@ -846,4 +847,19 @@ test('RM11. by keyboard: unlock, Pause and Resume, Turn off; the focus stays on 
   await expect(panel.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
   await expect(heading, 'Turn off is gone').toBeFocused();
   expect(server.problems).toEqual([]);
+});
+
+test('RM12. Export raw data over a list that can\'t be read, with reminders on: only the list, no reminder key, token or topic, and nothing is sent', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  const server = await mockReminders(context, { now: NOW.getTime() });
+  const raw = '[{"id":"t_x","title":"cut';
+  await seedReminders(page, { mode: 'on', list: raw, settings: { includeTitles: true } });
+  await openReady(page);
+  const notice = page.locator('#notices [data-notice="read-only"]');
+  const out = await downloadOf(page, () => notice.getByRole('button', { name: 'Export raw data', exact: true }).click());
+  expect(JSON.parse(out.text).keys).toEqual({ 'hw.tasks': raw });
+  for (const secret of ['mp.reminders', TOKEN, TOPIC, DEVICE_ID]) expect(out.text.includes(secret), secret).toBe(false);
+  await run(page, 31_000);
+  await run(page, PERIOD_MS);
+  expect(server.calls).toEqual([]);
 });
