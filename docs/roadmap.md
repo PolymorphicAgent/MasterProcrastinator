@@ -3191,14 +3191,24 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     `.env.example` is updated to match.
   - **Deploy README, also:** how to run the key tool in the container so that the key reaches only the terminal; keys
     come only from the key tool; `TRUSTED_PROXY_CIDRS` is the subnet of the compose network (`mp_default`); a leaked key
-    is replaced or its label removed, then a restart; a user who has lost all ten devices needs a new key, since
-    forgetting one needs a token.
+    is replaced or its label removed, then `up -d` (not `docker compose restart`, which keeps the old settings); a user
+    who has lost all ten devices needs a new key, since forgetting one needs a token.
+  - **Deploy README, the key tool's command:** after `docker compose -f deploy/docker-compose.mp.yml build mp`,
+    `docker run --rm --pull never --network none --log-driver none mp:local node server/mp-server.mjs --new-key owner`.
+  - **Deploy README, what leaked or was lost:** a key is replaced or removed as above. A leaked topic, `reminders.json`
+    or a backup of it needs a new topic on every device in the file (a new access key alone changes nothing). A lost
+    phone is forgotten from another device, and a topic it shared is changed. A leaked `NTFY_TOKEN` is revoked at the
+    ntfy server and replaced, then `up -d`.
+  - **Deploy README, what a rollback leaves:** before v1.8 reminders stop, `reminders.json` stays on the disk with its
+    topics and titles, and nobody can delete their data from the app meanwhile. Deploying forward again resumes the old
+    schedules until each device has opened the new version, unless the file was moved away first.
   - **Settings reach the container** (before CP-3b; without this reminders can't be turned on):
     `deploy/docker-compose.mp.yml` passes every reminder setting (`MP_KEYS`, `CLIENT_IP_HEADER`, `TRUSTED_PROXY_CIDRS`
     and v1.8.1's), with `deploy-compose.test.js` and `.env.example` in the same commit. It sets
     `CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-cf-connecting-ip}`, so forgotten networks show as the warning line and not as
     a silent shared limit. `.env.example` explains `TRUSTED_PROXY_CIDRS` in a comment.
-  - **check-container** covers `reminders.json`, as CP-3b step 2 says.
+  - **check-container** covers `reminders.json`, as CP-3b step 2 says. An absent file passes, with a detail of its own
+    (the server writes it at the first unlock), so after an unlock the line must read "is valid".
   - **Deploy README, from v1.8.1:**
     - set `PUBLIC_URL`;
     - a reservation of 20 or less needs a lower `DEVICE_DAILY_BUDGET`, and reservations that add up to the whole global
@@ -3211,7 +3221,11 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - restoring an old `reminders.json` brings back devices forgotten since and can repeat reminders of the last
       6 hours;
     - the new log lines.
-  - The version notes for 1.4–1.8 are complete.
+  - The version notes for 1.4–1.8 are complete. Three edits: `1.8.md` names the **All-day reminder time** and gains a line
+    on devices and one on classic's line; the root `ABOUT.md`'s Reminders sentence names the All-day reminder time the
+    same way, and nothing else in it changes; `1.7.md`'s line on a new version that doesn't start says what the page
+    does.
+  - **B40** (§10): classic's About links can be read on a dark theme (`v1/css/readmeModal.css`, CSS only).
   - Checkpoint CP-3b (§8).
 
 ### v1.9 — Feedback (Folio unification last, per A2)
@@ -3492,15 +3506,21 @@ page that didn't start. Tell us if a browser stays on the new version.
    sign-off doesn't wait for this step; tell us the result later.
 
 **CP-3b (after v1.8.3): reminders.** While waiting, v1.9.0 may be built.
-1. Generate your key(s) with `--new-key` (reserve a budget for yours), set the environment, and create the data folder.
-   With the CP-3a build open in a browser tab, deploy.
-2. Run `check-host --public` (it fails if reminders are `'misconfigured'`, for example when `TRUSTED_PROXY_CIDRS` is
-   set without `CLIENT_IP_HEADER`), and check-container (v1.8.3 extends it to cover `reminders.json`).
+1. Export a backup from the live site. Keep a browser tab open on the CP-3a build. On the homelab: check out the
+   commit, then follow `deploy/README.md`, "Reminders (v1.8)": build, make your key and add `:<reservation>` to its
+   entry, read the subnet, **add** the lines to the `deploy/.env` you have (the data folder is there since CP-1). Stop
+   the container, read `mp-server: stopped`, and start it.
+2. Run `check-host --public`: `health` must say `ok, reminders on` (`off` passes too, but means that `MP_KEYS` didn't
+   arrive). Run `check-container`; its `reminders` line may say `no reminders.json yet`. Run it again after step 4: now
+   it must say `reminders.json is valid, mode 0600`. If it still says `no reminders.json yet`, the file isn't where the
+   check looks: the README's section says what to look at.
 3. Within 20 minutes, the open tab shows the update toast, and Reload brings up the new version. This is the first real
    update through Cloudflare.
 4. Unlock reminders on your phone and your computer, and subscribe to your topic in the ntfy app. The test
    notification and a real reminder both arrive, at the right local time.
-5. `docker logs` shows no "forwarding header ignored" warning.
+5. After step 4, `docker compose -f deploy/docker-compose.mp.yml logs mp` shows no "forwarding header ignored" line.
+   (Only requests about reminders can cause it. No line means that no header was ignored; it doesn't prove that
+   Cloudflare's header arrives, so keep any setting that removes visitor addresses off for this hostname.)
 6. Answer the v1.9.1 gate questions: is Folio's refactor done, where does its feedback service live now, and may agents
    create a branch in the Folio repo?
 
@@ -3693,6 +3713,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B37 | **New (v1.2.0's planning):** in classic 1.1, a link that shows its URL shows the URL's format and C1 control characters as typed (bidi controls, zero-width characters, U+0085), so `https://x.com/` + U+202E + `fdp.exe` reads as `…/exe.pdf` while it leads elsewhere | v1.2.0 (the new app); classic: not planned (the owner, 2026-12-14) |
 | B38 | **New (v1.4.3's planning):** the Undo of a delete (single Delete, Clear completed, Clear past) puts an item back at the end of the list when the item next to it has no id or is `null` | v1.4.3 |
 | B39 | **New (v1.6.0's planning):** the new app's Data import stores a theme that has no `vars` as it is, and classic 1.1 then throws at every load, so the custom theme tiles and the theme editor of `/v1/` are gone | v1.6.0 (the owner is told) |
+| B40 | **New (v1.8.3's planning):** classic 1.1's About shows its links in the browser's default blue on the dark presets (1.75:1 in Midnight), the reminders link of v1.8.2 among them | v1.8.3 |
 
 ## 11. Out of scope
 
