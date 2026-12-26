@@ -2,21 +2,30 @@
 //
 //   const app = await mountApp({ MP_KEYS: makeKey().entry }, { now });  t.after(app.close);
 //   const res = await unlock(app, key, { ip: '198.51.100.7' });
+//   const { token } = await device(app, key);  await api(app, 'PUT', 'schedule', { token, body: { reminders: [] } });
 //   const open = await openRequest(app, { method: 'POST', path: '/api/reminders/unlock', headers });
 //   open.send(body); const answer = await open.response();
 //
 // Nothing here waits by the clock: a test injects `now`, and openRequest waits for the server's own "100 Continue".
 // fakeTime is a clock with its timers, and fakeNtfy an ntfy server on this machine (v1.8.1).
 
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { createDevices } from '../../server/lib/devices.mjs';
 import { createMpServer } from '../../server/lib/create-server.mjs';
 import { newSecret, sha256Hex } from '../../server/lib/keys.mjs';
+import { createScheduler } from '../../server/lib/scheduler.mjs';
+import { createSchedules } from '../../server/lib/schedules.mjs';
 import { mountReminders } from '../../server/routes/reminders.mjs';
 import { REPO_ROOT, request } from '../helpers/mpserver.js';
 
 export const TOPIC = 'topic-0123456789abcdef';
+/** An ntfy server that isn't there: fetch refuses port 9 without a connection. No test may reach the real one. */
+export const NOWHERE = 'http://127.0.0.1:9';
 
 /** Every setting a reminder server reads, or will read. */
 const SETTINGS = [
@@ -53,20 +62,73 @@ export function unlock(srv, key, { topic = TOPIC, ip, headers = {} } = {}) {
   });
 }
 
+/** The clock of a test that moves it by hand: c.now is what the module gets, c.t the time. */
+export const T0 = 1_700_000_000_000;
+export function clock(t0 = T0) {
+  const c = { t: t0, now: () => c.t };
+  return c;
+}
+
+/** A new header address at every call. */
+let addresses = 0;
+export function nextIp() {
+  addresses += 1;
+  return `10.${(addresses >> 16) & 0xff}.${(addresses >> 8) & 0xff}.${addresses & 0xff}`;
+}
+
+/** A request to one route. A `body` is sent as application/json unless `headers` says otherwise. */
+export function api(app, method, route, { token, body, headers = {} } = {}) {
+  return request(app, `/api/reminders/${route}`, {
+    method,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
+    },
+    body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+/** Unlock with `key` (of makeKey) and return { deviceId, token }. */
+export async function device(app, key, options = {}) {
+  const res = await unlock(app, key.key, { ip: nextIp(), ...options });
+  assert.equal(res.status, 200, res.text);
+  return JSON.parse(res.text);
+}
+
+/** The default fetch of mountApp: no test reaches another machine by mistake. */
+function loopbackOnly(url, options) {
+  if (new URL(url).hostname !== '127.0.0.1') throw new Error('mountApp: a test must not reach another host');
+  return globalThis.fetch(url, options);
+}
+
 /**
- * The real module behind the real server, in this process, on a free port. Returns { server, port, lines, devices, calls,
- * close }: `lines` is what the module logged, `devices` its device store (undefined unless it is on), and `calls` one
- * { req, res, done } per request that reached the handler, `done` being the handler's promise.
+ * The real module behind the real server, in this process, on a free port. Returns { server, port, dir, lines, devices,
+ * schedules, scheduler, calls, close }: `dir` is DATA_DIR (a new folder when `env` has none, removed by close()), `lines`
+ * what the module logged, the three stores undefined unless it is on, and `calls` one { req, res, done } per request that
+ * reached the handler, `done` being the handler's promise. NTFY_SERVER is nowhere unless `env` gives one.
+ *
+ * Without `timers` or `time` the module gets timers that never fire, so no beat runs in real time against a clock moved by
+ * hand. `time` is a fakeTime: its clock and timers, and its advance() then awaits the scheduler's idle(). close() waits for
+ * an open POST by those timers, so a test ends every POST it holds open before it closes.
  */
-export async function mountApp(env, { now } = {}) {
+export async function mountApp(env, { now, time, timers, fetch = loopbackOnly, makeSchedules = createSchedules, makeScheduler = createScheduler } = {}) {
   const lines = [];
   const calls = [];
   const app = { lines, calls };
-  const mounted = await mountReminders(env, {
-    now,
+  const made = env.DATA_DIR === undefined ? fs.mkdtempSync(path.join(os.tmpdir(), 'mp-app-')) : null;
+  const settings = { ...env, DATA_DIR: env.DATA_DIR ?? made, NTFY_SERVER: env.NTFY_SERVER ?? NOWHERE };
+  app.dir = settings.DATA_DIR;
+  const mounted = await mountReminders(settings, {
+    now: now ?? time?.now,
+    timers: timers ?? time?.timers ?? fakeTime().timers,
+    fetch,
     log: (line) => lines.push(line),
     makeDevices: (options) => (app.devices = createDevices(options)),
+    makeSchedules: (options) => (app.schedules = makeSchedules(options)),
+    makeScheduler: (options) => (app.scheduler = makeScheduler(options)),
   });
+  if (time && app.scheduler) time.idle = app.scheduler.idle;
   const handler = (req, res) => {
     const done = mounted.handler(req, res);
     calls.push({ req, res, done });
@@ -77,11 +139,15 @@ export async function mountApp(env, { now } = {}) {
   app.server = server;
   app.port = server.address().port;
   app.close = async () => {
-    await mounted.close();
-    const closed = new Promise((resolve) => server.close(resolve));
-    // A stalled body would hold the close otherwise.
-    server.closeAllConnections();
-    await closed;
+    try {
+      await mounted.close();
+    } finally {
+      const closed = new Promise((resolve) => server.close(resolve));
+      // A stalled body would hold the close otherwise.
+      server.closeAllConnections();
+      await closed;
+      if (made !== null) fs.rmSync(made, { recursive: true, force: true });
+    }
   };
   return app;
 }

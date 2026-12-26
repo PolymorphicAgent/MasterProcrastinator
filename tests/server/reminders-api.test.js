@@ -1,19 +1,22 @@
 // The reminder server's routes (v1.8.0, item 5), over HTTP: the real module behind the real server, in this process
-// (reminders.helpers.js). The clock is injected where a limit's window matters; nothing here sleeps.
+// (reminders.helpers.js). The clock is injected where a limit's window matters; nothing here sleeps. The routes of the
+// schedules are reminders-sync.test.js's; here they are in the route tables.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { after, afterEach, before, describe, mock, test } from 'node:test';
 import { newSecret, sha256Hex } from '../../server/lib/keys.mjs';
 import { mountReminders } from '../../server/routes/reminders.mjs';
 import { rawRequest, request } from '../helpers/mpserver.js';
-import { TOPIC, makeKey, mountApp, openRequest, unlock } from './reminders.helpers.js';
+import { NOWHERE, T0, TOPIC, api, clock, device as unlockDevice, makeKey, mountApp, nextIp, openRequest, unlock } from './reminders.helpers.js';
 
 const A = makeKey('phone');
 const B = makeKey('laptop');
 const KEYS = `${A.entry},${B.entry}`;
 const PROXY = { CLIENT_IP_HEADER: 'CF-Connecting-IP', TRUSTED_PROXY_CIDRS: '127.0.0.0/8' };
 const TOPIC_2 = 'other-topic-fedcba9876543210';
-const T0 = 1_700_000_000_000;
 const MINUTE = 60_000;
 const BASE = '/api/reminders';
 
@@ -34,11 +37,6 @@ before(() => {
 after(() => mock.restoreAll());
 afterEach(() => assert.deepEqual(printed.splice(0), []));
 
-function clock() {
-  const c = { t: T0, now: () => c.t };
-  return c;
-}
-
 /** A started app, closed when the test ends. */
 async function start(t, { env = {}, now } = {}) {
   const app = await mountApp({ MP_KEYS: KEYS, ...env }, { now });
@@ -46,34 +44,10 @@ async function start(t, { env = {}, now } = {}) {
   return app;
 }
 
-/** A new header address at every call. */
-let addresses = 0;
-const nextIp = () => {
-  addresses += 1;
-  return `10.${(addresses >> 16) & 0xff}.${(addresses >> 8) & 0xff}.${addresses & 0xff}`;
-};
-
-/** A request to one route. A `body` is sent as application/json unless `headers` says otherwise. */
-function api(app, method, route, { token, body, headers = {} } = {}) {
-  return request(app, `${BASE}/${route}`, {
-    method,
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...headers,
-    },
-    body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
-
 const setTopic = (app, token, topic) => api(app, 'PUT', 'topic', { token, body: { topic } });
 
-/** Unlock and return { deviceId, token }. */
-async function device(app, key = A, options = {}) {
-  const res = await unlock(app, key.key, { ip: nextIp(), ...options });
-  assert.equal(res.status, 200, res.text);
-  return JSON.parse(res.text);
-}
+/** Unlock a device of `key` and return { deviceId, token }. */
+const device = (app, key = A, options = {}) => unlockDevice(app, key, options);
 
 /** What must be the same for two answers to be told apart by nobody: the status, the body and every header but Date. */
 function bytesOf({ status, headers, text }) {
@@ -772,6 +746,12 @@ describe('paths and methods', () => {
       `${BASE}/devices/.`,
       `${BASE}/devices/x`,
       `${BASE}/topic/x`,
+      // Changes on purpose in v1.8.1: the routes of the schedules take nothing after their name.
+      `${BASE}/schedule/`,
+      `${BASE}/schedule/x`,
+      `${BASE}/status/x`,
+      `${BASE}/test/x`,
+      `${BASE}/Status`,
       `${BASE}/device`,
       `${BASE}/device/`,
       `${BASE}/device/${one.deviceId}/`,
@@ -801,7 +781,8 @@ describe('paths and methods', () => {
   test('another method is 405 with Allow, HEAD and OPTIONS too, and no CORS header', async (t) => {
     const app = await start(t, { env: PROXY });
     const one = await device(app);
-    const routes = { unlock: 'POST', devices: 'GET', 'device/0123456789abcdef': 'DELETE', topic: 'PUT' };
+    // Changes on purpose in v1.8.1: the three routes of the schedules.
+    const routes = { unlock: 'POST', devices: 'GET', 'device/0123456789abcdef': 'DELETE', topic: 'PUT', schedule: 'PUT', status: 'GET', test: 'POST' };
     for (const [route, allowed] of Object.entries(routes)) {
       for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
         if (method === allowed) continue;
@@ -825,6 +806,10 @@ describe('not on', () => {
     ['GET', 'devices'],
     ['DELETE', 'device/0123456789abcdef'],
     ['PUT', 'topic'],
+    // Changes on purpose in v1.8.1.
+    ['PUT', 'schedule'],
+    ['GET', 'status'],
+    ['POST', 'test'],
     ['OPTIONS', 'unlock'],
   ];
   const cases = [
@@ -862,9 +847,12 @@ describe('not on', () => {
     }
   });
 
-  test('on: plain properties too, and nothing is logged at mount', async () => {
+  // Changes on purpose in v1.8.1: a module that is on needs a folder for its file.
+  test('on: plain properties too, and nothing is logged at mount', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-api-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const logged = [];
-    const mounted = await mountReminders({ MP_KEYS: KEYS, ...PROXY }, { log: (line) => logged.push(line) });
+    const mounted = await mountReminders({ MP_KEYS: KEYS, ...PROXY, DATA_DIR: dir, NTFY_SERVER: NOWHERE }, { log: (line) => logged.push(line) });
     assert.equal(mounted.state, 'on');
     assert.deepEqual(Object.keys(mounted), ['state', 'handler', 'close']);
     for (const name of Object.keys(mounted)) assert.ok('value' in Object.getOwnPropertyDescriptor(mounted, name), name);

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { runChecks } from '../../tools/check-host.mjs';
 import { REPO_ROOT, rawRequest, request, runServer, startServer } from '../helpers/mpserver.js';
-import { TOPIC, cleanEnv, makeKey, openRequest, unlock } from './reminders.helpers.js';
+import { NOWHERE, TOPIC, cleanEnv, makeKey, openRequest, unlock } from './reminders.helpers.js';
 
 const A = makeKey('phone');
 const B = makeKey('laptop');
@@ -21,18 +21,24 @@ const BASE = '/api/reminders';
 const HEADER = 'CF-Connecting-IP';
 const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 
-// DATA_DIR of every server here: v1.8.0 neither reads it nor makes it.
+// The folder of every DATA_DIR here. `neverMade` is what a server that is off is given: it neither reads nor makes it.
 let tmp;
-let dataDir;
+let neverMade;
 before(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-reminders-'));
-  dataDir = path.join(tmp, 'never-made');
+  neverMade = path.join(tmp, 'never-made');
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-/** A server with `env` and none of the shell's reminder settings. finish() stops it and resolves once its output is in. */
+/** A new DATA_DIR, for a server that is on (changes on purpose in v1.8.1: it needs one). */
+const dataFolder = () => fs.mkdtempSync(path.join(tmp, 'data-'));
+
+/**
+ * A server with `env` and none of the shell's reminder settings; NTFY_SERVER is nowhere unless `env` gives one. finish()
+ * stops it and resolves once its output is in.
+ */
 async function start(t, env) {
-  const srv = await startServer({ env: cleanEnv(env) });
+  const srv = await startServer({ env: cleanEnv({ NTFY_SERVER: NOWHERE, ...env }) });
   const closed = new Promise((resolve) => srv.child.once('close', resolve));
   t.after(srv.stop);
   srv.finish = async () => {
@@ -68,7 +74,7 @@ describe('off', () => {
     ['empty', { MP_KEYS: '' }],
   ]) {
     test(`MP_KEYS ${name}: every route and method is 404, health says off, nothing on stderr`, async (t) => {
-      const srv = await start(t, { ...nonsense, DATA_DIR: dataDir, ...keys });
+      const srv = await start(t, { ...nonsense, DATA_DIR: neverMade, ...keys });
       for (const route of ['', '/unlock', '/devices', '/device/0123456789abcdef', '/topic']) {
         for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
           const res = await request(srv, `${BASE}${route}`, { method });
@@ -81,6 +87,7 @@ describe('off', () => {
       await srv.finish();
       assert.equal(srv.stderr(), '');
       assert.equal(srv.output(), startLines(srv));
+      assert.equal(fs.existsSync(neverMade), false);
     });
   }
 });
@@ -123,7 +130,7 @@ describe('check-host with the real module', () => {
   const healthCheck = (srv) => runChecks({ mode: 'origin', base: srv.url, repo: REPO_ROOT, ids: ['health'] });
 
   test('a valid MP_KEYS passes its health check', async (t) => {
-    const srv = await start(t, { MP_KEYS: A.entry });
+    const srv = await start(t, { MP_KEYS: A.entry, DATA_DIR: dataFolder() });
     assert.deepEqual(await healthCheck(srv), [{ id: 'health', ok: true, detail: 'ok, reminders on' }]);
   });
 
@@ -179,7 +186,7 @@ describe('the key tool', () => {
 
   test('round trip: its entry in MP_KEYS, its key unlocks', async (t) => {
     const { key, entry } = await newKey('tablet');
-    const srv = await start(t, { MP_KEYS: entry });
+    const srv = await start(t, { MP_KEYS: entry, DATA_DIR: dataFolder() });
     assert.equal(await health(srv), '{"ok":true,"reminders":"on"}');
     const res = await unlock(srv, key);
     assert.equal(res.status, 200);
@@ -190,7 +197,7 @@ describe('the key tool', () => {
 
 describe('a client that leaves', () => {
   test('mid-body, at unlock and at PUT topic: the server answers the next request and says nothing', async (t) => {
-    const srv = await start(t, { MP_KEYS: A.entry });
+    const srv = await start(t, { MP_KEYS: A.entry, DATA_DIR: dataFolder() });
     const leave = async (method, route, body, headers = {}) => {
       const open = await openRequest(srv, {
         method,
@@ -327,14 +334,13 @@ describe('the log', () => {
     ['one that does not adds the warning line, once', '10.0.0.0/8', false, 'mp-server: forwarding header ignored 1 times: check TRUSTED_PROXY_CIDRS\n'],
   ]) {
     test(name, { timeout: 60_000 }, async (t) => {
-      const srv = await start(t, { MP_KEYS: `${A.entry},${B.entry},${C.entry}`, CLIENT_IP_HEADER: HEADER, TRUSTED_PROXY_CIDRS: networks, DATA_DIR: dataDir });
+      const srv = await start(t, { MP_KEYS: `${A.entry},${B.entry},${C.entry}`, CLIENT_IP_HEADER: HEADER, TRUSTED_PROXY_CIDRS: networks, DATA_DIR: dataFolder() });
       const secrets = await everything(srv, { headerTrusted });
       await srv.finish();
       assert.equal(srv.output(), startLines(srv));
       assert.equal(srv.stderr(), stderr);
       const printed = `${srv.output()}${srv.stderr()}`;
       for (const secret of secrets) assert.ok(!printed.includes(secret), `the output holds ${secret}`);
-      assert.equal(fs.existsSync(dataDir), false);
     });
   }
 });
