@@ -1,7 +1,7 @@
 # Master Procrastinator on the homelab (roadmap §7 v1.1.6, brief item 3), in the layout of the owner's other service.
 # Relative paths start from this file's folder, deploy/. Run it from the repository root, always with -f:
 #   docker compose -f deploy/docker-compose.mp.yml up -d --build
-# Compose reads deploy/.env, next to this file, for the two variables below (deploy/.env.example shows them).
+# Compose reads deploy/.env, next to this file, for the variables below (deploy/.env.example shows them).
 # The project name is fixed, because with -f the project would otherwise be named after the deploy/ folder and could
 # share its default network with another stack in a folder of that name.
 name: mp
@@ -25,14 +25,27 @@ services:
     user: "1000:1000"
     restart: unless-stopped
     # HOST and PORT are literals, never ${HOST}: the server reads an empty value as unset, so an interpolated empty
-    # HOST would bind 127.0.0.1 inside the container and the tunnel would reach nothing. CSP_MODE is the one
-    # interpolated server setting: empty or unset is the enforced policy, `report-only` is the emergency switch (and
-    # tools/check-host.mjs fails while it is set). DATA_DIR is read from v1.8 on; the folder is mounted from the start.
+    # HOST would bind 127.0.0.1 inside the container and the tunnel would reach nothing. Every other server setting but
+    # DATA_DIR is interpolated. CSP_MODE: empty or unset is the enforced policy, `report-only` is the emergency switch
+    # (and tools/check-host.mjs fails while it is set). DATA_DIR is the data folder mounted below, where the server
+    # keeps reminders.json.
     environment:
       HOST: 0.0.0.0
       PORT: "8080"
       DATA_DIR: /data
       CSP_MODE: ${CSP_MODE:-}
+      # Reminders (v1.8): set in deploy/.env (deploy/.env.example shows each one). Empty is unset, so the server's own
+      # defaults apply; only CLIENT_IP_HEADER has a default here. With MP_KEYS unset, reminders are off.
+      # `docker inspect` and `docker compose config` show these values, NTFY_TOKEN too.
+      MP_KEYS: ${MP_KEYS:-}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-cf-connecting-ip}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      NTFY_SERVER: ${NTFY_SERVER:-}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      NTFY_DAILY_BUDGET: ${NTFY_DAILY_BUDGET:-}
+      KEY_DAILY_BUDGET: ${KEY_DAILY_BUDGET:-}
+      DEVICE_DAILY_BUDGET: ${DEVICE_DAILY_BUDGET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     # The app files are root-owned and read-only; /tmp is the only scratch space; no capability is kept, and no process
     # can gain a privilege.
     read_only: true
