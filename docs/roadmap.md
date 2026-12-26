@@ -387,13 +387,13 @@ src/
   main.js               boot: storage mode → settings → theme → migrate → render → inline move → particles → service worker
   version.js            written by tools/stamp.mjs
   core/   adapters schema ids semver store migrate inline undo db blobs refs cleanup backups time markdown io themeschema
-          storage bus
+          storage bus reminders (v1.8.2)
   ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs update-prompt
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
   theme/  presets engine draft library color forcedark usercolor
   fx/     particles
-  net/    updates worker reminders feedback
+  net/    updates worker reminders (v1.8.2) feedback
 styles/   tokens.css base.css layout.css + one file per component group
 vendor/   three/0.149.0/{three.min.js,three.module.js} · marked/15.0.12/{marked.min.js,marked.esm.js}
           fonts/{share-tech-mono,inter}/5.3.0/ (woff2 + OFL) · MANIFEST.json
@@ -771,8 +771,8 @@ Classic (at the root until the switch-over, since v1.3.9 only at `/v1/`) and the
 | `mp.lastBackupBuild`, `mp.lastBackupVersion` | The build and version that took the last `prerelease` (or `pre2`) backup (§4.9). |
 | `mp.lastRollOff` | `{build, date}` of the last pressure roll-off (`date`: its start, in decimal milliseconds; written before its first deletion, v1.2.4), which runs at most once per build (§4.9). |
 | `mp.classic` | `'1'` or absent: stay on classic (A12, D26). **Frozen**. Only an explicit choice writes it: v2's "Always open classic" and classic 1.1's "Stay on 1.1" set it; v2's toggle, classic 1.1's "Move me to the new version" ("Open the new version" at `/v1/`) and `/v1/`'s "Try the new version →" link clear it. Only v2's boot script acts on it, from the switch-over on, and never for a `?v2` load; classic never redirects. Per browser: never exported, imported or restored. |
-| `mp.reminders` | `{enabled, paused, includeTitles, defaults, allDayTime}`; an absent `paused` counts as false (v1.8.2). **Never exported or imported.** |
-| `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
+| `mp.reminders` | `{enabled, paused, includeTitles, defaults, allDayTime}`; an absent `paused` counts as false. With a device, `enabled: false` is turned off here with the server's data not yet deleted, and any other value than `enabled: true` with `paused` absent or `false` (a `paused` of another type, a missing or malformed value) counts as paused (v1.8.2). **Never exported or imported.** |
+| `mp.reminders.device` | `{token, deviceId, topic}`, valid only with a token `^[A-Za-z0-9_-]{43}$`, an id `^[0-9a-f]{16}$` and a topic `^[A-Za-z0-9_-]{16,64}$`; anything else is no device (v1.8.2). **Secret:** never exported, imported, backed up or sent in feedback. |
 | `mp.pendingDeletes`, `mp.protectedFiles` | File lifetime (§4.8). |
 | `mp.cleanupCandidates` | `{"scannedAt": <ms>, "bytes": <n>, "ids": ["f_…", …]}`, ids sorted, unique, at least one: what the manual cleanup's last look found (§4.8, v1.7.3). Anything else, or a `scannedAt` after now, is no look. v2 only: never backed up, exported or restored. |
 | `mp.lockGen` | A 16-digit decimal counter that v2 writes last in each hold of the `mp.tasks` lock that wrote anything, with the receipt lock `mp.tasks.gen:<counter>`, so the next holder can prove its reads fresh (§4.4, v1.2.3). v2 only: classic never reads or writes it. Never backed up, exported, imported or restored. |
@@ -1268,7 +1268,10 @@ item's types, v1.2.5). File references follow §4.12.
     kind, never its text or email.
 - **Privacy promise (SEC-9).** From v1.7.0, ABOUT, README and the About tab carry this text
   (each version adjusts it as features arrive; v1.7.0 carries it without the two features, and v1.8.2 and v1.9.1 add
-  their bullets; its exact words are in `docs/progress/v1.7.0.md`, item 9):
+  their bullets; its exact words are in `docs/progress/v1.7.0.md`, item 9). v1.8.2 carries it with one feature: "One
+  feature is off until you turn it on, and sends data only while it is on:", the Reminders bullet below, and "Reminders
+  see your network address, used only in memory to limit abuse and never stored." before the Cloudflare sentence
+  (`docs/progress/v1.8.2.md`, item 8):
 
   > Your tasks stay in this browser. The app checks this site for updates. Two features are off until you turn them on,
   > and send data only when you use them:
@@ -1292,7 +1295,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 39 scenes x 3 widths of PNGs (1170; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 43 scenes x 3 widths of PNGs (1290; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -3102,33 +3105,44 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - "Include titles" (off). Turning it off syncs at once without titles;
     - Pause and Resume. Pause sets `mp.reminders.paused` (§4) and sends an empty schedule. While the flag is set,
       every sync (after changes, on load, daily, and anything in the retry queue) sends the empty schedule, and the
-      tab shows "Paused" with Resume. Pausing first cancels the pending debounced sync and drops queued full
-      schedules, then sets the flag, then sends; if the send fails or the browser is offline, the flag stays set and
-      the empty schedule waits in the retry queue. A `storage` event that changes the flag cancels the pending
-      debounced sync in every other tab. Resume clears the flag and sends the full schedule at once. Syncs never
-      overlap: each send waits for the one in flight, so the empty schedule is the last to land. Turning reminders
-      off clears the flag; Unlock leaves it as it is, and the tab shows it;
-    - turning reminders off calls `DELETE /api/reminders/device/<own id>` (queued while offline), then clears
-      `mp.reminders.device`; the tab says this deletes the device's data from the server;
+      tab shows "Paused" with Resume. Pausing first cancels the pending debounced sync, then sets the flag, then
+      sends; if the send fails or the browser is offline, the flag stays set and the send is waiting. **A queue is
+      only that flag:** nothing built is ever kept, and what goes out is decided when it goes, so no old full schedule
+      exists to drop. A `storage` event that changes the flag cancels the pending debounced sync in every other tab,
+      and **any open tab then sends**, so it finishes a Pause, Resume or Turn off whose own tab was closed or offline.
+      Resume clears the flag and sends the full schedule at once. Syncs never overlap: each send waits for the one in
+      flight, so the empty schedule is the last to land. Turning reminders off clears the flag; Unlock leaves it as it
+      is, and the tab shows it. **An unlock starts with "Include titles" off**, whatever was chosen before;
+    - turning reminders off writes `enabled: false` and calls `DELETE /api/reminders/device/<own id>`, then clears
+      `mp.reminders.device`; the tab says this deletes the device's data from the server. Until the server has
+      answered (offline, or a failure) the browser is **leaving**: the tab says so with Try again, any open tab sends
+      the DELETE later, and there is no Unlock, or the old token would be lost;
     - this key's devices, each with "Forget".
   - **Sync:**
     - the device's full schedule after changes (debounced), on load, and daily. The daily sync is the heartbeat, and
       an outdated tab skips it (v1.7.0); syncs after the user's own changes still run;
-    - an offline retry queue;
+    - an offline retry queue (a waiting flag, as above);
+    - **while the old-tab question is open** (or the task list can't be trusted), no schedule is sent, and the server
+      keeps the last one;
+    - **known limit:** closing the tab within a few seconds of a change (up to half a minute after many changes in a
+      row), or during a send, leaves the server on the old schedule until the next visit (never `keepalive`, which
+      could land a full schedule after a Pause's empty one);
     - status text from `/status`, including when the device expires;
-    - if the serialized schedule would pass 240 KB, it is sent without titles, and status says so;
     - it sends whole minutes, leaves out what is over 400 days ahead and all but the 1,000 soonest, and cuts titles
       itself;
-    - the body stays under 262,144 bytes of UTF-8 (1,000 titles of 120 Cyrillic letters are more): titles are left
-      out from the latest reminders first, then the latest reminders, and a 413 shows as an error;
+    - one budget, 245,760 bytes of UTF-8 (240 KB; the server's cap is 262,144): over it, titles are left out from
+      the latest reminders back until the body fits, and status says how many. No reminder is dropped for size
+      (1,000 without titles always fit), and a 413 shows as an error;
     - a 409 "this server holds too many reminders" is shown; status numbers and reasons are turned into words, and a
       test's `{ sent: false }` is read;
-    - a 401 shows "This device was forgotten. Enter your access key again."
+    - **only the server's own 401** (a JSON body whose `error` is `unlock this device first`) counts: it shows "This
+      device was forgotten. Enter your access key again." Any other 401 is an undocumented answer: it clears no
+      device, ends no Turn off and confirms no Pause.
   - Turning on "Always open classic" while reminders are on asks: "Reminders update only while the new version is open.
     Pause them?", with Pause, "Keep them running" and Cancel.
     - Pause pauses exactly as the tab's Pause does. The toggle turns on only after the server acknowledges the empty
-      schedule (or answers 401: the device is already gone). If the send fails or the browser is offline, the
-      reminders stay paused here (the empty schedule waits in the retry queue), and the toggle stays off with
+      schedule (or answers with its own 401: the device is already gone). If the send fails or the browser is offline,
+      the reminders stay paused here (the empty schedule waits in the retry queue), and the toggle stays off with
       "Reminders are paused here, but the server hasn't confirmed it yet.", followed by "Turn this on again when
       you're online." (offline) or "Try again in a moment." (a failed send).
     - "Keep them running": the toggle turns on at once, and the last schedule keeps firing without updates (the
