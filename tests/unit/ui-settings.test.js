@@ -3214,7 +3214,9 @@ describe('openSettings and the Notifications tab (v1.8.2, item 4)', () => {
     assert.equal(reminders.listeners.size, 0);
   });
 
-  test('a deep link to the tab (the toast\'s Open Settings) asks at once; leaving it for another tab stops the asking', async () => {
+  test('a deep link to the tab (the toast\'s Open Settings) asks at once; leaving it for another tab stops the asking', async (t) => {
+    let at = 1_800_000_000_000;
+    t.mock.method(Date, 'now', () => at);
     const w = createFakeUiDom();
     const reminders = fakeReminders({ mode: 'on', topic: 'a-topic_of_16_chars' });
     const d = openSettings(w.doc, base({ reminders, tab: 'notifications' }));
@@ -3222,6 +3224,7 @@ describe('openSettings and the Notifications tab (v1.8.2, item 4)', () => {
     assert.equal(reminders.named('status').length, 1);
     assert.equal(panelOf(w).hidden, false);
     w.doc.getElementById('settings-tab-general').click();
+    at += 3_600_000; // long past the minute between two asks
     reminders.set({ running: true });
     reminders.set({ running: false });
     await settle();

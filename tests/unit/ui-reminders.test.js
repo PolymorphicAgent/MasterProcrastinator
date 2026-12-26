@@ -233,6 +233,7 @@ describe('buildNotifications: what each mode shows', () => {
     for (const state of [{}, on(), { mode: 'leaving' }]) {
       const t = setup(state);
       assert.equal(t.root.byTag('form').length, 0);
+      assert.notEqual(t.root.tagName, 'FORM');
       for (const b of t.root.byTag('button')) assert.equal(b.type, 'button', b.textContent);
     }
   });
@@ -283,6 +284,19 @@ describe('buildNotifications: what each mode shows', () => {
     assert.ok(t.button('Try again'));
     assert.equal(t.button('Unlock'), undefined);
     assert.equal(t.button('Turn reminders off'), undefined);
+  });
+
+  test('Try again pressed twice sends one Turn off', async () => {
+    let release;
+    const t = setup({ mode: 'leaving', topic: TOPIC }, { answers: { turnOff: () => new Promise((r) => { release = r; }) } });
+    const button = t.button('Try again');
+    await t.press(button);
+    assert.equal(button.getAttribute('aria-disabled'), 'true');
+    await t.press(button);
+    assert.equal(t.reminders.named('turnOff').length, 1);
+    release({ status: 'ok' });
+    await settle();
+    assert.equal(button.getAttribute('aria-disabled'), null);
   });
 
   test('unknown: the only line, and nothing is asked', async () => {
@@ -665,6 +679,13 @@ describe('buildNotifications: the settings', () => {
     await t.press(box.byTag('button').find((b) => b.textContent === '＋ Add'));
     await t.press(box.byTag('button').find((b) => b.textContent === '×'));
     assert.deepEqual(t.reminders.named('change'), [['change', { defaults: [90] }], ['change', { defaults: [] }]]);
+  });
+
+  test('a lead time another tab removes under the focus leaves it on the Default lead times heading', () => {
+    const t = setup(on({ defaults: Object.freeze([90]) }));
+    t.root.byClass('rem-box')[0].byTag('button').find((b) => b.textContent === '×').focus();
+    t.reminders.set({ defaults: Object.freeze([]) });
+    assert.equal(t.doc.activeElement, t.heading('Default lead times'));
   });
 
   test('a redraw never replaces an amount being typed, nor a lead box being written', async () => {

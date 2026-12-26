@@ -214,7 +214,6 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
 
   // ---------- the status line, the focus, the buttons ----------
   function say(text, until = null) {
-    if (disposed) return;
     holds = text === '' ? null : until;
     if (line.textContent !== text) line.textContent = text;
   }
@@ -223,11 +222,12 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
   function keeping(redraw) {
     const at = doc.activeElement;
     const inside = at !== null && at !== undefined && root.contains(at);
-    const inDevices = inside && devicesBox.contains(at);
+    // a device row or a lead time's chip can go while its section stays: then that section's heading, else the tab's
+    const section = inside ? [[devicesBox, devicesHeading], [leadBox, leadHeading]].find(([box]) => box.contains(at))?.[1] : undefined;
     redraw();
     if (!inside) return;
     const gone = !at.isConnected || at.hidden || [unknownLine, lockedBox, leavingBox, deviceBox].some((box) => box.hidden && box.contains(at));
-    if (gone) (inDevices && !deviceBox.hidden ? devicesHeading : top).focus();
+    if (gone) (section !== undefined && !deviceBox.hidden ? section : top).focus();
   }
 
   function block(control, reason) {
@@ -455,9 +455,7 @@ export function buildNotifications(doc, { reminders, question = confirmDialog, r
     if (disposed || writes.get(name) !== nth) return;
     writing.delete(name);
     if (result === null || result.status !== 'ok') {
-      say(W.saveStorage);
-      shownDefaults = null;
-      shownAllDay = null;
+      say(W.saveStorage); // the draw puts the stored value back: it differs from what was shown
     }
     draw();
     pressed(since);
