@@ -668,6 +668,25 @@ p.notify-warn {
   margin: 0;
 }
 
+/* v1.8.2 (item 6): why "Always open classic" stayed off. It needs the user's eye, so --text; empty, it is out of the grid's flow but still in the
+   accessibility tree, so its words are read out when they come. */
+.classic .classic-note {
+  color: var(--text);
+}
+
+.classic .classic-note:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.classic .switch input[aria-disabled="true"] {
+  opacity: .5;
+  cursor: default;
+}
+
 /* base.css's button look styles `button`, not `a`. */
 .button-link {
   display: inline-block;

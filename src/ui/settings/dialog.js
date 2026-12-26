@@ -32,7 +32,7 @@
 //
 // v1.8.2 (item 4): `reminders` is the page's reminders engine (src/net/reminders.js), required in real mode, ignored in preview mode (which shows one line). It
 // goes to the Notifications tab (notifications.js), checked after `updates`; the tab asks the server only while it is the selected one, and its listener ends
-// with the dialog.
+// with the dialog. About's "Always open classic" switch gets it too (item 6).
 //
 // v1.3.8: `data` (required) is `{ store, io, exporter, storage, copy }` (`copy` null in preview mode; the test seams `dialogs`, `toast` and `save` of
 // settings/data.js pass through): the Data tab is `buildData(doc, { ...data, mode })`, and its `dispose` joins the teardown. `tab` (an id of `SETTINGS_TABS`) and
@@ -47,7 +47,7 @@ import {
 import { SWATCHES } from '../../theme/presets.js';
 import { openDialog } from '../dialogs.js';
 import { createTabs } from '../tabs.js';
-import { buildAbout, isAboutUpdates } from './about.js';
+import { buildAbout, isAboutReminders, isAboutUpdates } from './about.js';
 import { buildAppearance } from './appearance.js';
 import { buildData } from './data.js';
 import { buildNotifications, isReminders } from './notifications.js';
@@ -361,7 +361,7 @@ export function openSettings(doc, options) {
   if (typeof build !== 'string') throw fail('build must be a string');
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   const reminders = mode === 'real' ? options.reminders : null;
-  if (mode === 'real' && !isReminders(reminders)) throw fail('reminders must be the reminders engine in real mode');
+  if (mode === 'real' && !(isReminders(reminders) && isAboutReminders(reminders))) throw fail('reminders must be the reminders engine in real mode');
   if (open !== null && open.element.isConnected) {
     if (openTabs !== null) goTo(doc, openTabs, tab, focus);
     return open;
@@ -382,7 +382,7 @@ export function openSettings(doc, options) {
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode, build, updates, local, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
+    buildAbout(doc, { version, mode, build, updates, local, reminders, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
   }
 
   let notifications = null;

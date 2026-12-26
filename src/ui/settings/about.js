@@ -1,7 +1,7 @@
 // Settings > About (roadmap section 7 v1.3.3; the brief's item 15): the head row, "What's new in <minor>", the new app's About text and the
 // link to the classic version. The two Markdown files are the project's own and go through `project-md.js`; every other text is `textContent`.
 //
-//   const content = await buildAbout(document, { version, mode, build, updates, local, signal, place });
+//   const content = await buildAbout(document, { version, mode, build, updates, local, reminders, signal, place });
 //
 // v1.7.0 (item 8): the head, the lines under it and the "Classic version" block never depend on a fetch: a failed one (the site down, the device offline,
 // just when a failed update check sends the user here) replaces only the two Markdown texts, by one line saying so. Under the head's line stand
@@ -21,6 +21,16 @@
 // a throw puts the checkbox back and shows ALWAYS_CLASSIC_FAILED as an error toast. The switch is never gated by the store's state and never navigates:
 // the choice takes effect from the next visit. `toast` is a test seam.
 //
+// v1.8.2 (item 6): **turning it on never leaves the reminder server ringing unnoticed.** The classic version sends nothing, so the server would keep the last
+// schedule. `reminders` is the page's engine (required in real mode), asked at the press with `fresh()` (both keys read now, never the remembered mode):
+//   - `locked`, or `paused` and `quiet` (the server has the empty schedule): as above, no question, no request. Turning it off is always as above.
+//   - `unknown` (the keys can't be read): it stays off, with ALWAYS_CLASSIC_FAILED.
+//   - `on`, or `paused` but not quiet: it goes back off and a dialog asks. **Pause** waits for `pause()`, and then writes only if the mode read right before is
+//     still `paused` or `locked`; **Keep them running** writes at once; **Cancel** (first focus, and Esc) writes and sends nothing.
+//   - `leaving` (turned off here, the server's data not deleted yet): no question; the DELETE is tried once more (`turnOff()`) and it turns on if that worked.
+// Why it stayed off is said by one `role="status"` line under the switch, which goes once what it says is no longer true (the empty schedule landed, a Resume
+// elsewhere, the device deleted) or at the next press.
+//
 // About never waits for its texts: the whole `div.about` is built first and handed to `place` (the panel gets it at once), with a hidden placeholder
 // where the two texts go. They take its place when the fetches settle (each has project-md.js' deadline, so a request that never answers ends too).
 // It then resolves with that same `div.about`; a fetch or a render that fails puts ABOUT_FAILED_TEXT in the place of the two texts, never a
@@ -29,7 +39,9 @@
 
 import { KEYS } from '../../core/schema.js';
 import { NOTES_MINORS, minorOf } from '../../core/whatsnew.js';
+import { openDialog } from '../dialogs.js';
 import { fetchAbout, fetchNotes, renderProjectMarkdown } from '../project-md.js';
+import { REMINDER_WORDS } from '../reminders-model.js';
 import { showToast } from '../toasts.js';
 import { UPDATE_WORDS, updateText } from '../update-prompt.js';
 
@@ -41,6 +53,21 @@ export const CLASSIC_LINK_TEXT = 'Open classic version';
 export const ALWAYS_CLASSIC_TEXT = 'Always open classic';
 export const ALWAYS_CLASSIC_HINT = 'From your next visit, this browser opens the classic version. Its "Try the new version →" link turns this off.';
 export const ALWAYS_CLASSIC_FAILED = "Couldn't save this choice. Your storage may be full.";
+/** v1.8.2 (item 6): the question before "Always open classic" while reminders run, and the line that says why the switch stayed off. */
+export const CLASSIC_REMINDER_WORDS = Object.freeze({
+  title: 'Pause reminders?',
+  question: 'Reminders update only while the new version is open. Pause them?',
+  pause: 'Pause',
+  pausing: 'Pausing…',
+  keep: 'Keep them running',
+  cancel: 'Cancel',
+  pausedUnconfirmed: REMINDER_WORDS.pausedWaiting,
+  offUnconfirmed: "Reminders are off here, but the server hasn't confirmed it yet.",
+  whenOnline: "Turn this on again when you're online.",
+  again: 'Try again in a moment.',
+  storage: REMINDER_WORDS.pauseStorage,
+  resumed: 'Reminders were resumed in another tab.',
+});
 
 let switchCount = 0;
 
@@ -55,11 +82,17 @@ const el = (doc, tag, className, text) => {
   return e;
 };
 
+/** Is `reminders` what the switch needs of the engine: state, fresh, onChange, pause and turnOff? */
+export function isAboutReminders(reminders) {
+  return reminders !== null && typeof reminders === 'object' && ['state', 'fresh', 'onChange', 'pause', 'turnOff'].every((m) => typeof reminders[m] === 'function');
+}
+
 /**
- * The "Always open classic" switch: { element, dispose }. The checkbox follows the stored choice; `dispose()` ends the `onChange` subscription.
- * Nothing is written here until the user changes it.
+ * The "Always open classic" switch: { element, line, dispose }. The checkbox follows the stored choice; `dispose()` ends the two `onChange` subscriptions.
+ * Nothing is written here until the user changes it. `line` is the status under it (v1.8.2): empty unless the switch stayed off for the reminders' sake.
  */
-function buildChoiceSwitch(doc, { local, signal, toast }) {
+function buildChoiceSwitch(doc, { local, signal, toast, reminders }) {
+  const W = CLASSIC_REMINDER_WORDS;
   const input = doc.createElement('input');
   input.type = 'checkbox';
   input.id = `mp-about-classic-${++switchCount}`;
@@ -85,32 +118,131 @@ function buildChoiceSwitch(doc, { local, signal, toast }) {
   }
   input.checked = stored();
 
-  input.addEventListener('change', () => {
-    const want = input.checked;
-    try {
-      if (want) local.set(KEYS.classic, '1');
-      else local.remove(KEYS.classic);
-    } catch {
-      input.checked = !want;
-      toast(doc, { text: ALWAYS_CLASSIC_FAILED, kind: 'error' });
-    }
-  });
+  const line = el(doc, 'p', 'hint-line classic-note');
+  line.setAttribute('role', 'status');
+  /** While the line says something: whether that is still true in a state of the engine. */
+  let holds = null;
+  /** The DELETE of a `leaving` press is under way. */
+  let busy = false;
 
-  let off = null;
-  if (signal === undefined || !signal.aborted) {
-    off = local.onChange((e) => {
-      if (e.key === null || e.key === KEYS.classic) input.checked = stored(); // another page changed it (null: the area was cleared)
+  function clear() {
+    holds = null;
+    line.textContent = '';
+  }
+  function recheck() {
+    if (holds !== null && !holds(reminders.state())) clear();
+  }
+  function say(text, stillTrue) {
+    holds = stillTrue;
+    line.textContent = text;
+    recheck(); // it may have stopped being true already: no change event would come
+  }
+  const cantSave = () => toast(doc, { text: ALWAYS_CLASSIC_FAILED, kind: 'error' });
+
+  function write(on) {
+    try {
+      if (on) local.set(KEYS.classic, '1');
+      else local.remove(KEYS.classic);
+      input.checked = on;
+    } catch {
+      input.checked = !on;
+      cantSave();
+    }
+  }
+
+  /** After the server was asked: the mode is read again right before the write, and the choice is written only while this browser's reminders are silent. */
+  function conclude(result) {
+    const now = reminders.fresh();
+    if (now.mode === 'locked' || (now.mode === 'paused' && result.status === 'ok')) {
+      write(true);
+      return;
+    }
+    if (now.mode === 'on') {
+      say(W.resumed, (s) => s.mode === 'on');
+      return;
+    }
+    if (now.mode === 'unknown') {
+      cantSave();
+      return;
+    }
+    const second = result.cause === 'offline' ? W.whenOnline : W.again;
+    if (now.mode === 'paused') say(`${W.pausedUnconfirmed} ${second}`, (s) => s.mode === 'paused' && !s.quiet);
+    else say(`${W.offUnconfirmed} ${second}`, (s) => s.mode === 'leaving');
+  }
+
+  async function pauseThenWrite(dialog) {
+    dialog.setBusy(true);
+    const button = dialog.element.querySelector('.primary-btn');
+    if (button !== null) button.textContent = W.pausing;
+    const result = await reminders.pause();
+    dialog.close('asked');
+    if (result.status === 'failed' && result.cause === 'storage') say(W.storage, () => true); // the flag was not written: nothing changed
+    else conclude(result);
+  }
+
+  function askPause() {
+    const dialog = openDialog(doc, {
+      title: W.title,
+      content: W.question,
+      className: 'mp-confirm',
+      actions: [
+        { label: W.pause, value: 'pause', kind: 'primary', closes: false },
+        { label: W.keep, value: 'keep' },
+        { label: W.cancel, value: 'cancel' },
+      ],
+      initialFocus: 'cancel',
+      onAction: (value, d) => pauseThenWrite(d),
+    });
+    dialog.result.then((value) => {
+      if (value === 'keep') write(true);
     });
   }
+
+  async function turnOffThenWrite() {
+    busy = true;
+    for (const name of ['aria-disabled', 'aria-busy']) input.setAttribute(name, 'true');
+    const result = await reminders.turnOff();
+    busy = false;
+    for (const name of ['aria-disabled', 'aria-busy']) input.removeAttribute(name);
+    conclude(result);
+  }
+
+  input.addEventListener('change', () => {
+    const want = input.checked;
+    if (busy) {
+      input.checked = stored();
+      return;
+    }
+    clear();
+    if (!want) {
+      write(false);
+      return;
+    }
+    const now = reminders.fresh();
+    if (now.mode === 'locked' || (now.mode === 'paused' && now.quiet)) {
+      write(true);
+      return;
+    }
+    input.checked = false;
+    if (now.mode === 'unknown') cantSave();
+    else if (now.mode === 'leaving') turnOffThenWrite();
+    else askPause();
+  });
+
+  const offs = [];
+  if (signal === undefined || !signal.aborted) {
+    offs.push(local.onChange((e) => {
+      if (e.key === null || e.key === KEYS.classic) input.checked = stored(); // another page changed it (null: the area was cleared)
+    }), reminders.onChange(recheck));
+  }
   const dispose = () => {
-    if (off !== null) off();
-    off = null;
+    for (const off of offs.splice(0)) off();
   };
   if (signal !== undefined) {
     if (signal.aborted) dispose();
     else signal.addEventListener('abort', dispose, { once: true });
   }
-  return { element: label, dispose };
+  return { element: label, line, dispose };
 }
 
 /** Is `updates` what About's update line needs: { state, onChange, reload, status, onStatus, store: { state, on } }? */
@@ -173,7 +305,7 @@ async function loadTexts(doc, minor) {
 export async function buildAbout(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
-  const { version, mode, build, updates, local, signal } = options;
+  const { version, mode, build, updates, local, reminders, signal } = options;
   const toast = options.toast ?? showToast;
   const place = options.place ?? (() => {});
   if (typeof version !== 'string') throw fail('version must be a string');
@@ -184,6 +316,7 @@ export async function buildAbout(doc, options) {
   }
   if (typeof build !== 'string') throw fail('build must be a string');
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
+  if (mode === 'real' && !isAboutReminders(reminders)) throw fail('reminders must be the reminders engine in real mode');
   if (signal !== undefined && (signal === null || typeof signal !== 'object' || typeof signal.addEventListener !== 'function')) throw fail('signal must be an AbortSignal');
   if (typeof toast !== 'function') throw fail('toast must be a function');
   if (typeof place !== 'function') throw fail('place must be a function');
@@ -214,7 +347,10 @@ export async function buildAbout(doc, options) {
   const link = el(doc, 'a', 'button-link', CLASSIC_LINK_TEXT);
   link.href = 'v1/';
   classic.append(el(doc, 'p', '', mode === 'real' ? CLASSIC_TEXT_REAL : CLASSIC_TEXT_PREVIEW));
-  if (mode === 'real') classic.append(buildChoiceSwitch(doc, { local, signal, toast }).element);
+  if (mode === 'real') {
+    const choice = buildChoiceSwitch(doc, { local, signal, toast, reminders });
+    classic.append(choice.element, choice.line);
+  }
   classic.append(link);
   root.append(el(doc, 'h3', 'sec-title', 'Classic version'), classic);
   place(root);
