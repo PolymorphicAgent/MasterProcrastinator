@@ -41,7 +41,7 @@ const SETTINGS = [
   'DEVICE_DAILY_BUDGET',
 ];
 
-/** For startServer and runServer: `extra`, with none of a shell's reminder settings (childEnv lets them through). */
+/** For startServer and runServer: `extra`, with none of a shell's reminder settings. */
 export function cleanEnv(extra = {}) {
   return { ...Object.fromEntries(SETTINGS.map((name) => [name, undefined])), ...extra };
 }
