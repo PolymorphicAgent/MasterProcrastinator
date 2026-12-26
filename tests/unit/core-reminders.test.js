@@ -307,6 +307,35 @@ describe('the hold: waited for 20 s, fresh, and the only way in', () => {
     }
   });
 
+  test('readDevice: the view and the device with its token, in every mode, without a look at the list; a read that throws is failed', async () => {
+    const wrap = failing('getItem', (k) => k === 'hw.tasks', securityError);
+    for (const [settings, mode] of [[{ enabled: true }, 'on'], [{ enabled: true, paused: true }, 'paused'], [{ enabled: false }, 'leaving']]) {
+      const got = await world({ [S]: j(settings), [D]: j(DEVICE) }, { wrap }).keys.readDevice();
+      assert.deepEqual([got.status, got.mode, got.device, got.topic], ['ok', mode, DEVICE, TOPIC]);
+    }
+    const none = await world({ [S]: j({ enabled: true }) }).keys.readDevice();
+    assert.deepEqual([none.status, none.mode, none.device], ['ok', 'locked', null]);
+    for (const key of [S, D]) {
+      const w = world({ [D]: j(DEVICE) }, { wrap: failing('getItem', (k) => k === key, securityError) });
+      assert.deepEqual(await w.keys.readDevice(), { status: 'failed', cause: 'unavailable' }, key);
+    }
+  });
+
+  test('resume: enabled true and paused false, unknown fields kept, a malformed value mended; never over a Turn off or without a device', async () => {
+    for (const [raw, expected] of [
+      [j({ enabled: true, paused: true, mine: 1 }), { enabled: true, paused: false, mine: 1 }], ['{', { enabled: true, paused: false }], [null, { enabled: true, paused: false }],
+    ]) {
+      const w = world({ [D]: j(DEVICE), ...(raw === null ? {} : { [S]: raw }) });
+      assert.deepEqual(await w.keys.resume(), { status: 'ok' });
+      assert.deepEqual(JSON.parse(w.stored(S)), expected);
+    }
+    for (const [initial, why] of [[{ [S]: j({ enabled: false, paused: true }), [D]: j(DEVICE) }, 'leaving'], [{ [S]: j({ enabled: true, paused: true }) }, 'gone']]) {
+      const w = world(initial);
+      assert.deepEqual(await w.keys.resume(), { status: 'noop', why });
+      assert.deepEqual(w.snapshot(), initial);
+    }
+  });
+
   test('a write granted before 20 s is not cut off by the timer afterwards', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
     const release = await holdLock('mp.tasks');

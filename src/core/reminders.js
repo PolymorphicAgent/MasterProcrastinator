@@ -6,7 +6,7 @@
 // name are kept, a malformed value is replaced. No write asks the store's gate, so Pause and Turn off work in a read-only store too.
 // `readForSend` is the one fresh read a send is decided by; the list (`hw.tasks`) is only ever read here.
 //
-// The token: only the device key, `readForSend`'s `device` and the caller's private variables ever hold it. No view, result, error or message
+// The token: only the device key, `readForSend`'s and `readDevice`'s `device` and the caller's private variables ever hold it. No view, result, error or message
 // of this module carries it, and no TypeError of its own names a value.
 //
 // What it must never do: touch the DOM or a browser storage API (it goes through the adapter it is given), send anything, log, keep a stored
@@ -235,7 +235,10 @@ const noop = (why) => ({ status: 'noop', why });
  *   readForSend({ trusted })          the view, the `device` (with its token) and, in mode `on` only, the list's item views or
  *                                     `unreadable: true` with `why`. `trusted()` is asked in the step that reads the list and returns
  *                                     `{ pendingForeign, hasItems }` of the store.
+ *   readDevice()                      the view and the `device` (with its token) from one hold, without the list.
  *   patch(change)                     sets fields of the settings.
+ *   resume()                          `enabled: true, paused: false` (so a malformed value becomes a good one), only with a device whose Turn off
+ *                                     isn't pending: else `noop` `gone` or `leaving`.
  *   setDevice(device)                 a new device: writes it, then `enabled: true, includeTitles: false`; `noop` `present` if one is there.
  *   setTopic(token, topic)            the device's topic, if the stored token is that one, else `noop` `gone`.
  *   correctTopic(token, from, topic)  the same, only while the stored topic is still `from`, else `noop` `changed`.
@@ -318,6 +321,25 @@ export function createRemindersKeys({ local, locks } = {}) {
     return Object.freeze(done({ ...got.view, device: got.device, views, unreadable: why !== null, why }));
   }
 
+  async function readDevice() {
+    const got = await hold(() => {
+      const settings = local.get(KEYS.reminders);
+      const device = local.get(KEYS.remindersDevice);
+      return { ...remindersView({ settings, device }), device: deviceOf(objectOf(device)) };
+    });
+    return got.status === 'failed' ? got : Object.freeze(done(got));
+  }
+
+  async function resume() {
+    return hold(() => {
+      if (storedDevice() === null) return noop('gone');
+      const raw = local.get(KEYS.reminders);
+      if (objectOf(raw)?.enabled === false) return noop('leaving');
+      local.set(KEYS.reminders, changedText(raw, { enabled: true, paused: false }));
+      return done();
+    });
+  }
+
   async function patch(change) {
     if (!isObj(change)) throw fail('patch', 'change must be an object');
     for (const key of Object.keys(change)) {
@@ -388,5 +410,5 @@ export function createRemindersKeys({ local, locks } = {}) {
     });
   }
 
-  return Object.freeze({ read, readForSend, patch, setDevice, setTopic, correctTopic, clearDevice });
+  return Object.freeze({ read, readForSend, readDevice, patch, resume, setDevice, setTopic, correctTopic, clearDevice });
 }
