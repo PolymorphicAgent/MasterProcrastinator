@@ -118,7 +118,7 @@ function buildChoiceSwitch(doc, { local, signal, toast, reminders }) {
   }
   input.checked = stored();
 
-  const line = el(doc, 'p', 'hint-line classic-note');
+  const line = el(doc, 'div', 'hint-line classic-note'); // a div: the block's `p` is its one sentence
   line.setAttribute('role', 'status');
   /** While the line says something: whether that is still true in a state of the engine. */
   let holds = null;

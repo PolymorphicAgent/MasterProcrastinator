@@ -669,7 +669,12 @@ p.notify-warn {
 }
 
 /* v1.8.2 (item 6): why "Always open classic" stayed off. It needs the user's eye, so --text; empty, it is out of the grid's flow but still in the
-   accessibility tree, so its words are read out when they come. */
+   accessibility tree, so its words are read out when they come. The block is the containing box: the line, out of the flow, stays inside the scrolled
+   panel (positioned from the dialog, it would give the dialog itself something to scroll). */
+.classic {
+  position: relative;
+}
+
 .classic .classic-note {
   color: var(--text);
 }

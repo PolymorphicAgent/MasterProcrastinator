@@ -2236,7 +2236,7 @@ describe('buildAbout', () => {
     assert.equal(who.children[0].textContent, 'Master Procrastinator');
     assert.equal(who.children[1].textContent, 'v1.3.3');
     assert.equal(who.children[3].textContent, `Build ${BUILD}`);
-    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'P', 'A']); // Changes on purpose in v1.8.2: the status line
+    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'DIV', 'A']); // Changes on purpose in v1.8.2: the status line
     assert.equal(root.byClass('md-doc').length, 0);
   }
   const realAbout = () => buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() });
@@ -2292,7 +2292,7 @@ describe('buildAbout', () => {
     const [line, button] = root.byClass('about-update')[0].children;
     assert.equal(line.textContent, 'A new version is available.');
     assert.equal(button.hidden, false);
-    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'P', 'A']); // Changes on purpose in v1.8.2: the status line
+    assert.deepEqual(root.children[3].children.map((c) => c.tagName), ['P', 'LABEL', 'DIV', 'A']); // Changes on purpose in v1.8.2: the status line
     button.fire('click');
     assert.equal(u.reloads, 1, 'Reload works while the texts are awaited');
     for (let i = 0; i < 20; i++) await null;
@@ -2452,7 +2452,7 @@ describe('buildAbout', () => {
   test('the switch\'s markup: label.switch with the name and the description, a role="switch" checkbox named and described by them, before the link', async () => {
     const root = await built(fakeChoice());
     const classic = root.byClass('classic')[0];
-    assert.deepEqual(classic.children.map((c) => c.tagName), ['P', 'LABEL', 'P', 'A']); // Changes on purpose in v1.8.2: the status line
+    assert.deepEqual(classic.children.map((c) => c.tagName), ['P', 'LABEL', 'DIV', 'A']); // Changes on purpose in v1.8.2: the status line
     const label = switchOf(root);
     assert.equal(label.tagName, 'LABEL');
     const input = inputOf(root);
