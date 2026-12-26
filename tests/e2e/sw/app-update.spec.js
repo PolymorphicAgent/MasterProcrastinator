@@ -65,10 +65,10 @@ const pendingSaves = (page) => page.evaluate(async () => (await (await import('/
 const markDocument = (page) => page.evaluate(() => { window.__sameDocument = true; });
 const sameDocument = (page) => page.evaluate(() => window.__sameDocument === true);
 
-/** Seed `list`, on a fake clock, and open the app as a controlled page on the site the server serves. */
-async function openSeeded(page, list = [item('t_a', 'Alpha')]) {
+/** Seed `list`, on a fake clock, and open the app as a controlled page on the site the server serves. `local`: further stored keys. */
+async function openSeeded(page, list = [item('t_a', 'Alpha')], local = {}) {
   await page.clock.install();
-  await seedList(page, list);
+  await seedList(page, list, { local });
   await openControlled(page);
 }
 
@@ -298,7 +298,8 @@ test('V3b. B1 waits, the server goes back to B0 and that install fails: B0\'s ca
 test('V4. a rollback, a lower version, reaches two tabs', { tag: '@timing' }, async ({ page: A, context, swServer }, testInfo) => {
   test.setTimeout(120_000);
   const newer = await deploy(swServer, testInfo.outputPath('new'), { version: '9.1.0', change: edited });
-  await openSeeded(A);
+  // the first load is of 9.1.0, so its notes are the seen ones: "What's new" (the tree's notes above its own stamp) would cover Reload
+  await openSeeded(A, undefined, { 'mp.lastSeenVersion': newer.version });
   const B = await newTab(context);
   for (const page of [A, B]) expect(await buildOf(page)).toBe(newer.build);
 
