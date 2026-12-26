@@ -221,6 +221,10 @@ describe('never twice', () => {
     const killed = await mount(t, { dir, time });
     const { sent: count, dropped, lastError } = killed.schedules.status(id);
     assert.deepEqual({ count, dropped, lastError }, { count: 0, dropped: { ...NO_DROPS, failed: 1 }, lastError: { at: at(1) + 500, reason: 'stopped', status: null } });
+    // The first beat writes what was ended at the load, though nothing else has changed ('two' is not due yet).
+    await killed.time.advance(2000);
+    const [written] = stateIn(dir).schedules;
+    assert.deepEqual([written.batches, written.reminders.map((r) => r.rid), written.today.failed], [[], ['b'], 1]);
     await killed.until(at(5));
     assert.deepEqual(sent(killed), [[3 * MINUTE, A, 'two']]);
   });
@@ -751,7 +755,8 @@ describe('late', () => {
 
   test('late ones go 5 s apart, after one that is on time', async (t) => {
     const start = at(1) + HOUR;
-    const { app } = await away(t, HOUR, [[A, at(1), 'old'], [B, at(2), 'newer'], [C, start, 'on time']]);
+    // The newer one is made first, so only the fire times can put the older one before it.
+    const { app } = await away(t, HOUR, [[B, at(2), 'newer'], [A, at(1), 'old'], [C, start, 'on time']]);
     await app.time.advance(MINUTE);
     assert.deepEqual(app.fake.calls.map((call) => [call.at - start, call.message]), [
       [0, 'on time'],

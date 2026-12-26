@@ -3,6 +3,7 @@
 // a bad schedule is reminders-schedules.test.js's; here is one row for each kind of answer.
 
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -330,6 +331,30 @@ describe('the body of a schedule', () => {
     const payload = Buffer.concat([Buffer.from(head('PUT', 'schedule', token, 'Transfer-Encoding: chunked')), chunks, Buffer.from('0\r\n\r\n')]);
     const res = await rawRequest(app, payload, { timeout: 30_000 });
     assert.equal(res.status, 204);
+    assert.deepEqual(scheduleOf(app, deviceId).reminders, sent);
+  });
+
+  test('no chunk of a body is kept: one buffer, overwritten between the chunks, still reads whole', async (t) => {
+    const app = await start(t);
+    const { token, deviceId } = await device(app, A);
+    const sent = [reminder('a', NOON + MINUTE, 'one')];
+    // A request made here, since over a socket the test can't reach the buffers that 'data' gives.
+    const req = Object.assign(new EventEmitter(), {
+      method: 'PUT',
+      url: `${BASE}/schedule`,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    });
+    const answered = [];
+    const done = app.mounted.handler(req, { writeHead: (status) => answered.push(status), end: () => {} });
+    const chunk = Buffer.alloc(1);
+    for (const byte of Buffer.from(JSON.stringify({ reminders: sent }), 'utf8')) {
+      chunk[0] = byte;
+      req.emit('data', chunk);
+    }
+    req.emit('end');
+    await done;
+    // A reader that held on to its chunks would read the last byte over and over.
+    assert.deepEqual(answered, [204]);
     assert.deepEqual(scheduleOf(app, deviceId).reminders, sent);
   });
 

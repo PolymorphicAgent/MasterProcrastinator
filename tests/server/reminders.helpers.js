@@ -104,9 +104,10 @@ function loopbackOnly(url, options) {
 
 /**
  * The real module behind the real server, in this process, on a free port. Returns { server, port, dir, lines, devices,
- * schedules, scheduler, calls, close }: `dir` is DATA_DIR (a new folder when `env` has none, removed by close()), `lines`
- * what the module logged, the three stores undefined unless it is on, and `calls` one { req, res, done } per request that
- * reached the handler, `done` being the handler's promise. NTFY_SERVER is nowhere unless `env` gives one.
+ * schedules, scheduler, mounted, calls, close }: `dir` is DATA_DIR (a new folder when `env` has none, removed by close()),
+ * `lines` what the module logged, the three stores undefined unless it is on, `mounted` what mountReminders gave, and
+ * `calls` one { req, res, done } per request that reached the handler, `done` being the handler's promise. NTFY_SERVER is
+ * nowhere unless `env` gives one.
  *
  * Without `timers` or `time` the module gets timers that never fire, so no beat runs in real time against a clock moved by
  * hand. `time` is a fakeTime: its clock and timers, and its advance() then awaits the scheduler's idle(). close() waits for
@@ -129,6 +130,7 @@ export async function mountApp(env, { now, time, timers, fetch = loopbackOnly, m
     makeScheduler: (options) => (app.scheduler = makeScheduler(options)),
   });
   if (time && app.scheduler) time.idle = app.scheduler.idle;
+  app.mounted = mounted;
   const handler = (req, res) => {
     const done = mounted.handler(req, res);
     calls.push({ req, res, done });

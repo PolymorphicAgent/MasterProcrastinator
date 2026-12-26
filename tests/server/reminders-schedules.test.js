@@ -205,6 +205,21 @@ describe('replace', () => {
     assert.deepEqual(rids(schedules), ['held']);
   });
 
+  test('firedTo stays the latest fire time claimed: the retry of an earlier batch does not lower it', () => {
+    const { c, schedules } = make();
+    schedules.replace(DEV, [reminder('x', at(1)), reminder('y', at(2))]);
+    c.t = at(1);
+    send(schedules, at(1), BUSY);
+    c.t = at(2);
+    send(schedules, at(2));
+    c.t = at(3);
+    send(schedules, at(1));
+    // The clock set back to before 'y' was due: it was sent, so it is not taken again.
+    c.t = at(1) + 1;
+    schedules.replace(DEV, [reminder('y', at(2))]);
+    assert.equal(schedules.status(DEV).count, 0);
+  });
+
   test('firedTo counts up to 24 h ahead, and not 1 ms further', () => {
     for (const [back, kept] of [
       [DAY, []],
