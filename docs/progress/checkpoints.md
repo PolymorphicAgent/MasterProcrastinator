@@ -23,6 +23,15 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   passed and 2 skipped, `check:stamp` and `test:sw-prod` ok, the look check (only classic's About differs);
   no matrix (`docs/progress/v1.8.3.md`). Before the message: one `npm test` on the Windows side of the merged commit
   (§2.4 step 5). From the message on, only CP-3b's fixes merge to `main` (D22).
+- **2026-12-26/27, the Windows-side `npm test`** of the CP-3b candidate, in the Windows clone, Node 24.21.0 for Windows,
+  PowerShell, `MP_WORKERS=10`. No download: `package-lock.json` is unchanged since CP-3a's run.
+  - The first run, on v1.8.3's merge 5fb0883, hung in the server tests: `reminders-process` and `deploy-reminders` (both new
+    since CP-3a) waited for ever in `srv.stop()`, because on Windows a child ended by a signal keeps `exitCode` null. Fixed on
+    `fix/v1.8.3-windows-stop` (merge f72f2e4; test helper only, with `tests/server/mpserver-helper.test.js`).
+  - The second run, on f72f2e4: unit 7279 passed and 4 skipped, server 823 passed and 10 skipped, e2e 4987 passed, 453 skipped
+    and 8 failed (40.3 min): N9 (desktop, tablet, mobile), store-putback, PD2, MS8, stale-read and FD4, which all passed alone
+    (54 of 54 with `--repeat-each=3` in the three projects, FD4 3 of 3): load. The timing pass alone: 88 passed, 2 skipped.
+  - **The CP-3b candidate is `main` at f72f2e4** (site files as v1.8.3's merge; stamp 1.8.3, build 2e02d6440bc9be5e).
 - **Rollback: the CP-3a commit, 5cb5ae8** (stamp 1.7.3, build b7d67495b8c76dbd; no tag). Reminders stop;
   `reminders.json` stays on the disk (`deploy/README.md`, "Rollback").
 
