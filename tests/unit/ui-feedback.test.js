@@ -358,7 +358,55 @@ describe('Send (v1.9.1)', () => {
     return { sendResult: () => promise, answer: async (value) => { answer(value); await settle(); } };
   }
 
-  const busy = (f) => f.dialog.getAttribute('aria-busy') === 'true';
+  /** While it sends, Send is aria-disabled (the dialog itself is not marked busy: see the status line's test). */
+  const busy = (f) => f.action('Send').getAttribute('aria-disabled') === 'true';
+
+  test('the Sending… line has its words outside any busy element, so that a screen reader may say them', async (t) => {
+    const clock = clocked(t);
+    const h = held();
+    const w = world(h);
+    const f = open(w);
+    f.type(f.text, 'broke');
+    await clock.pass(5000);
+    f.press('Send');
+    assert.equal(f.status.textContent, 'Sending…');
+    for (let e = f.status; e; e = e.parent) assert.notEqual(e.getAttribute?.('aria-busy'), 'true', `no busy ancestor: ${e.tagName}`);
+    await h.answer({ sent: true });
+  });
+
+  test('Problem, Idea and Start over wait while it is under way: the sent report does not stay as an unfinished one', async (t) => {
+    const clock = clocked(t);
+    const h = held();
+    const w = world(h);
+    let f = open(w);
+    f.type(f.text, 'sent once');
+    await f.close(); // reopened: the draft is back, with Start over
+    f = open(w);
+    await clock.pass(5000);
+    f.press('Send');
+    const waiting = () => ['Problem', 'Idea', 'Start over'].map((label) => f.button(label).getAttribute('aria-disabled'));
+    assert.deepEqual(waiting(), ['true', 'true', 'true']);
+    f.press('Idea');
+    f.press('Start over');
+    assert.deepEqual([f.button('Idea').getAttribute('aria-pressed'), f.text.value], ['false', 'sent once']);
+    await h.answer({ sent: true });
+    assert.equal(w.w.dialogs().length, 0, 'the form closes');
+    f = open(w);
+    assert.deepEqual([f.text.value, f.note.hidden], ['', true]);
+  });
+
+  test('after a send that failed, Problem, Idea and Start over work again', async (t) => {
+    const clock = clocked(t);
+    const w = world({ sendResult: async () => ({ sent: false, why: 'unsure', wait: 0 }) });
+    const f = open(w);
+    f.type(f.text, 'broke');
+    await clock.pass(5000);
+    f.press('Send');
+    await settle();
+    for (const label of ['Problem', 'Idea', 'Start over']) assert.equal(f.button(label).getAttribute('aria-disabled'), null, label);
+    f.press('Idea');
+    assert.equal(f.button('Idea').getAttribute('aria-pressed'), 'true');
+  });
 
   test('the report sent is the preview\'s at the press: the details as taken when the form opened, what is typed after the press left out', async (t) => {
     const clock = clocked(t);

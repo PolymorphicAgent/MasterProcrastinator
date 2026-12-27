@@ -470,7 +470,7 @@ describe('the README\'s "Feedback (v1.9.1)"', () => {
   test('once Folio has joined it needs the network: stop and up -d, not down, and the way out', () => {
     assert.match(flat, /\*\*Once Folio has joined, it needs `mp-feedback` to start\.\*\* Here use `stop` and `up -d`, not `down`/);
     assert.match(flat, /with Folio running, `down` can't remove `mp-feedback` and says so \(harmless\); with Folio stopped it does, as a network prune does, and Folio's next `up` fails/);
-    assert.match(flat, /The way out: `up -d` here first, which makes it again, then `up -d` for Folio; or comment Folio's two places out again, the only way after a rollback of this site to before v1\.9\.1\. Never make the network by hand/);
+    assert.match(flat, /The way out: `up -d` here first, which makes it again, then `up -d` for Folio \(add `--force-recreate` if it still says so\); or comment Folio's two places out again, the only way after a rollback of this site to before v1\.9\.1\. Never make the network by hand/);
     assert.match(flatten(section('Rollback')), /To a commit before v1\.9\.1 Send is gone, and its compose file makes no `mp-feedback`.*comment Folio's two places out again/);
   });
 
@@ -517,10 +517,17 @@ describe('the README\'s "Feedback (v1.9.1)"', () => {
       "| `check-host`'s `health` doesn't name feedback after you turned it on |",
       '| `feedback not delivered` with `(last: 403)` | The two keys differ |',
       '| `feedback not delivered` with `(last: 404)` | Folio is older than its route for these reports, or has no valid key |',
-      "| `feedback not delivered` with `(last: ENOTFOUND)` or `(last: ECONNREFUSED)` | Folio isn't on the `mp-feedback` network, or isn't running |",
+      "| `feedback not delivered` with `(last: ENOTFOUND)`, `(last: EAI_AGAIN)`, `(last: ECONNREFUSED)` or `(last: EHOSTUNREACH)` | Folio isn't on the `mp-feedback` network, or isn't running |",
+      "| Folio's `up` says that the network `mp-feedback` (or a network id) was not found (from v1.9.1) | This site's `down` or a network prune removed it | `up -d` here first, then `up -d` Folio (add `--force-recreate` if it still says so), or comment Folio's two places out |",
       '| `feedback not delivered` with `(last: timeout)` |',
       '| `feedback not delivered` with `(last: no id)` |',
     ]) assert.ok(trouble.includes(row), row);
+  });
+
+  test('the log table says what the sender was told, and the last row what Folio\'s statuses mean', () => {
+    assert.match(flat, /The sender was told that it couldn't be delivered or that it isn't certain it arrived; when Folio itself refused it, that the server didn't accept it \(`400`, `413`\) or that there were too many reports \(`429`\)/);
+    const trouble = section('Troubleshooting');
+    assert.ok(trouble.includes("| Folio refused the report (`400`, `413`; `429` for one network's limit; `503` for its hourly limit or a full store), couldn't write it (`500`: check Folio's disk and data folder; its log says `a report couldn't be kept`), or the connection broke (`ECONNRESET`, `closed`) |"));
   });
 
   test('the rest of the README follows: the pre-check, Cloudflare\'s addresses and the shared limit of the log table', () => {

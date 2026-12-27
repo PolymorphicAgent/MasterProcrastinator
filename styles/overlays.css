@@ -307,6 +307,13 @@ dialog.mp-dialog::backdrop {
   position: absolute;
 }
 
+/* While a report is under way: dimmed like the dialog's own waiting buttons. */
+.mp-feedback .seg button[aria-disabled="true"],
+.mp-feedback .fb-restored button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
 .toast {
   position: fixed;
   left: 50%;

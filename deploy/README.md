@@ -494,7 +494,7 @@ Each line starts with `mp-server: `. None holds the key, the address set, a visi
 | Line | Cause | Way out |
 |---|---|---|
 | `feedback misconfigured: <reason>` | A setting is wrong. `/api/health` says `"feedback":"misconfigured"`, Send says that the site doesn't take reports, the site itself runs | The reason names the first wrong setting: fix it and recreate |
-| `feedback not delivered <N> times (last: <status, code, timeout or no id>)` | Folio didn't confirm a report. The first is logged at once, then at most one line an hour, with the count. The sender was told that it couldn't be delivered, or that it isn't certain it arrived | Find the last value in "Troubleshooting" |
+| `feedback not delivered <N> times (last: <status, code, timeout or no id>)` | Folio didn't confirm a report. The first is logged at once, then at most one line an hour, with the count. The sender was told that it couldn't be delivered or that it isn't certain it arrived; when Folio itself refused it, that the server didn't accept it (`400`, `413`) or that there were too many reports (`429`) | Find the last value in "Troubleshooting" |
 | `feedback handler failed (<code or name>)` | One report got a 500; everything else goes on | Report the line |
 | `forwarding header ignored <N> times: check TRUSTED_PROXY_CIDRS` | A request's address header came from outside those networks (or none are set), so everybody shares one report limit | Set `TRUSTED_PROXY_CIDRS` (step 4 above), recreate |
 
@@ -511,8 +511,8 @@ Each line starts with `mp-server: `. None holds the key, the address set, a visi
 **Once Folio has joined, it needs `mp-feedback` to start.** Here use `stop` and `up -d`, not `down`: with Folio running,
 `down` can't remove `mp-feedback` and says so (harmless); with Folio stopped it does, as a network prune does, and Folio's
 next `up` fails because the network isn't found. The way out: `up -d` here first, which makes it again, then `up -d` for
-Folio; or comment Folio's two places out again, the only way after a rollback of this site to before v1.9.1. Never make the
-network by hand, and let no other service join it.
+Folio (add `--force-recreate` if it still says so); or comment Folio's two places out again, the only way after a rollback
+of this site to before v1.9.1. Never make the network by hand, and let no other service join it.
 
 ## Rollback
 
@@ -650,9 +650,10 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `check-container`'s `reminders` says `no reminders.json yet` after an unlock | The file isn't where the check looks, or wasn't written yet | Look for `reminders state not written` in the log; recreate if `MP_DATA_DIR` changed; wait a few seconds and run it again |
 | `feedback: misconfigured` in `check-host`'s `health` (from v1.9.1) | A feedback setting is wrong | Read the container's log for `feedback misconfigured: <reason>` ("What the log says" under "Feedback (v1.9.1)") |
 | `check-host`'s `health` doesn't name feedback after you turned it on | `FEEDBACK_PROXY_KEY` didn't reach the container | Uncomment or add the line in `deploy/.env`, unset an exported `FEEDBACK_PROXY_KEY`, recreate |
+| Folio's `up` says that the network `mp-feedback` (or a network id) was not found (from v1.9.1) | This site's `down` or a network prune removed it | `up -d` here first, then `up -d` Folio (add `--force-recreate` if it still says so), or comment Folio's two places out |
 | `feedback not delivered` with `(last: 403)` | The two keys differ | Put the same key into both `.env` files and recreate both containers |
 | `feedback not delivered` with `(last: 404)` | Folio is older than its route for these reports, or has no valid key | Update Folio; check its `FEEDBACK_PROXY_KEY` and its log |
-| `feedback not delivered` with `(last: ENOTFOUND)` or `(last: ECONNREFUSED)` | Folio isn't on the `mp-feedback` network, or isn't running | Uncomment Folio's two `mp-feedback` places and `up -d` Folio; `docker compose ps` there shows whether it runs |
+| `feedback not delivered` with `(last: ENOTFOUND)`, `(last: EAI_AGAIN)`, `(last: ECONNREFUSED)` or `(last: EHOSTUNREACH)` | Folio isn't on the `mp-feedback` network, or isn't running | Uncomment Folio's two `mp-feedback` places and `up -d` Folio; `docker compose ps` there shows whether it runs |
 | `feedback not delivered` with `(last: timeout)` | Folio didn't answer within 8 s; the report may have arrived | Look at Folio's log, and at its disk; the sender was told that it isn't certain |
 | `feedback not delivered` with `(last: no id)` | The answer had no report id: something other than Folio's route answered, or Folio dropped the report | Check `FEEDBACK_URL` (unset it on one host) and that Folio is up to date |
-| `feedback not delivered` with another last value | Folio refused the report (`400`, `413`, `429` for its own limits, `503` when it couldn't keep it), or the connection broke (`ECONNRESET`, `closed`) | Look at Folio's log; update both to their newest versions |
+| `feedback not delivered` with another last value | Folio refused the report (`400`, `413`; `429` for one network's limit; `503` for its hourly limit or a full store), couldn't write it (`500`: check Folio's disk and data folder; its log says `a report couldn't be kept`), or the connection broke (`ECONNRESET`, `closed`) | Look at Folio's log; update both to their newest versions |

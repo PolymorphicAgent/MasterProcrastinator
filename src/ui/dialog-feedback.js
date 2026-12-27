@@ -16,8 +16,8 @@
 // with nothing awaited before it.
 //
 // Send: the same checks as Copy; not within SEND_AGAIN_MS of a sent report; not before the form is MIN_OPEN_MS old (it waits for that moment, since a faster
-// report is dropped as a bot's). While it is under way the dialog is busy (Close, ✕, Esc and every button wait). Sent: the form closes and the draft is gone,
-// unless the fields changed meanwhile. Not sent: the form stays with everything in it and says why. Never sent again by itself. The hidden field `website` is
+// report is dropped as a bot's). While it is under way Close, ✕, Esc, Download, Copy, Send, Problem, Idea and Start over wait; the dialog is not marked
+// `aria-busy`, since the line that says Sending… is in it. Sent: the form closes and the draft is gone, unless the fields changed meanwhile. Not sent: the form stays with everything in it and says why. Never sent again by itself. The hidden field `website` is
 // for bots: of what stands in it only '' or 'filled' leaves the form.
 //
 // Closing in any way keeps what was typed (the draft), unless it is empty or was sent, copied or downloaded as it stands; the next opening shows it and offers
@@ -164,6 +164,8 @@ export function createFeedback(doc, options = {}) {
     let kind = 'problem';
     /** The fields as they were when last sent, copied or downloaded. */
     let taken = null;
+    /** True while a send is under way. */
+    let sending = false;
 
     const note = node('div', 'row-inline fb-restored');
     const startOver = button('ghost-btn small', W.startOver);
@@ -353,6 +355,19 @@ export function createFeedback(doc, options = {}) {
       toast(doc, { text: W.downloaded(name) });
     }
 
+    /** The dialog's busy state, and the form's own buttons that would change what is being sent. */
+    function setSending(on) {
+      sending = on;
+      dialog.setBusy(on);
+      // A screen reader may hold back what changes inside a busy element, and the Sending… line is inside this one. The buttons stay aria-disabled, and ✕ and
+      // Esc stay blocked.
+      dialog.element.removeAttribute('aria-busy');
+      for (const b of [problemButton, ideaButton, startOver]) {
+        if (on) b.setAttribute('aria-disabled', 'true');
+        else b.removeAttribute('aria-disabled');
+      }
+    }
+
     async function sendOn() {
       const made = checked(); // the report of the press: what the preview shows now
       if (made === null) return;
@@ -364,7 +379,7 @@ export function createFeedback(doc, options = {}) {
       }
       const key = keyOf(read());
       const website = hidden.value.trim() === '' ? '' : 'filled';
-      dialog.setBusy(true);
+      setSending(true);
       status.textContent = W.sending;
       status.scrollIntoView?.({ block: 'nearest' });
       const early = openedAt + MIN_OPEN_MS - performance.now();
@@ -372,7 +387,7 @@ export function createFeedback(doc, options = {}) {
       const elapsed = Math.round((performance.now() - openedAt) / 100) / 10;
       const answer = await send(made.report, { website, elapsed });
       status.textContent = '';
-      dialog.setBusy(false);
+      setSending(false);
       if (!answer.sent) {
         say(emailField, answer.why === 'limit' ? W.tooMany(waitText(answer.wait)) : W.notSent[answer.why]); // about no field
         showLine();
@@ -401,10 +416,12 @@ export function createFeedback(doc, options = {}) {
       if (tick.checked) showPreview(true);
       changed();
     });
-    problemButton.addEventListener('click', () => setKind('problem'));
-    ideaButton.addEventListener('click', () => setKind('idea'));
+    // Not while a send is under way: a changed kind or an emptied form would leave the sent report behind as an unfinished one. A message's "Report this"
+    // still comes through (it calls prefill, not these).
+    problemButton.addEventListener('click', () => { if (!sending) setKind('problem'); });
+    ideaButton.addEventListener('click', () => { if (!sending) setKind('idea'); });
     toggle.addEventListener('click', () => showPreview(preview.hidden));
-    startOver.addEventListener('click', empty);
+    startOver.addEventListener('click', () => { if (!sending) empty(); });
 
     if (draft !== null) {
       text.value = draft.text;

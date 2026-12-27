@@ -598,7 +598,7 @@ const DIALOG_SCENES = [
       await dialog.getByRole('button', { name: 'Send', exact: true }).click();
       const line = dialog.getByRole('alert');
       await expect(line).toHaveText(FEEDBACK_WORDS.notSent.undelivered);
-      await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+      await expect(dialog.getByRole('button', { name: 'Send', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
       await expect(line).toBeInViewport({ ratio: 1 });
       for (const name of ['Close', 'Download', 'Copy report', 'Send']) {
         await expect(dialog.locator('.dlg-actions').getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });

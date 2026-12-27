@@ -281,7 +281,7 @@ describe('the refusals', () => {
 describe('what goes to Folio', () => {
   test('the shared rows through the route: a report is forwarded as validate() gives it, a drop and an error are not', async (t) => {
     const { app, fake } = await on(t, { env: PROXY });
-    assert.equal(VECTORS.length, 16);
+    assert.equal(VECTORS.length, 23);
     for (const { name, input, expected } of VECTORS) {
       const before = fake.requests.length;
       const res = await post(app, JSON.stringify(input), { ip: nextIp() });

@@ -176,7 +176,7 @@ test('FS2. each answer\'s line: the form stays with the text, Copy still works, 
     expect(requests.length - before, `${name}: one request`).toBe(made === 'offline' ? 0 : 1);
     await expect(textBox(dialog), name).toHaveValue(text);
     await expect(dialog.locator('.fb-status'), name).toHaveText('');
-    await expect(dialog, name).not.toHaveAttribute('aria-busy', 'true');
+    await expect(buttonOf(dialog, 'Send'), name).not.toHaveAttribute('aria-disabled', 'true');
     await press(dialog, 'Copy report');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), name).toContain(text);
     await expect(dialog.getByRole('alert'), name).toBeHidden();
@@ -196,7 +196,9 @@ test('FS3. a held answer: busy, Close, ✕, Esc and a second press wait; after 1
   await textBox(dialog).fill('held');
   await press(dialog, 'Send');
   await expect(status(dialog)).toHaveText('Sending…');
-  await expect(dialog).toHaveAttribute('aria-busy', 'true');
+  await expect(buttonOf(dialog, 'Send')).toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog, 'the Sending… line is in no busy element').not.toHaveAttribute('aria-busy', 'true');
+  await expect(buttonOf(dialog, 'Idea')).toHaveAttribute('aria-disabled', 'true');
   await page.clock.runFor(3500);
   await expect.poll(() => requests.length).toBe(1);
 
@@ -215,7 +217,7 @@ test('FS3. a held answer: busy, Close, ✕, Esc and a second press wait; after 1
 
   await page.clock.runFor(1500);
   await expect(dialog.getByRole('alert')).toHaveText(UNSURE);
-  await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+  await expect(buttonOf(dialog, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
   await expect(status(dialog)).toHaveText('');
   await expect(textBox(dialog)).toHaveValue('held');
   expect(requests).toHaveLength(1);
@@ -266,7 +268,7 @@ test('FS5. 30 seconds after a sent report the next can\'t be sent, and a failed 
   await expect(dialog.getByRole('alert')).toHaveText(UNDELIVERED);
   await press(dialog, 'Send'); // at once: nothing was sent, so nothing to wait for
   await expect.poll(() => requests.length, { message: 'a failed send starts no wait' }).toBe(2);
-  await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+  await expect(buttonOf(dialog, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
   answer = json(201, { ok: true, id: 'r_5' });
   await press(dialog, 'Send');
   await expect(sentToast(page)).toBeVisible();
@@ -277,7 +279,7 @@ test('FS5. 30 seconds after a sent report the next can\'t be sent, and a failed 
   await textBox(dialog).fill('second');
   await press(dialog, 'Send');
   await expect(dialog.getByRole('alert')).toHaveText('You just sent a report. Wait 30 seconds.');
-  await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+  await expect(buttonOf(dialog, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
   await page.clock.runFor(29_000);
   await press(dialog, 'Send');
   await expect(dialog.getByRole('alert')).toHaveText('You just sent a report. Wait 1 second.');

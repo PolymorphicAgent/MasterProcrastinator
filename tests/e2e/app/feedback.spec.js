@@ -206,7 +206,7 @@ test('FB4. an idea; the steps come back; both checks', async ({ page }) => {
   await press(dialog, 'Send');
   await expect(dialog.getByRole('alert')).toHaveText('Check the email address, or leave it empty.');
   await expect(emailBox(dialog)).toBeFocused();
-  await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+  await expect(dialog.getByRole('button', { name: 'Send', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   expect(posts).toEqual([]);
   await emailBox(dialog).fill('');
 
