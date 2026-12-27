@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1290 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1350 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1250,7 +1250,9 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.8.2 it is ten tests per preset per project (300 runs, 43 scenes, 1290 PNGs): a group of reminder scenes, `notify-locked` (Settings › Notifications, never
+  Since v1.9.0 it is ten tests per preset per project (300 runs, 45 scenes, 1350 PNGs): `feedback` (the Send feedback form filled in, the details ticked, two errors dispatched as events, the preview open) in the dialog
+  scenes before `task-view`, whose init script stays last, and `feedback-toast` (a failed check-off's error message with **Report this**, held by a hover) last of the list scenes.
+  v1.8.2, ten tests per preset per project (43 scenes, 1290 PNGs): a group of reminder scenes, `notify-locked` (Settings › Notifications, never
   unlocked), `notify-on` (unlocked, the panel at its top), `notify-paused` (paused, two devices, the panel scrolled to its end) and `notify-ask` (About's question before
   **Always open classic** turns on), each with its own `mockReminders` on the context's route and the fixed clock; they wait for the load's send, the drawn status and
   the device rows before they scroll. v1.7.3, nine tests per preset per project (270 runs, 39 scenes, 1170 PNGs), added `data-files` to the data scenes (now five, 175 s): `data-tab`'s seed plus files that nothing uses,
