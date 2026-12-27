@@ -6,8 +6,8 @@
 'use strict';
 
 // <mp-precache>
-var PRECACHE = {"version":"2.0.0","build":"9ffb5469e0805ccb","cache":"mp-2.0.0-9ffb5469e0805ccb","files":[
-{"url":"ABOUT.md","sha256":"ea6fc3dface303eff5869273d65a58d8f4f1e3da1f869cb925ae8cd8537af2c2"},
+var PRECACHE = {"version":"2.0.0","build":"10a28200e6342a78","cache":"mp-2.0.0-10a28200e6342a78","files":[
+{"url":"ABOUT.md","sha256":"7e6eff226d6f6ec45d240d390ba94d8c877e25e67b5a4bc45d9afdea6c8ee9d9"},
 {"url":"img/apple-touch-icon.png","sha256":"5af4ed3a7e4b1dcfe0052fed2d7032d08cfadbd7f8f5f4227640b72467a972de"},
 {"url":"img/circle.png","sha256":"ef9bdd3ad7c662a25f61bcaf794a412546b9ff063a4a326b79540daefd37dafd"},
 {"url":"img/discord.svg","sha256":"4a41f8ece214084a24d739160d4986eee02aca6159ce1db46339599b7c198310"},
@@ -71,8 +71,8 @@ var PRECACHE = {"version":"2.0.0","build":"9ffb5469e0805ccb","cache":"mp-2.0.0-9
 {"url":"src/ui/data-model.js","sha256":"15baf32456a8ca1e7bb7e69fdd02fa0d44f256e34fc588ef2d1fab066f58492e"},
 {"url":"src/ui/dialog-date.js","sha256":"68847682c2b87772e1bc16ef38b83b8e54d468b88fb5e8b197c8e23d55e5e717"},
 {"url":"src/ui/dialog-feedback.js","sha256":"3149f5cf06546929fc63fbbecd74635f57ee1a10d22f0e18614058123ea1f145"},
-{"url":"src/ui/dialog-task.js","sha256":"2ce4367ed8e839d996d49d9f216e1fdb791951b851b8ab13ca9058332f321b54"},
-{"url":"src/ui/dialogs.js","sha256":"90c76264c69301e3ac735c31b32b41f63da9d4e66f0c4e03ec9d4024a0b41e73"},
+{"url":"src/ui/dialog-task.js","sha256":"dc47c1ecf1f4d32032cc4e557746da20c20fc014ceb6a2f929a2933cbea25b96"},
+{"url":"src/ui/dialogs.js","sha256":"b46b9ab9c64cb65833e3777419e854fb55cfef730d0bdc0a162a9f22708cbeb1"},
 {"url":"src/ui/download.js","sha256":"e9c792826d773f423cb8e3c048103b3caff4de94c5c45604e5e15d1e39dd73de"},
 {"url":"src/ui/exporter.js","sha256":"95cbac91ad1288cb9257f7304ce7a28e5ed9105df720354ad0898ad487450707"},
 {"url":"src/ui/firstload.js","sha256":"2fce6eed132bf724602355876cac380c0771605cd63fe18c2bac001af1926256"},
@@ -109,14 +109,14 @@ var PRECACHE = {"version":"2.0.0","build":"9ffb5469e0805ccb","cache":"mp-2.0.0-9
 {"url":"src/ui/shell.js","sha256":"94c1cf9703919fb074935c8a8f558f1d2e2f12937fb7ede49ad79ac2ff8353e4"},
 {"url":"src/ui/sort.js","sha256":"c868dd9b6f801154b7d34e297739c8af6d740b3bb487c61bcb31a898cff10791"},
 {"url":"src/ui/tabs.js","sha256":"f1c3fdf9d7d488767344b7a98e56c63e7a3a15ad16aa4c1f3e87e9085172fd64"},
-{"url":"src/ui/task-model.js","sha256":"208830a76915ad9202141cbcd2eecaa60c81aff5cf941e4a5c922575b1a523bb"},
+{"url":"src/ui/task-model.js","sha256":"a7f32359b852b4134c39f02c03b3557d89c58bfad26939d59a4b6649fb5098dc"},
 {"url":"src/ui/tile-model.js","sha256":"6a97accc37b896e2f5ed04231c43e94ae5f22fa051528c244655ba62ccd0bb05"},
 {"url":"src/ui/tiles.js","sha256":"3fc5123c1119da45544b2d2d535363e7a8fdd63a6b8ed5d0e2f2d71da0574f0e"},
 {"url":"src/ui/toasts.js","sha256":"a402a7a7be9cc380e38569e37b5930dffe8d284f27a49e8cbc5bcf1125f309a2"},
 {"url":"src/ui/toolbar.js","sha256":"247b59d761bc266253d825f0256fd9c78b6986e382046e71f5c6871663f63cbc"},
 {"url":"src/ui/update-prompt.js","sha256":"1fc2d36e964bf53fb1ac6c30174e397f6ba686f4f2b66527dea452ddfe54cf36"},
 {"url":"src/ui/view.js","sha256":"763a9a4ad535e3b32231250d76e5d0f113582749d6683372da83a3bcfd1ff3bb"},
-{"url":"src/version.js","sha256":"9b221e3bbe816d97699cc4b849d0e28890d48946831c95a5af249863b7b53e98"},
+{"url":"src/version.js","sha256":"fb9b2c1b3474b5d7898babf3541c1aafe2414a73b01bd4d77c02675dbcef1d91"},
 {"url":"styles/base.css","sha256":"bae6a57913d7e49cb448757316e2eb2d298e451f6c7649ce1e72566e7b68b307"},
 {"url":"styles/calendar.css","sha256":"5703b420366a4a8dd6578118c07d3fddd45bcacf2bbccb267761ec2d830ca700"},
 {"url":"styles/data.css","sha256":"c6867285ea509468710b331dbc3fd4bbcfb61f81400af2b1b98c18d28e426dd1"},
@@ -128,7 +128,7 @@ var PRECACHE = {"version":"2.0.0","build":"9ffb5469e0805ccb","cache":"mp-2.0.0-9
 {"url":"styles/preview.css","sha256":"0a5d5c62d29e3fecc2a54c616889ea9129b648c8fe22c6eea2eb3d1695cc7391"},
 {"url":"styles/rail.css","sha256":"c84fd3133a792a649e74c26a647d5231b0010ecf0c34f25deee8137448158e7c"},
 {"url":"styles/settings.css","sha256":"675131488866e44923427231740faa4e2f2863d9723e705f84812eed7abb0abe"},
-{"url":"styles/task.css","sha256":"418f049366e020cb8e9fe8bd0d3dfe3b273d43435aaef0eeadc52d2bed3b135f"},
+{"url":"styles/task.css","sha256":"3db6edf1d7afb77e4d21c1a78297748d3a8db6d1474cf2cc9034d813a3e0e071"},
 {"url":"styles/tokens.css","sha256":"3a5e2cdcbac4a2ab4ad4022dfb4f82651890979aa47b70e0fad647c4fb8e274f"},
 {"url":"vendor/@fontsource/inter/5.3.0/LICENSE","sha256":"3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"},
 {"url":"vendor/@fontsource/inter/5.3.0/files/inter-cyrillic-400-normal.woff2","sha256":"f0bb586459ce8f09b238285040f17e3e9e9538b2c5a7aae0775194e33c36c3c3"},
