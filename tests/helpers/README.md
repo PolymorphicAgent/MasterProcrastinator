@@ -1368,7 +1368,8 @@ option whose `open` reports the error (it emits `'error'` with no `'open'`, as t
 construction emits `'open'` first and does not model it.
 
 A test that spawns `mp-server` itself builds the child's environment with `childEnv(extra)`: the parent's environment plus
-`extra` (an `undefined` value removes a variable), with `HOST`, `PORT` and `CSP_MODE` of the parent left out unless `extra` sets them.
+`extra` (an `undefined` value removes a variable), with `HOST`, `PORT`, `CSP_MODE` and the reminder and feedback settings
+(`MP_KEYS`, `FEEDBACK_PROXY_KEY` and the rest) of the parent left out unless `extra` sets them.
 `SERVER_SCRIPT` (the path of `server/mp-server.mjs`) and `REPO_ROOT` are exported for the same purpose.
 
 ## Reference copies (`/__dev/ref/<name>/`, dev server only)

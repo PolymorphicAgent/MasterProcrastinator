@@ -126,6 +126,23 @@ describe('the start lines', () => {
     }
   });
 
+  // v1.9.1: the feedback route adds no start line; what it has to say goes to stderr, and only when a setting is wrong.
+  test('feedback on or misconfigured: the four lines, and on stderr nothing but the misconfigured line', async () => {
+    for (const [key, stderr] of [
+      ['k'.repeat(32), ''],
+      ['a key with spaces', 'mp-server: feedback misconfigured: FEEDBACK_PROXY_KEY is not 32 to 256 letters, digits, - or _\n'],
+    ]) {
+      const srv = await startServer({ script: prodScript, env: { FEEDBACK_PROXY_KEY: key } });
+      try {
+        await srv.until(/^url: .*\n/m, 30_000);
+        assert.deepEqual(lines(srv.output()), ['mp-server (production mode)', `root: ${prodRoot}`, `port: ${srv.port}`, `url: http://127.0.0.1:${srv.port}/`, '']);
+        assert.equal(srv.stderr(), stderr);
+      } finally {
+        await srv.stop();
+      }
+    }
+  });
+
   test('an IPv6 loopback address is bracketed in the url line', async (t) => {
     let srv;
     try {

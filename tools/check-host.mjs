@@ -741,7 +741,10 @@ async function checkHealth({ f }) {
   if (body === null || typeof body !== 'object' || body.ok !== true) return fail('health', '/api/health: "ok" is not true');
   if (body.reminders === 'misconfigured') return fail('health', 'reminders: misconfigured (read the container\'s log for the missing setting)');
   if (body.reminders !== 'off' && body.reminders !== 'on') return fail('health', 'reminders: unexpected value');
-  return pass('health', `ok, reminders ${body.reminders}`);
+  // Feedback (v1.9.1): the server names it only while it isn't off.
+  if (body.feedback === 'misconfigured') return fail('health', 'feedback: misconfigured (read the container\'s log for the missing setting)');
+  if (body.feedback !== undefined && body.feedback !== 'on') return fail('health', 'feedback: unexpected value');
+  return pass('health', `ok, reminders ${body.reminders}${body.feedback === 'on' ? ', feedback on' : ''}`);
 }
 
 async function checkEtag({ files, f, mods }) {

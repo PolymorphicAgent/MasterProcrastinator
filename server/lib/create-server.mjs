@@ -122,7 +122,7 @@ export function encodeHeaderValue(value) {
  *     failed to load, or null/undefined for none. Its routes (/api/reminders...) reach handler(req, res) only while its state
  *     is 'on'; /api/health reports the state. Closing it is the caller's business (lifecycle.mjs).
  *   feedback: the feedback route as mounted (feedback-proxy.mjs): { state, handler }, or null for none. POST /api/feedback
- *     reaches handler(req, res) only while its state is 'on'.
+ *     reaches handler(req, res) only while its state is 'on'; /api/health reports the state only while it isn't 'off'.
  *   live: in dev only, the live stamped files (live.mjs's createLive), or null to serve the disk's.
  *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
  * With `dev` the result also holds `faults`, the in-memory state of /__dev/fault (fault.mjs), for in-process tests.
@@ -434,24 +434,28 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     return files.serveBody(req, res, { body: TOMBSTONE_JS, mime });
   }
 
-  /** /api/health: the bytes of {"ok":true,"reminders":"<state>"}, nothing else. v1.1.6's check-host fails on "misconfigured". */
+  /**
+   * /api/health: the bytes of {"ok":true,"reminders":"<state>"}, with "feedback":"on" or "misconfigured" after it only while
+   * the feedback route isn't off (so a server without it sends the same bytes as before). check-host fails on "misconfigured".
+   */
   function health(req, res) {
-    const body = JSON.stringify({ ok: true, reminders: readState(reminders) });
+    const feedbackState = readState(feedback);
+    const body = JSON.stringify({ ok: true, reminders: readState(reminders), ...(feedbackState === 'off' ? {} : { feedback: feedbackState }) });
     respond(res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, body, req.method === 'HEAD');
   }
 
   /**
-   * Hand a request to the optional module or the feedback route; `name` is what its log line calls it. The base headers are set on `res` first (the security headers, no-store and, in
-   * dev, X-MP-Root), so the module's own writeHead merges with them and may override Cache-Control. The handler may return a
-   * promise. If it throws before it sent headers the answer is 500, after that the connection is destroyed; either way one
-   * line, unless the client was the one that left.
+   * Hand a request to the optional module or the feedback route; `what` is what its log line calls it. The base headers are
+   * set on `res` first (the security headers, no-store and, in dev, X-MP-Root), so the module's own writeHead merges with
+   * them and may override Cache-Control. The handler may return a promise. If it throws before it sent headers the answer is
+   * 500, after that the connection is destroyed; either way one line, unless the client was the one that left.
    */
-  async function callModule(req, res, handler, name) {
+  async function callModule(req, res, handler, what) {
     for (const [name, value] of Object.entries({ ...baseHeaders(), 'Cache-Control': CACHE_API })) res.setHeader(name, value);
     try {
       await handler(req, res);
     } catch (err) {
-      if (!isClientGone(err, res)) console.error(`mp-server: ${name} handler failed (${errorLabel(err, 'Error')})`);
+      if (!isClientGone(err, res)) console.error(`mp-server: ${what} handler failed (${errorLabel(err, 'Error')})`);
       if (res.headersSent) return res.destroy();
       // Whatever the module set before it failed must not leak into the 500 (its Content-Length, its cookies, a reason phrase).
       for (const name of res.getHeaderNames()) res.removeHeader(name);

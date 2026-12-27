@@ -121,15 +121,16 @@ describe('the deploy without Docker', () => {
     assert.equal(srv.stderr(), 'mp-server: forwarding header ignored 1 times: check TRUSTED_PROXY_CIDRS\n');
   });
 
-  // CSP_MODE is not a reminder setting, and CLIENT_IP_HEADER's line holds its real value.
+  // CSP_MODE is not a reminder setting, CLIENT_IP_HEADER's line holds its real value and feedback's two are
+  // deploy-feedback's (v1.9.1).
   const PLACEHOLDERS = [
     'MP_KEYS', 'TRUSTED_PROXY_CIDRS', 'PUBLIC_URL', 'NTFY_SERVER', 'NTFY_TOKEN', 'NTFY_DAILY_BUDGET', 'KEY_DAILY_BUDGET',
     'DEVICE_DAILY_BUDGET',
   ];
 
-  test('DR4 covers every commented line of the example but CSP_MODE and CLIENT_IP_HEADER', () => {
+  test('DR4 covers every commented line of the example but CSP_MODE, CLIENT_IP_HEADER and the feedback settings', () => {
     const commented = [...EXAMPLE.matchAll(/^# ([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1]);
-    assert.deepEqual(commented.sort(), [...PLACEHOLDERS, 'CSP_MODE', 'CLIENT_IP_HEADER'].sort());
+    assert.deepEqual(commented.sort(), [...PLACEHOLDERS, 'CSP_MODE', 'CLIENT_IP_HEADER', 'FEEDBACK_PROXY_KEY', 'FEEDBACK_URL'].sort());
   });
 
   for (const name of PLACEHOLDERS) {

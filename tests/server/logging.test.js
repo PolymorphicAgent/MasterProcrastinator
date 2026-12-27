@@ -11,6 +11,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
 import { MEMORY_FILE_LIMIT } from '../../server/lib/static.mjs';
+import { startFakeFolio } from '../helpers/fake-folio.js';
 import { rawRequest, request, startServer } from '../helpers/mpserver.js';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -198,6 +199,37 @@ describe('in-process: what the server writes while it serves', () => {
         }),
       );
       assert.deepEqual(lines, [`error: mp-server: unexpected error (${label})`]);
+    }
+  });
+});
+
+// v1.9.1: the feedback route in the real server. A report that arrives prints nothing; one that doesn't prints one line with
+// the status and no key, address, header or word of the report.
+describe('feedback: no request is logged', () => {
+  test('delivered, refused and dropped reports print nothing; a report Folio refuses prints one line without their text', async () => {
+    const key = 'fake-key-zq'.padEnd(40, 'k');
+    const fake = await startFakeFolio({ key });
+    const srv = await startServer({ root: site, env: { FEEDBACK_PROXY_KEY: key, FEEDBACK_URL: fake.url } });
+    try {
+      await srv.until(/^url: .*\n/m);
+      const startLines = srv.output();
+      const report = { v: 1, kind: 'idea', text: 'distinctive-report-zq', steps: '', email: 'distinctive-mail-zq@example.test', website: '', elapsed: 5, details: null };
+      const post = (body) => request(srv, '/api/feedback', { method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal((await post(report)).status, 201);
+      assert.equal((await post({ ...report, kind: 'distinctive-kind-zq' })).status, 400);
+      assert.equal((await post({ ...report, website: 'filled' })).status, 201);
+      assert.equal(srv.output(), startLines);
+      assert.equal(srv.stderr(), '');
+      fake.behaviour = { status: 403, body: { error: 'distinctive-answer-zq' } };
+      assert.equal((await post(report)).status, 503);
+      assert.equal(srv.stderr(), 'mp-server: feedback not delivered 1 times (last: 403)\n');
+      assert.equal(srv.output(), startLines);
+      for (const marker of [...MARKERS, 'distinctive-report-zq', 'distinctive-mail-zq', 'distinctive-kind-zq', 'distinctive-answer-zq', key]) {
+        assert.ok(!(srv.output() + srv.stderr()).includes(marker), `the output holds no ${marker}`);
+      }
+    } finally {
+      await srv.stop();
+      await fake.stop();
     }
   });
 });

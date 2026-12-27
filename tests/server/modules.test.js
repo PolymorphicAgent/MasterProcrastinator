@@ -627,3 +627,103 @@ describe('--new-key', () => {
     assert.doesNotMatch(r.stderr, /secret/);
   });
 });
+
+// v1.9.1: the feedback route is part of the server, mounted like a module. A copy whose feedback-proxy.mjs is a fake shows
+// what the server does with it: health names it only while it isn't off, its path is exactly /api/feedback, and a handler
+// that fails is logged under its name. The route's own behaviour is feedback-proxy.test.js's.
+const FEEDBACK_SRC = `
+export function mountFeedback(env) {
+  const state = env.FAKE_FEEDBACK ?? 'off';
+  const handler = async (req, res) => {
+    if (req.url.includes('boom')) throw new TypeError('exploded at ' + req.url);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ method: req.method, url: req.url }));
+  };
+  return { state, handler };
+}
+`;
+
+describe('the feedback route in the server', () => {
+  let feedbackScript;
+  before(() => {
+    feedbackScript = copyServer(path.join(base, 'with-feedback'), { extra: { 'server/lib/feedback-proxy.mjs': FEEDBACK_SRC } });
+  });
+  const startFeedback = (state, { dev = false } = {}) => startServer({ dev, script: feedbackScript, env: { FAKE_FEEDBACK: state } });
+
+  for (const dev of [false, true]) {
+    for (const [state, body] of [
+      ['off', '{"ok":true,"reminders":"off"}'],
+      ['on', '{"ok":true,"reminders":"off","feedback":"on"}'],
+      ['misconfigured', '{"ok":true,"reminders":"off","feedback":"misconfigured"}'],
+      ['weird', '{"ok":true,"reminders":"off","feedback":"misconfigured"}'],
+    ]) {
+      test(`${dev ? 'dev' : 'production'}: state ${state}: health's bytes, and /api/feedback answers only while it is on`, async () => {
+        const srv = await startFeedback(state, { dev });
+        try {
+          const r = await request(srv, '/api/health');
+          assert.equal(r.text, body);
+          assert.equal(r.headers['content-length'], String(Buffer.byteLength(body)));
+          for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'OPTIONS', 'DELETE']) {
+            const answer = await request(srv, '/api/feedback?x=1', { method });
+            assert.equal(answer.status, state === 'on' ? 200 : 404, method);
+            assert.equal(answer.headers['cache-control'], 'no-store', method);
+          }
+          assert.equal(srv.stderr(), '');
+        } finally {
+          await srv.stop();
+        }
+      });
+    }
+  }
+
+  test("only exactly /api/feedback: another spelling is no route", async () => {
+    const srv = await startFeedback('on');
+    try {
+      for (const p of ['/api/feedback', '//api/feedback', '/./api/feedback', '/api%2Ffeedback']) {
+        assert.equal((await request(srv, p, { method: 'POST', body: '{}' })).status, 200, p);
+      }
+      for (const p of ['/api/feedback/', '/api/Feedback', '/api/feedback/x', '/api/feedbacks', '/API/feedback']) {
+        assert.equal((await request(srv, p)).status, 404, p);
+        // as any path that is no route: the method check's 405
+        assert.equal((await request(srv, p, { method: 'POST', body: '{}' })).status, 405, `POST ${p}`);
+      }
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('a handler that fails: 500, one line that says feedback and nothing of the request, and the server goes on', async () => {
+    const srv = await startFeedback('on');
+    try {
+      const r = await request(srv, '/api/feedback?boom=very-distinctive', { method: 'POST', body: '{}' });
+      assert.equal(r.status, 500);
+      assert.equal(r.text, 'Internal server error\n');
+      assert.equal(r.headers['cache-control'], 'no-store');
+      assert.equal(srv.stderr(), 'mp-server: feedback handler failed (TypeError)\n');
+      assert.equal((await request(srv, '/api/feedback', { method: 'POST', body: '{}' })).status, 200);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('the real route is mounted: without a key 404, with one the handler answers, and a bad key is misconfigured', async () => {
+    const cases = [
+      [{}, '{"ok":true,"reminders":"off"}', 404, ''],
+      [{ FEEDBACK_PROXY_KEY: 'k'.repeat(32) }, '{"ok":true,"reminders":"off","feedback":"on"}', 405, ''],
+      [{ FEEDBACK_PROXY_KEY: 'short' }, '{"ok":true,"reminders":"off","feedback":"misconfigured"}', 404,
+        'mp-server: feedback misconfigured: FEEDBACK_PROXY_KEY is not 32 to 256 letters, digits, - or _\n'],
+    ];
+    for (const [env, body, status, stderr] of cases) {
+      const srv = await startServer({ env });
+      try {
+        assert.equal(await health(srv), body);
+        const r = await request(srv, '/api/feedback');
+        assert.equal(r.status, status, JSON.stringify(env));
+        if (status === 405) assert.equal(r.headers.allow, 'POST');
+        assert.equal(srv.stderr(), stderr);
+      } finally {
+        await srv.stop();
+      }
+    }
+  });
+});
