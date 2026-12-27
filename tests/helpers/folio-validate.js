@@ -49,11 +49,11 @@ export function validate(b, c = CONFIG) {
 }
 
 const good = {
-  v: 1, kind: 'problem', text: ' It broke. ', steps: 'Click.', email: 'a@b.co', website: '', elapsed: 5,
+  v: 1, kind: 'problem', text: ' It broke. ', steps: 'Click.', email: 'a@b.test', website: '', elapsed: 5,
   details: { build: 'stage 8 part 3b', browser: 'Chrome 141', extra: 'gone', errors: [{ at: '09:00:00', kind: 'uncaught', msg: 'E', frames: ['at f (a.html:1:2)'], n: 2 }] },
 };
 const goodReport = {
-  kind: 'problem', text: 'It broke.', steps: 'Click.', email: 'a@b.co',
+  kind: 'problem', text: 'It broke.', steps: 'Click.', email: 'a@b.test',
   details: { build: 'stage 8 part 3b', browser: 'Chrome 141', errors: [{ at: '09:00:00', kind: 'uncaught', msg: 'E', frames: ['at f (a.html:1:2)'], n: 2 }] },
 };
 const row = (name, input, expected) => Object.freeze({ name, input, expected });
