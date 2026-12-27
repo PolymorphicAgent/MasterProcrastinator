@@ -228,8 +228,10 @@ dialog.mp-dialog::backdrop {
 
 /* v1.9.0 (item 3): Send feedback (src/ui/dialog-feedback.js, F3's #dlgFeedback). One column that can shrink, so a long word in the report never widens the
    dialog; the report wraps and scrolls inside its own box. */
+/* `grid-auto-rows`: the report scrolls in its own box, so a tall form would otherwise squeeze its row to nothing; the body scrolls instead. */
 .mp-feedback .dlg-body {
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
 }
 
 .mp-feedback textarea {
