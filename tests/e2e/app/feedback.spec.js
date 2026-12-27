@@ -1,6 +1,7 @@
 // Send feedback (v1.9.0; roadmap section 7 v1.9.0 and the brief's Tests, "FB"): the form's entry points, what the report holds, Copy, Download, the draft, the
-// secrets an error message must not carry, and that nothing is sent. The report's rules are in tests/unit/net-feedback.test.js, the form's in
-// tests/unit/ui-feedback.test.js, the hook's in tests/unit/ui-components.test.js (FB8 is "Report this", from an error message).
+// secrets an error message must not carry, and that nothing is sent without a press of Send (v1.9.1; Send itself is feedback-send.spec.js'). The report's rules
+// are in tests/unit/net-feedback.test.js, the form's in tests/unit/ui-feedback.test.js, the hook's in tests/unit/ui-components.test.js (FB8 is "Report this",
+// from an error message).
 //
 // Only FB1 is `@smoke`: Firefox and WebKit stop at its toast (Playwright's permissions to read the clipboard are Chromium's). Chromium gets
 // `clipboard-read` and `clipboard-write` in the tests that read it back; FB10 gets none.
@@ -9,9 +10,9 @@
 //   FB1   the text given to Copy built before the last input; no footer listener
 //   FB2   no ⋯ item; no About button; the focus not back on the opener
 //   FB3   another text for Download than the preview's; another type
-//   FB4   the steps dropped at a switch to Idea; a check left out
+//   FB4   the steps dropped at a switch to Idea; a check left out, Send's too
 //   FB5   the details not ticked into the report; a noted error left out; the details kept when unticked; the preview's row squeezed
-//   FB6   a request made while the form is used; a write to storage
+//   FB6   a request made while the form is used without a press of Send; a write to storage
 //   FB7   the message kept as it came; the frames kept as they came
 //   FB8   no hook set by main.js; no `back`; a theme's name kept, or the app's own sentences cut; a button while the form is open; the message behind the
 //         draft; an Undo toast given the button
@@ -199,6 +200,14 @@ test('FB4. an idea; the steps come back; both checks', async ({ page }) => {
   await expect(dialog.getByRole('alert')).toHaveText('Check the email address, or leave it empty.');
   await expect(emailBox(dialog)).toBeFocused();
   await expect(emailBox(dialog)).toHaveAttribute('aria-invalid', 'true');
+  // Changes on purpose in v1.9.1: Send, the third way out, checks the same.
+  const posts = [];
+  page.on('request', (r) => { if (r.method() === 'POST') posts.push(r.url()); });
+  await press(dialog, 'Send');
+  await expect(dialog.getByRole('alert')).toHaveText('Check the email address, or leave it empty.');
+  await expect(emailBox(dialog)).toBeFocused();
+  await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+  expect(posts).toEqual([]);
   await emailBox(dialog).fill('');
 
   await press(dialog, 'Problem');
@@ -235,7 +244,8 @@ test('FB5. ticked: the preview opens with the page\'s own details and the noted 
   await expect(preview(dialog)).toContainText('something broke');
 });
 
-test('FB6. nothing is sent and nothing is stored, from the opening to the closing', async ({ page, context }) => {
+// Changes on purpose in v1.9.1: the form has a Send; nothing goes out without a press of it, as strictly as before.
+test('FB6. nothing is sent without a press of Send and nothing is stored, from the opening to the closing', async ({ page, context }) => {
   await clipboardOn(context);
   await openReady(page);
   await storeIdle(page);
@@ -249,9 +259,12 @@ test('FB6. nothing is sent and nothing is stored, from the opening to the closin
   await stepsBox(dialog).fill('steps');
   await emailBox(dialog).fill('me@example.test');
   await detailsBox(dialog).check();
+  await expect(dialog.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   await press(dialog, 'Copy report');
   await expect(page.locator('.toast-text')).toHaveText('Report copied.');
   await downloadOf(page, () => press(dialog, 'Download'));
+  await textBox(dialog).press('Enter');
+  await emailBox(dialog).press('Enter');
   await press(dialog, 'Close');
   await expect(dialog).toHaveCount(0);
   await storeIdle(page);
