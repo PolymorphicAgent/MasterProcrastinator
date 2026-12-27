@@ -178,7 +178,7 @@ test('FB4. an idea; the steps come back; both checks', async ({ page }) => {
   await expect(dialog.getByRole('alert')).toHaveText('Write your idea first.');
   await expect(textBox(dialog)).toBeFocused();
   await expect(textBox(dialog)).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('.toast-text')).toHaveCount(0);
+  expect(await page.locator('.toast-text').count(), 'no toast (read once: a toast that would leave by itself still counts)').toBe(0);
   await textBox(dialog).fill('a dark mode for the calendar');
   await expect(dialog.getByRole('alert')).toBeHidden();
   await expect(textBox(dialog)).not.toHaveAttribute('aria-invalid', 'true');
@@ -289,6 +289,8 @@ export const ops = {
   thrown: (v) => { throw v.title; },
   theme: (v) => JSON.parse(v.theme),
   themeZone: (v) => new Intl.DateTimeFormat('en', { timeZone: v.theme }),
+  // a frame that names a property after the value: \`at Object.raised [as <title>] (…)\`
+  asProperty: (v) => { const o = {}; o[v.title] = function raised() { null.x(); }; o[v.title](); },
 };
 export function raise(names, v) {
   for (const name of names) setTimeout(() => ops[name](v), 0);
@@ -299,7 +301,7 @@ export function raise(names, v) {
   expect(await waitBooted(page)).toBe('ready');
   await storeIdle(page);
 
-  const batches = [['json', 'url', 'select', 'inOp', 'map'], ['zone', 'regex', 'topic', 'token', 'thrown'], ['theme', 'themeZone']];
+  const batches = [['json', 'url', 'select', 'inOp', 'map'], ['zone', 'regex', 'topic', 'token', 'thrown'], ['theme', 'themeZone', 'asProperty']];
   const seen = [];
   for (const [i, names] of batches.entries()) {
     for (const [n, title] of TITLES.entries()) {
@@ -364,7 +366,7 @@ test('FB10. the clipboard refused: the sentence, the form stays open, Download w
   await textBox(dialog).fill('broke');
   await press(dialog, 'Copy report');
   await expect(dialog.getByRole('alert')).toHaveText("The report couldn't be copied here. Download it instead.");
-  await expect(page.locator('.toast-text')).toHaveCount(0);
+  expect(await page.locator('.toast-text').count(), 'no toast (read once: a toast that would leave by itself still counts)').toBe(0);
   await expect(dialog).toBeVisible();
   const file = await downloadOf(page, () => press(dialog, 'Download'));
   expect(file.text).toContain('broke');
