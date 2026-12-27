@@ -29,7 +29,7 @@ import { openTouch } from '../../helpers/touch.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, insertButtonOf, insertOf, listState, noWebGL, openCardMenu, pastSummary, sealOf,
+  addItem, canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, insertButtonOf, insertOf, listState, noWebGL, openCardMenu, pastSummary, sealOf,
   seedApp, seedList, seedTiles, storedList, storedSettings, storeIdle, swapButtonOf, swapOf, toastText, topButtonOf, untestable, waitBooted, withSettings,
 } from './support.js';
 
@@ -202,6 +202,70 @@ test('L1c. the description: its link, code and list; a task without an id and a 
   await expect(desc.locator('a')).toHaveCount(1);
   await expect(cardOfApp(page, 'Plain').first().locator('.desc')).toHaveCount(0);
   await expect(page.locator('#app-status')).toHaveText('Loaded 3 items.');
+});
+
+// v2.0.0: roadmap section 7 asks for e2e tests of R3, B37 and B18, which had only unit tests. Mutations (scratch copy): the link's shortening off (L1e),
+// the shown text's character filter off (L1e), the blob cache handing every draw a new entry (L1f).
+test('L1e. a link over 40 code points is shown shortened with the whole address in href and title (R3), and an address with U+202E never shows it (B37)', async ({ page }) => {
+  const long = 'https://example.com/some/really/long/path/that/goes/on/and/on/file.html?query=1#top';
+  const bidi = 'https://x.com/\u202Efdp.exe'; // read as typed it looks like it ends in .exe.pdf
+  const longBidi = `https://example.com/\u202E${'a'.repeat(60)}`;
+  await seedList(page, [item('t_long', 'Long link', { description: `See ${long}` }), item('t_bidi', 'Bidi link', { description: bidi }), item('t_lb', 'Long bidi', { description: longBidi })]);
+  await openList(page);
+  const linkOf = (title) => cardOfApp(page, title).first().locator('.desc a');
+
+  const shown = 'example.com/some/really/long/path/that/\u2026';
+  expect([...shown].length, 'the pinned text is 40 code points').toBe(40);
+  await expect(linkOf('Long link')).toHaveText(shown);
+  await expect(linkOf('Long link')).toHaveAttribute('href', long);
+  await expect(linkOf('Long link')).toHaveAttribute('title', long);
+
+  await expect(linkOf('Bidi link')).toHaveText('https://x.com/\ufffdfdp.exe');
+  await expect(linkOf('Long bidi')).toHaveText(`example.com/\ufffd${'a'.repeat(26)}\u2026`);
+  for (const [title, address] of [['Bidi link', bidi], ['Long bidi', longBidi]]) {
+    const href = new URL(address).href;
+    await expect(linkOf(title)).toHaveAttribute('href', href);
+    await expect(linkOf(title)).toHaveAttribute('title', href);
+    const card = await cardOfApp(page, title).first().evaluate((li) => [li.textContent, li.innerText, li.outerHTML].join('\n'));
+    expect(card.includes('\u202E'), `${title}: no U+202E anywhere in the card`).toBe(false);
+  }
+});
+
+test("L1f. redrawing the list several times reads an icon's record once and keeps its URL (B18)", async ({ page }) => {
+  await seedList(page, [item('t_a', 'Iconed', { iconId: 'f_icon1' }), item('t_b', 'Twin icon', { iconId: 'f_icon1' }), item('t_c', 'Other')], {
+    files: [{ id: 'f_icon1', name: 'dot.png', type: 'image/png', base64: PNG }],
+  });
+  await page.addInitScript(() => {
+    window.__iconReads = 0;
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function read(key) {
+      if (this.name === 'files' && key === 'f_icon1') window.__iconReads += 1;
+      return get.call(this, key);
+    };
+  });
+  await openList(page);
+  const icons = page.locator('#list .card img.thumb[src^="blob:"]');
+  await expect(icons).toHaveCount(2);
+  const reads = () => page.evaluate(() => window.__iconReads);
+  expect(await reads(), 'two cards share the icon: one read').toBe(1);
+  const url = await icons.first().getAttribute('src');
+
+  // each step draws the list again
+  for (const title of ['New one', 'New two', 'New three']) {
+    expect(await addItem(page, title)).toBe('written');
+    await expect(cardOfApp(page, title)).toHaveCount(1);
+  }
+  await chkOf(page, 'Other').click();
+  await expect.poll(async () => (await storedItem(page, 'Other')).completed).toBe(true);
+  await titlesAre(page, 'completed', ['Other']);
+  await undoButton(page).first().click();
+  await expect.poll(async () => (await storedItem(page, 'Other')).completed).toBe(false);
+  await titlesAre(page, 'completed', []);
+  await storeIdle(page);
+
+  await expect(icons).toHaveCount(2);
+  expect(await reads(), 'no draw read it again').toBe(1);
+  await expect(icons.first()).toHaveAttribute('src', url);
 });
 
 // ---------- L2: long text ----------
