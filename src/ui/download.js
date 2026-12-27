@@ -7,13 +7,16 @@
 //                               removed in the same step, and `revokeObjectURL` exactly once, `REVOKE_AFTER_MS` later, scheduled from a `finally` so a
 //                               throwing `click()` still revokes
 //   saveText(doc, text, name)   `saveFile` over a Blob of `text` (type `application/json`)
+//   saveReport(doc, text, name)   (v1.9.0) the feedback report: the same download over a Blob of `text` as `text/plain;charset=utf-8`, only for a name
+//                               `^[a-z0-9][a-z0-9-]*\.txt$`; `saveFile` and `saveText` stay JSON only
 //
 // Decided (v1.3.8, item 8): classic revoked after 3 s and that worked in all three browsers; 10 s gives a slow disk room and holds the blob no longer. The
-// Blob keeps its JSON type: every download here is the app's own JSON, which a browser shows as text if it ignores `download`; B21's octet-stream rule is for
-// stored files' bytes. A TypeError names the function and the field, never a value. The timer is the global `setTimeout`, looked up at call time.
+// Blob keeps its type: every download here is the app's own JSON or (v1.9.0) its own plain text, which a browser shows as text if it ignores `download`;
+// B21's octet-stream rule is for stored files' bytes. A TypeError names the function and the field, never a value. The timer is the global `setTimeout`, looked up at call time.
 
 export const REVOKE_AFTER_MS = 10000;
 export const FILE_NAME_RE = /^[a-z0-9][a-z0-9-]*\.json$/;
+const REPORT_NAME_RE = /^[a-z0-9][a-z0-9-]*\.txt$/;
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
 
@@ -35,6 +38,11 @@ export function saveFile(doc, blob, name) {
   checkDoc(doc, 'saveFile');
   if (typeof blobClassOf(doc) !== 'function' || !(blob instanceof blobClassOf(doc))) throw fail('saveFile', 'blob must be a Blob');
   checkName(name, 'saveFile');
+  download(doc, blob, name);
+}
+
+/** The one object URL, anchor and revoke; its callers have checked every argument. */
+function download(doc, blob, name) {
   const win = doc.defaultView;
   const url = win.URL.createObjectURL(blob);
   try {
@@ -60,4 +68,13 @@ export function saveText(doc, text, name) {
   checkName(name, 'saveText');
   const Blob = blobClassOf(doc);
   saveFile(doc, new Blob([text], { type: 'application/json' }), name);
+}
+
+/** Save `text` as a plain text file named `name` (the feedback report). */
+export function saveReport(doc, text, name) {
+  checkDoc(doc, 'saveReport');
+  if (typeof text !== 'string') throw fail('saveReport', 'text must be a string');
+  if (typeof name !== 'string' || !REPORT_NAME_RE.test(name)) throw fail('saveReport', 'name must be a lower-case file name ending in .txt');
+  const Blob = blobClassOf(doc);
+  download(doc, new Blob([text], { type: 'text/plain;charset=utf-8' }), name);
 }
