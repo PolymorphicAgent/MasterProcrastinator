@@ -3231,8 +3231,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v1.9 — Feedback (Folio unification last, per A2)
 
-- [ ] **v1.9.0 — Feedback dialog** (O23)
-  - **Status (2026-12-27 12:28 UTC):** planning (maps, brief, lenses); CP-3b signed off.
+- [x] **v1.9.0 — Feedback dialog** (O23)
   - The dialog and the report from §5, ported in spirit from Folio's `feedback.js`. Its preview equals the payload.
   - **No sending yet:** the dialog offers only Copy and Download. It has no Send button and makes no network request
     until v1.9.1 adds the route and the button, so `main` works between the two versions.

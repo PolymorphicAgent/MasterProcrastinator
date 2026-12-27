@@ -1329,6 +1329,12 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
     `keys`, `order()`, `chips()`, `rerender()` (redraws the list with new elements: the source goes away mid-drag), `lock(id, on)` (a locked item's `canStart`
     refuses) and `openModal()` / `closeModal()`. `pointer-drag.spec.js` reads positions from the page and, for autoscroll, installs `page.clock` before the `goto`.
 
+## Folio's validate (`folio-validate.js`, v1.9.0)
+
+`validate()` and its limits, ported from Folio's feedback service as read at a75e784, with `VECTORS` (name, input, expected).
+`tests/unit/folio-validate.test.js` runs the vectors and `net-feedback.test.js` runs every report it builds through `validate()`,
+so the report stays in the shape the service takes; v1.9.1's route runs the same vectors. **No test reads `../Folio`.**
+
 ## Fixtures (`tests/fixtures/`)
 
 - Files are named `v1-*.json` (classic data, hostile input, exports) and, from v1.2.1, `v2-*.json`. `.gitignore` has
