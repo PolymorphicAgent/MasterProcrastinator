@@ -124,7 +124,8 @@ unavailable are in `docs/agents/README.md`; the rules every agent prompt carries
      after the owner approves it in chat, with source and size, and subagents never do;
    - commit the brief as the branch's first commit.
 2. **Build** (Sonnet implementer): commits often, and adds a Log line to the progress file after each commit.
-   Implementers never run the stamp; only Finalize does (§2.7).
+   Implementers never run the stamp; only Finalize does (§2.7). In v2.0.0 the Cut, Integrate and a fix branch's
+   Finalize step run it too.
 3. **Review** (one Workflow) of `git diff <base>...HEAD`:
    - Sonnet reviewers take the brief's dimensions, and an adversarial Sonnet verifier checks each finding;
    - ★ versions add an Opus reviewer at high effort;
@@ -236,7 +237,8 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
       Otherwise it keeps both and rewrites nothing, so server-only and test-only versions leave the version unchanged
       by themselves.
     - `npm run stamp -- <X.0.0> --release` writes the version even when `build` is unchanged. It is allowed only for a
-      major release (`X.0.0`): the cut of `v2.0.0-rc`, which changes no shipped file by itself.
+      major release (`X.0.0`): the cut of `v2.0.0-rc`, which carries the 2.0 notes and `NOTES_MINORS`, in a commit before
+      the stamp.
     - It refuses to write a version lower than the current one; an equal version is allowed. Unit cases cover the
       changed and the unchanged build, `--release` (accepted for 2.0.0, refused for 1.9.2), and from v1.7.1 `sw.js`:
       a change outside its generated block changes `build`, and re-stamping, which rewrites only the block, doesn't.
@@ -3290,7 +3292,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     `check:stamp` and `test:sw-prod` (the matrix is skipped there) and merges into the rc after review.
   - CP-4 fixes work the same way (§2.8), as `v2.0.0-fix-cp4-<slug>`.
   - **Closing.** After the last CP-4 fix merges, the rc gets a Finalize: `npm test`, `npm run check:stamp`,
-    `npm run test:sw-prod` and `npm run test:matrix`. If any CP-4 fix shipped, the owner deploys that rc commit and re-checks only the CP-4 items
+    `npm run test:sw-prod` and `npm run test:matrix` (with no CP-4 fix, `check:stamp` and `npm run test:unit` only). If any CP-4 fix shipped, the owner deploys that rc commit and re-checks only the CP-4 items
     those fixes touched (the parent lists them, each with its fix branch); nothing agents tested is asked again. The
     sign-off goes into the checkpoint log in a docs-only commit, which doesn't restart Finalize (§2.4). Only then does
     the rc merge to `main` with `--no-ff`, and the tag `v2.0` goes on that merge commit.
@@ -3312,14 +3314,15 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - mobile and touch;
   - keyboard.
 
-  Each dimension gets Sonnet reviewers. Opus reviewers at high effort cover the five high-stakes dimensions:
-  requirements and traceability, data safety and migration, coexistence, security, and offline and updates. From round
-  2, Opus only re-verifies the open majors of its own dimensions. Every blocker and major gets a 3-vote adversarial
-  verification on Sonnet. At most 4 rounds; whatever is left after that, the parent takes to the owner.
+  Each dimension gets one reviewer: Opus at high effort on the five high-stakes dimensions (requirements and
+  traceability, data safety and migration, coexistence, security, and offline and updates), Sonnet on the rest; the
+  found bugs of §10 go to a Sonnet one. The Opus rechecker of a fix is the re-verification of its major. Every blocker
+  and major gets a 3-vote adversarial verification on Sonnet. At most 4 rounds; a major left after that, the parent
+  takes to the owner. No blocker is left for the owner.
   - Performance targets: 500 items render in under 200 ms; particles run at 10,000.
 - **The full e2e matrix** (`npm run test:matrix`: widths × themes × views × dialogs), plus a soak test of the scheduler
   under a fake clock. It runs on the rc once per review round, after that round's fix branches have merged, and again
-  before CP-4.
+  before CP-4. A round that fixed nothing runs nothing again; the last round's matrix and soak are the runs "before CP-4".
 - **Docs:**
   - README: the 2.0 features, development, deploy, privacy;
   - ABOUT: the user guide;
@@ -3633,7 +3636,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O13 | Long descriptions widen the page | v1.1.4, v1.3.6 |
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
-| O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
+| O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯), v2.0.0 (the Created line in Edit) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 (a waiting worker marks the tab and Reload takes it, in every open tab: done) |
 | O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |
