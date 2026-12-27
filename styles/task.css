@@ -272,6 +272,13 @@ input[type="color"]:disabled {
   border-color: var(--danger);
 }
 
+/* v2.0.0: when the item was made (Edit and View), one quiet line at the end of the fields. */
+.task-created {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+
 /* A color input always shows a color; an item with none follows the theme, and this says so until the user picks one. */
 .task-color-note {
   color: var(--muted);

@@ -5,6 +5,9 @@
 //   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, insert, reminders, save, dialogs, cache });
 //   taskDialogState()   frozen { open: 'new' | 'edit' | 'view' | null, saving }
 //
+// **The Created line** (v2.0.0, O16): Edit and View end the fields with `Created Nov 28` (task-model.js' `createdLine`, the clock read once at the open),
+// whatever Show date created says; New has none, and an item without a usable `createdAt` has none. Read-only: nothing is written.
+//
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
 // opens Edit. `kind: 'event'` with `today` (a `YYYY-MM-DD` the page passes) opens New with the Event segment pressed and the date set to `today`, after the
 // snapshot is taken, so `kind` and `due` differ from it and are sent (v1.4.0, ＋ Event). `insert: { place, position }` (v1.4.2, New only: a TypeError with a `view`) is an insert line's: `place` holds the string ids
@@ -58,6 +61,7 @@ import { createBlobCache } from '../core/blobs.js';
 import { newFileId } from '../core/ids.js';
 import { KEYS, PLACE_IDS_MAX, hex6 } from '../core/schema.js';
 import { saveTask } from '../core/tasksave.js';
+import { localDate } from '../core/time.js';
 import { removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, saveColorTile, saveIconTile } from '../core/tiles.js';
 import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
@@ -65,7 +69,7 @@ import { openDialog, topDialog } from './dialogs.js';
 import { createLeadPicker } from './lead-picker.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
 import {
-  TASK_WORDS as W, changedFields, controlValues, eventError, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
+  TASK_WORDS as W, changedFields, controlValues, createdLine, eventError, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
 } from './task-model.js';
 import { TILE_WORDS as T, defaultsShown, tileText, tilesShown } from './tile-model.js';
 import { createTileRow } from './tiles.js';
@@ -323,6 +327,9 @@ export function openTaskDialog(doc, options = {}) {
   grid.append(titleLabel, errorP, seg, locationLabel, dateLabel, dateErrorP, timeField, timeErrorP, remField, colorField, iconField);
   if (editable) grid.append(tilesHint);
   grid.append(descLabel, filesField);
+  // v2.0.0 (O16): when the item was made, the last line of the fields (Edit and View)
+  const created = view === null ? '' : createdLine(view.createdAt, localDate(Date.now()));
+  if (created !== '') grid.append(el(doc, 'p', 'task-created span2', created));
 
   const content = [];
   let reasonP = null;

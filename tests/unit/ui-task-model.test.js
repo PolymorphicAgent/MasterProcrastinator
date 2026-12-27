@@ -14,8 +14,9 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import { SWATCHES } from '../../src/theme/presets.js';
+import { cardModel } from '../../src/ui/list-model.js';
 import {
-  LEAD_MAX_COUNT, LEAD_MAX_MINUTES, LEAD_PRESETS, LEAD_UNITS, TASK_WORDS, addLead, changedFields, controlValues, eventError, leadLabel, leadOf, leadText, reminderHint, removeLead, sizeOf,
+  LEAD_MAX_COUNT, LEAD_MAX_MINUTES, LEAD_PRESETS, LEAD_UNITS, TASK_WORDS, addLead, changedFields, controlValues, createdLine, eventError, leadLabel, leadOf, leadText, reminderHint, removeLead, sizeOf,
   startingLeads, taskTimeError, timeValue, titleError,
 } from '../../src/ui/task-model.js';
 
@@ -630,5 +631,28 @@ describe('taskTimeError (v1.4.1, item 5)', () => {
     assert.throws(() => taskTimeError(null, SNAP), /^TypeError: taskTimeError: values must be an object$/);
     assert.throws(() => taskTimeError(SNAP, undefined), /^TypeError: taskTimeError: snapshot must be an object$/);
     assert.throws(() => taskTimeError({ ...SNAP, dueTime: 5 }, SNAP), /^TypeError: taskTimeError: values\.dueTime must be a string$/);
+  });
+});
+
+describe('createdLine (v2.0.0, O16): the Edit dialog\'s line', () => {
+  const at = (y, mo, d, h = 12) => new Date(y, mo - 1, d, h).getTime();
+  const today = '2026-12-19';
+
+  test('the card\'s date form, with the year only when it is not today\'s', () => {
+    assert.equal(createdLine(at(2026, 11, 28), today), 'Created Nov 28');
+    assert.equal(createdLine(at(2025, 11, 28), today), 'Created Nov 28, 2025');
+    assert.equal(createdLine(at(2027, 1, 2), today), 'Created Jan 2, 2027');
+  });
+
+  test('the same date as the card\'s "created" line, for every stamp the card dates', () => {
+    for (const createdAt of [at(2026, 1, 1, 0), at(2026, 12, 19, 23), at(2024, 2, 29), at(1999, 12, 31), 0, 1]) {
+      const card = cardModel(itemView({ id: 't_a', title: 'A', createdAt }, 0), { today, now: at(2026, 12, 19), showCreated: true }).created;
+      assert.equal(createdLine(createdAt, today), card.replace('created ', 'Created '), String(createdAt));
+    }
+  });
+
+  test('no line without a usable stamp; a today that is no string is a TypeError', () => {
+    for (const createdAt of [null, undefined, '1757450000000', Number.NaN, Infinity, 8.64e15 + 1, {}]) assert.equal(createdLine(createdAt, today), '', String(createdAt));
+    assert.throws(() => createdLine(at(2026, 1, 1), null), /^TypeError: createdLine: today must be a date string$/);
   });
 });

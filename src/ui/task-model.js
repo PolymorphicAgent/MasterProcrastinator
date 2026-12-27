@@ -1,5 +1,5 @@
 // src/ui/task-model.js (v1.3.7, item 8; roadmap sections 4.4 and 7): everything the task dialog decides that needs no DOM. Pure: it imports
-// the theme presets' `SWATCHES`, `time.js`' `isTime` and `schema.js`' `ITEM_FIELDS` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
+// the theme presets' `SWATCHES`, `time.js`' `isTime`, `localDate` and `formatShortDate`, and `schema.js`' `ITEM_FIELDS` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
 // stays a string here: the dialog puts it in the page with `textContent` or as an attribute value.
 //
 //   TASK_WORDS                  every sentence the dialog shows (frozen; tests import them instead of copying; a later version changes one here only;
@@ -17,6 +17,7 @@
 //   addLead(list, m), removeLead(list, m)  the dialog's lead list (ascending, no repeats), frozen
 //   reminderHint(mode)          the line under Remind me for the reminders' mode (v1.8.2): `on`, `paused`, else (`locked`, `leaving`, `unknown`) locked
 //   startingLeads(state)        the lead times a New starts with: the engine state's `defaults` while it is `on` or `paused`, else null
+//   createdLine(createdAt, today)  `Created Nov 28` (v2.0.0: the card's date form, with the year when it is not `today`'s), '' for no usable stamp
 //
 // The snapshot is what the controls hold right after the open assigned them (the dialog reads it back from the controls: a color input turns `#abc` into
 // `#aabbcc`, a date input turns an invalid date into ''), so an untouched field is never written. A TypeError names the function and the argument, never a value.
@@ -24,7 +25,7 @@
 // It must never: hold a data URL, a file id or a URL, or put a stored value in an error message.
 
 import { SWATCHES } from '../theme/presets.js';
-import { isTime } from '../core/time.js';
+import { formatShortDate, isTime, localDate } from '../core/time.js';
 import { ITEM_FIELDS } from '../core/schema.js';
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
@@ -116,6 +117,8 @@ export const TASK_WORDS = Object.freeze({
   leadFar: 'Reminders can be at most 365 days before.',
   leadTooMany: 'An item can have up to 10 reminders.',
   timeNeedsDate: 'Add a due date, or clear the time.',
+  // v2.0.0 (O16): when the item was made, the last line of Edit and View; `date` is `createdLine`'s
+  createdOn: (date) => `Created ${date}`,
   // the question after a save whose item another tab deleted. Changes on purpose in v1.4.0 (point 13): it can be an event, so it says "item".
   questionTitle: 'This item was deleted',
   questionText: 'Another tab deleted this item while you were editing it. Save your changes as a new item, or discard them.',
@@ -327,4 +330,17 @@ export function reminderHint(mode) {
 export function startingLeads(state) {
   if (!isObj(state) || (state.mode !== 'on' && state.mode !== 'paused')) return null;
   return Array.isArray(state.defaults) && state.defaults.length > 0 ? state.defaults : null;
+}
+
+/**
+ * The line of the Edit and View dialogs that says when the item was made (v2.0.0, O16): `createdOn` of the local date of `createdAt`, in the card's form
+ * (`Nov 28`, with `, <year>` when the year is not `today`'s); '' when `createdAt` is not a usable instant (the dialog then has no line). `today` is a
+ * `YYYY-MM-DD` the dialog passes (this module reads no clock).
+ */
+export function createdLine(createdAt, today) {
+  if (typeof today !== 'string') throw fail('createdLine', 'today must be a date string');
+  const date = typeof createdAt === 'number' && Number.isFinite(createdAt) ? localDate(createdAt) : '';
+  if (date === '') return '';
+  const year = date.slice(0, 4) === today.slice(0, 4) ? '' : `, ${Number(date.slice(0, 4))}`;
+  return TASK_WORDS.createdOn(`${formatShortDate(date)}${year}`);
 }

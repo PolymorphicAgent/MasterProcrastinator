@@ -3194,3 +3194,42 @@ describe('v1.8.2: the reminders in the task dialog', () => {
     }
   });
 });
+
+// v2.0.0 (O16): the Edit and View dialogs end the fields with when the item was made
+describe('the Created line', () => {
+  const NOW = new Date(2026, 11, 19, 10).getTime();
+  const NOV = new Date(2026, 10, 28, 12).getTime();
+  beforeEach(() => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  });
+  const lineOf = (f) => f.element.byClass('task-created');
+  const lastField = (f) => f.element.byClass('fgrid')[0].children.at(-1);
+
+  test('Edit: the last line of the fields, for a task and an event, from createdAt and not the clock', async () => {
+    for (const extra of [{}, { kind: 'event', due: '2026-12-21' }]) {
+      const f = open({ list: [raw('a', { createdAt: NOV, ...extra })] });
+      assert.equal(lineOf(f).length, 1);
+      assert.equal(lineOf(f)[0].tagName, 'P');
+      assert.equal(lineOf(f)[0].textContent, 'Created Nov 28');
+      assert.equal(lastField(f), lineOf(f)[0]);
+      f.handle.close('x');
+      await microtasks();
+    }
+  });
+
+  test('View (read-only): the same line, with the year when it is not this one', () => {
+    const f = open({ list: [raw('a', { createdAt: new Date(2025, 10, 28, 12).getTime() })], reason: 'read-only' });
+    assert.equal(lineOf(f)[0].textContent, 'Created Nov 28, 2025');
+    assert.equal(lastField(f), lineOf(f)[0]);
+  });
+
+  test('none in New, and none for an item without a usable createdAt', async () => {
+    for (const options of [{ view: null }, { list: [raw('a', { createdAt: null })] }, { list: [raw('a', { createdAt: 'yesterday' })] }]) {
+      const f = open(options);
+      assert.equal(lineOf(f).length, 0, JSON.stringify(options));
+      f.handle.close('x');
+      await microtasks();
+    }
+  });
+});

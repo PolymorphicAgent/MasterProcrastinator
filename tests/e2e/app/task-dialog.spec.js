@@ -19,6 +19,7 @@
 //   D10     list.js not sending the focus to `#list` when the opener is gone
 //   D11     the target sent as `{ index }` instead of `{ json }`;  D11c  saveTask's id-less scan stopping at `views.length`
 //   D1      (v1.4.4) the tile rows shown with no saved tile
+//   D14     (v2.0.0) the Created line reads the clock instead of the item's createdAt
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -839,4 +840,58 @@ test('D12. a 300-character title and file name wrap, as a task and as an event: 
     await fieldsOf(dialog).cancel.click();
     await expect(dialog).toHaveCount(0);
   }
+});
+
+// v2.0.0 (O16): "the date will show when you hit 'edit'"
+test('D14. Edit and the read-only view end the fields with when the item was made, whatever Show date created says; none in New or without createdAt; a Save writes no new field', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 19, 10, 0, 0));
+  const made = new Date(2026, 10, 28, 12).getTime();
+  const lastYear = new Date(2025, 10, 28, 12).getTime();
+  const { createdAt, ...noStamp } = item('t_none', 'No stamp');
+  const list = [
+    item('t_task', 'Task made', { createdAt: made }), item('t_ev', 'Event made', { kind: 'event', due: '2026-12-30', createdAt: lastYear }), noStamp,
+    item('t_task', 'Read only', { createdAt: made }),
+  ];
+  await open(page, list, { local: { 'mp.settings': JSON.stringify({ showCreated: false }) } });
+  await expect(cardOfApp(page, 'Task made').locator('.created'), 'the card shows none').toHaveCount(0);
+  const line = (dialog) => dialog.locator('p.task-created');
+  const lastField = (dialog) => dialog.locator('.fgrid > :last-child');
+
+  for (const [title, kind, text] of [['Task made', TASK_WORDS.editTitle, 'Created Nov 28'], ['Event made', TASK_WORDS.editEventTitle, 'Created Nov 28, 2025']]) {
+    const dialog = await openEdit(page, title);
+    await expect(dialog).toHaveAccessibleName(kind);
+    await expect(line(dialog)).toHaveText(text);
+    await expect(line(dialog)).toBeVisible();
+    await expect(lastField(dialog), 'the last line of the fields').toHaveText(text);
+    const before = (await storedList(page)).find((t) => t.title === title);
+    await fieldsOf(dialog).title.fill(`${title}, renamed`);
+    await fieldsOf(dialog).save.click();
+    await expect(dialog).toHaveCount(0);
+    const after = (await storedList(page)).find((t) => t.id === before.id);
+    expect(after.title).toBe(`${title}, renamed`);
+    expect(without(after, 'title', 'updatedAt'), 'nothing else is written').toBe(without(before, 'title', 'updatedAt'));
+  }
+
+  let dialog = await openEdit(page, 'No stamp');
+  await expect(dialog).toHaveAccessibleName(TASK_WORDS.editTitle);
+  await expect(line(dialog)).toHaveCount(0);
+  await fieldsOf(dialog).title.fill('No stamp, renamed');
+  await fieldsOf(dialog).save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(Object.keys((await storedList(page)).find((t) => t.id === 't_none')), 'no createdAt is made up').not.toContain('createdAt');
+
+  await newButton(page).click();
+  dialog = taskDialog(page);
+  await expect(dialog).toHaveAccessibleName(TASK_WORDS.newTitle);
+  await expect(line(dialog)).toHaveCount(0);
+  await fieldsOf(dialog).event.click();
+  await expect(line(dialog)).toHaveCount(0);
+  await fieldsOf(dialog).cancel.click();
+  await expect(dialog).toHaveCount(0);
+
+  // the second holder of a repeated id opens read-only
+  dialog = await openEdit(page, 'Read only');
+  await expect(dialog).toHaveAccessibleName(TASK_WORDS.viewTitle);
+  await expect(line(dialog)).toHaveText('Created Nov 28');
+  await expect(lastField(dialog)).toHaveText('Created Nov 28');
 });
