@@ -1,19 +1,26 @@
-// The "Send feedback" form (roadmap section 7 v1.9.0; the brief's item 3): what the user types, and on request a few technical details, made into a report
-// that can be copied or downloaded. Nothing is sent. It reads no stored data and writes none: an unfinished report lives in memory until the page is closed or
-// reloaded. Every text is `textContent` or a value, never HTML; there is no `<form>` and every button is `type="button"`.
+// The "Send feedback" form (roadmap section 7 v1.9.0, and Send in v1.9.1; the briefs' item 3 and item 5): what the user types, and on request a few technical
+// details, made into a report that can be sent to the site's owner, copied or downloaded. Only a press of Send sends it. It reads no stored data and writes none:
+// an unfinished report lives in memory until the page is closed or reloaded. Every text is `textContent` or a value, never HTML; there is no `<form>` and every
+// button is `type="button"`.
 //
-//   const feedback = createFeedback(document, { version, build, errors, toast, save, copy });
+//   const feedback = createFeedback(document, { version, build, errors, toast, save, copy, send });
 //   feedback.open({ shown, back })   shows the form, or (while it is open) puts the message in front of its text; there is never a second form
 //   feedback.isOpen()
 //
-// `errors` is the page's log ({ list() }, src/net/feedback.js); `toast`, `save` and `copy` are test seams (showToast, download.js' saveReport and the
-// browser's writeText). `shown` is an app message to start a Problem report with, already made safe by the caller (`shownText`); `back` is the element that
-// had the focus when that message came.
+// `errors` is the page's log ({ list() }, src/net/feedback.js); `toast`, `save`, `copy` and `send` are test seams (showToast, download.js' saveReport, the
+// browser's writeText and feedback-send.js' sendReport). `shown` is an app message to start a Problem report with, already made safe by the caller
+// (`shownText`); `back` is the element that had the focus when that message came.
 //
-// One function, `current()`, gives { report, text }: the preview, Copy and Download all take it from there. The technical details are taken once, when the
-// form opens, so what is shown can't change before the press. Copy calls `copy` in the click's own step, with nothing awaited before it.
+// One function, `current()`, gives { report, text }: the preview, Copy, Download and Send all take it from there, so Send passes on the very report the preview
+// shows. The technical details are taken once, when the form opens, so what is shown can't change before the press. Copy calls `copy` in the click's own step,
+// with nothing awaited before it.
 //
-// Closing in any way keeps what was typed (the draft), unless it is empty or was copied or downloaded as it stands; the next opening shows it and offers
+// Send: the same checks as Copy; not within SEND_AGAIN_MS of a sent report; not before the form is MIN_OPEN_MS old (it waits for that moment, since a faster
+// report is dropped as a bot's). While it is under way the dialog is busy (Close, ✕, Esc and every button wait). Sent: the form closes and the draft is gone,
+// unless the fields changed meanwhile. Not sent: the form stays with everything in it and says why. Never sent again by itself. The hidden field `website` is
+// for bots: of what stands in it only '' or 'filled' leaves the form.
+//
+// Closing in any way keeps what was typed (the draft), unless it is empty or was sent, copied or downloaded as it stands; the next opening shows it and offers
 // Start over. The focus goes back to what opened the form (openDialog does that); when that is gone (a toast's button), to `back`, and else, with no dialog
 // below, to the footer's button without scrolling.
 
@@ -21,6 +28,7 @@ import { openDialog, topDialog } from './dialogs.js';
 import { showToast } from './toasts.js';
 import { saveReport } from './download.js';
 import { LIMITS, detailsOf, emailOk, reportName, reportOf, textOf } from '../net/feedback.js';
+import { sendReport, waitText } from '../net/feedback-send.js';
 
 export const FEEDBACK_WORDS = Object.freeze({
   title: 'Send feedback',
@@ -37,11 +45,25 @@ export const FEEDBACK_WORDS = Object.freeze({
   hide: 'Hide the report',
   preview: 'The report',
   privacy: "A report holds what you type, your email if you add one, and technical details only if you tick the box. The app doesn't add your tasks, "
-    + 'but a word from one can turn up in an error message, so read the report before you pass it on.',
-  nothingSent: 'Nothing is sent: copy the report or download it, then pass it on.',
+    + 'but a word from one can turn up in an error message, so read the report before you send it or pass it on.',
+  nothingSent: 'Send passes two things to the site\'s owner: the report, as "Show the report" shows it, and how many seconds this form was open. The report is '
+    + 'kept on the owner\'s server for up to a year (30 days once handled), and the owner\'s alert names only its kind. Your network address is used only in '
+    + 'memory, to limit abuse, and never stored.',
   close: 'Close',
   download: 'Download',
   copy: 'Copy report',
+  send: 'Send',
+  sending: 'Sending…',
+  sent: 'Report sent. Thank you!',
+  justSent: (seconds) => `You just sent a report. Wait ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+  tooMany: (wait) => `Too many reports from your network. Try again in ${wait}, or copy the report or download it.`,
+  notSent: Object.freeze({
+    off: "This site doesn't take reports. Copy the report or download it instead.",
+    undelivered: "The report couldn't be delivered. Try again later, or copy it or download it.",
+    unsure: "It isn't certain that the report arrived. Try again later, or copy it or download it.",
+    refused: "The server didn't accept the report. Copy it or download it instead.",
+    offline: "You're offline. Send it later, or copy the report or download it.",
+  }),
   needProblem: 'Write what happened first.',
   needIdea: 'Write your idea first.',
   badEmail: 'Check the email address, or leave it empty.',
@@ -56,6 +78,11 @@ export const FEEDBACK_WORDS = Object.freeze({
 });
 
 const W = FEEDBACK_WORDS;
+
+/** A report sent sooner after the form opened is dropped as a bot's (the route counts 3 seconds): Send waits for this age. */
+const MIN_OPEN_MS = 3200;
+/** After a sent report, the next one can't be sent for this long. */
+const SEND_AGAIN_MS = 30_000;
 
 let counter = 0;
 
@@ -81,7 +108,8 @@ export function createFeedback(doc, options = {}) {
   const toast = options.toast ?? showToast;
   const save = options.save ?? saveReport;
   const copy = options.copy ?? ((text) => doc.defaultView.navigator.clipboard.writeText(text));
-  for (const [name, value] of [['toast', toast], ['save', save], ['copy', copy]]) {
+  const send = options.send ?? sendReport;
+  for (const [name, value] of [['toast', toast], ['save', save], ['copy', copy], ['send', send]]) {
     if (typeof value !== 'function') throw fail(`${name} must be a function`);
   }
 
@@ -89,6 +117,8 @@ export function createFeedback(doc, options = {}) {
   let draft = null;
   /** The open form: { element, add(shown) }, or null. */
   let form = null;
+  /** When the last report was sent, by the clock that can't be set back (`performance.now()`), or null. A failed send doesn't count. */
+  let sentAt = null;
 
   const node = (tag, className = '', text = null) => {
     const e = doc.createElement(tag);
@@ -126,12 +156,13 @@ export function createFeedback(doc, options = {}) {
 
   function openForm(back) {
     const n = ++counter;
+    const openedAt = performance.now();
     const win = doc.defaultView;
     const details = detailsOf({
       version, build, ua: win.navigator.userAgent, width: win.innerWidth, height: win.innerHeight, dpr: win.devicePixelRatio, errors: errors.list(),
     });
     let kind = 'problem';
-    /** The fields as they were when last copied or downloaded. */
+    /** The fields as they were when last sent, copied or downloaded. */
     let taken = null;
 
     const note = node('div', 'row-inline fb-restored');
@@ -167,6 +198,18 @@ export function createFeedback(doc, options = {}) {
     alert.id = `mp-feedback-${n}-error`;
     alert.setAttribute('role', 'alert');
     alert.hidden = true;
+
+    // For bots: out of sight (overlays.css), out of the Tab order and of the accessibility tree. What is put in it never leaves the page.
+    const hidden = node('input', 'fb-hp');
+    hidden.type = 'text';
+    hidden.setAttribute('name', 'website');
+    hidden.setAttribute('tabindex', '-1');
+    hidden.setAttribute('autocomplete', 'off');
+    hidden.setAttribute('aria-hidden', 'true');
+
+    // In the page while empty, so that a screen reader hears it fill.
+    const status = node('p', 'fb-status');
+    status.setAttribute('role', 'status');
 
     const tick = node('input');
     tick.type = 'checkbox';
@@ -276,7 +319,7 @@ export function createFeedback(doc, options = {}) {
       return made;
     }
 
-    /** Copied or downloaded as `key` says: a draft that is exactly that (the form was closed before the copy answered) goes. */
+    /** Sent, copied or downloaded as `key` says: a draft that is exactly that (the form was closed before the answer came) goes. */
     function took(key) {
       taken = key;
       if (draft !== null && keyOf(draft) === key) draft = null;
@@ -308,6 +351,38 @@ export function createFeedback(doc, options = {}) {
       save(doc, made.text, name);
       took(keyOf(read()));
       toast(doc, { text: W.downloaded(name) });
+    }
+
+    async function sendOn() {
+      const made = checked(); // the report of the press: what the preview shows now
+      if (made === null) return;
+      const cooling = sentAt === null ? 0 : Math.ceil((sentAt + SEND_AGAIN_MS - performance.now()) / 1000);
+      if (cooling > 0) {
+        say(emailField, W.justSent(cooling));
+        showLine();
+        return;
+      }
+      const key = keyOf(read());
+      const website = hidden.value.trim() === '' ? '' : 'filled';
+      dialog.setBusy(true);
+      status.textContent = W.sending;
+      status.scrollIntoView?.({ block: 'nearest' });
+      const early = openedAt + MIN_OPEN_MS - performance.now();
+      if (early > 0) await new Promise((done) => setTimeout(done, early));
+      const elapsed = Math.round((performance.now() - openedAt) / 100) / 10;
+      const answer = await send(made.report, { website, elapsed });
+      status.textContent = '';
+      dialog.setBusy(false);
+      if (!answer.sent) {
+        say(emailField, answer.why === 'limit' ? W.tooMany(waitText(answer.wait)) : W.notSent[answer.why]); // about no field
+        showLine();
+        return;
+      }
+      sentAt = performance.now();
+      const changedSince = keyOf(read()) !== key; // a message's "Report this" (or typing) while it was under way
+      took(key);
+      if (!changedSince) dialog.close();
+      toast(doc, { text: W.sent });
     }
 
     function empty() {
@@ -344,14 +419,15 @@ export function createFeedback(doc, options = {}) {
     const dialog = openDialog(doc, {
       title: W.title,
       className: 'mp-feedback',
-      content: [note, seg, textField.label, stepsField.label, emailField.label, alert, tickRow, tickHint, toggle, preview,
-        node('p', 'hint-line', W.privacy), node('p', 'hint-line', W.nothingSent)],
+      content: [note, seg, textField.label, stepsField.label, emailField.label, alert, status, tickRow, tickHint, toggle, preview,
+        node('p', 'hint-line', W.privacy), node('p', 'hint-line', W.nothingSent), hidden],
       actions: [
         { label: W.close, value: 'close' },
         { label: W.download, value: 'download', closes: false },
-        { label: W.copy, value: 'copy', kind: 'primary', closes: false },
+        { label: W.copy, value: 'copy', closes: false },
+        { label: W.send, value: 'send', kind: 'primary', closes: false },
       ],
-      onAction: (value) => (value === 'copy' ? copyReport() : downloadReport()),
+      onAction: (value) => ({ copy: copyReport, download: downloadReport, send: sendOn })[value](),
       initialFocus: 'title',
     });
 

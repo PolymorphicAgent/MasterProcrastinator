@@ -1,17 +1,21 @@
-// tests/unit/ui-feedback.test.js (v1.9.0, item 3): src/ui/dialog-feedback.js in Node, over the small fake document (tests/helpers/fake-ui-dom.js, live mode) with
-// the real src/ui/dialogs.js. The real keyboard, clipboard and download are the browser's: tests/e2e/app/feedback.spec.js.
+// tests/unit/ui-feedback.test.js (v1.9.0, item 3; v1.9.1, item 5): src/ui/dialog-feedback.js in Node, over the small fake document (tests/helpers/fake-ui-dom.js,
+// live mode) with the real src/ui/dialogs.js. The real keyboard, clipboard, download and request are the browser's: tests/e2e/app/feedback.spec.js and
+// feedback-send.spec.js. The send is the test's (the `send` seam); its request is judged in net-feedback-send.test.js. Time is the test's: performance.now() and
+// setTimeout are faked in the Send tests.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the text given to `copy` or `save` built before
 // the last input; the copy awaited after the click's step; the details taken at each draw; the draft kept after a copy of the same text, or dropped after a copy
 // and one more letter; Start over leaving a field; `open` while open building a second form; the prefill added twice, or behind the draft; no focus to `back`,
-// or the footer focused over a dialog below; ticking not opening the preview; a check left out; the argument checks dropped.
+// or the footer focused over a dialog below; ticking not opening the preview; a check left out; the argument checks dropped. v1.9.1: the report built after the
+// wait, or the details read again at the press; no wait to 3.2 s; no busy dialog; a closed form after a failure or after a text changed under way; the draft
+// left after a sent report; no 30 seconds, or a failure starting them; the hidden field's text passed on; a `why` with another line.
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 import { FakeEl, createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { FEEDBACK_WORDS, createFeedback } from '../../src/ui/dialog-feedback.js';
 import { openDialog } from '../../src/ui/dialogs.js';
-import { createErrorLog, reportName } from '../../src/net/feedback.js';
+import { createErrorLog, reportName, textOf } from '../../src/net/feedback.js';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BUILD = '0123456789abcdef';
@@ -35,17 +39,18 @@ function control(w, id = '') {
   return b;
 }
 
-/** A page with the footer's button, a feedback form over it and the seams' records. `copyResult` is what `copy` returns (or throws). */
-function world({ copyResult = () => Promise.resolve(), errors, seams = true } = {}) {
+/** A page with the footer's button, a feedback form over it and the seams' records. `copyResult` and `sendResult` are what `copy` and `send` return. */
+function world({ copyResult = () => Promise.resolve(), sendResult = async () => ({ sent: true }), errors, seams = true } = {}) {
   const w = createFakeUiDom({ live: true });
   Object.assign(w.doc.defaultView, { Node: FakeEl, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1.25, navigator: { userAgent: UA } });
   const footer = control(w, 'feedback-button');
   const log = errors ?? createErrorLog({ origin: ORIGIN, now: () => new Date(2026, 11, 27, 9, 5, 7).getTime() });
-  const calls = { copy: [], save: [], toast: [] };
+  const calls = { copy: [], save: [], toast: [], send: [] };
   const options = { version: '1.9.0', build: BUILD, errors: log, toast: (doc, o) => calls.toast.push(o) };
   if (seams) {
     options.copy = (text) => { calls.copy.push(text); return copyResult(); };
     options.save = (doc, text, name) => calls.save.push({ text, name });
+    options.send = (report, envelope) => { calls.send.push({ report, envelope }); return sendResult(); };
   }
   const feedback = createFeedback(w.doc, options);
   opened.push(w);
@@ -68,8 +73,11 @@ function form(t) {
   const close = async () => { press(FEEDBACK_WORDS.close); await settle(); };
   const captions = dialog.byClass('field').map((l) => l.children[0].textContent);
   const error = dialog.byClass('fb-error')[0];
+  const status = dialog.byClass('fb-status')[0];
+  const hidden = dialog.byClass('fb-hp')[0];
+  const action = (label) => dialog.byClass('dlg-actions')[0].byTag('button').find((b) => b.textContent === label);
   const note = dialog.byClass('fb-restored')[0];
-  return { dialog, text, steps, email, tick, preview, button, type, press, tickBox, close, captions, error, note };
+  return { dialog, text, steps, email, tick, preview, button, type, press, tickBox, close, captions, error, note, status, hidden, action };
 }
 
 const open = (t, request) => { t.feedback.open(request); return form(t); };
@@ -98,12 +106,28 @@ describe('the form', () => {
     assert.deepEqual([W.title, W.problem, W.idea, W.textProblem, W.textIdea, W.steps, W.email, W.details], ['Send feedback', 'Problem', 'Idea', 'What happened?',
       "What's your idea?", 'Steps to make it happen (optional)', 'Your email (optional, only to reply)', 'Include technical details']);
     assert.equal(W.detailsHint, "The app's version and build, your browser and system, the window's size and the last 5 errors.");
-    assert.equal(W.privacy, "A report holds what you type, your email if you add one, and technical details only if you tick the box. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report before you pass it on.");
-    assert.equal(W.nothingSent, 'Nothing is sent: copy the report or download it, then pass it on.');
+    // Changes on purpose in v1.9.1 (item 5): the hints say what Send does.
+    assert.equal(W.privacy, "A report holds what you type, your email if you add one, and technical details only if you tick the box. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report before you send it or pass it on.");
+    assert.equal(W.nothingSent, 'Send passes two things to the site\'s owner: the report, as "Show the report" shows it, and how many seconds this form was open. The report is kept on the owner\'s server for up to a year (30 days once handled), and the owner\'s alert names only its kind. Your network address is used only in memory, to limit abuse, and never stored.');
     assert.deepEqual([W.needProblem, W.needIdea, W.badEmail, W.copied, W.copyFailed, W.downloaded('a.txt')], ['Write what happened first.', 'Write your idea first.',
       'Check the email address, or leave it empty.', 'Report copied.', "The report couldn't be copied here. Download it instead.", 'Downloaded a.txt']);
     assert.deepEqual([W.restored, W.startOver, W.appShowed('x'), W.doing], ['Your unfinished report is back.', 'Start over', 'The app showed: “x”', 'What I was doing: ']);
     assert.equal(W.report, 'Report this');
+  });
+
+  test('Send\'s sentences (v1.9.1)', () => {
+    const W = FEEDBACK_WORDS;
+    assert.deepEqual([W.send, W.sending, W.sent], ['Send', 'Sending…', 'Report sent. Thank you!']);
+    assert.deepEqual([W.justSent(30), W.justSent(1)], ['You just sent a report. Wait 30 seconds.', 'You just sent a report. Wait 1 second.']);
+    assert.equal(W.tooMany('10 minutes'), 'Too many reports from your network. Try again in 10 minutes, or copy the report or download it.');
+    assert.ok(Object.isFrozen(W.notSent));
+    assert.deepEqual({ ...W.notSent }, {
+      off: "This site doesn't take reports. Copy the report or download it instead.",
+      undelivered: "The report couldn't be delivered. Try again later, or copy it or download it.",
+      unsure: "It isn't certain that the report arrived. Try again later, or copy it or download it.",
+      refused: "The server didn't accept the report. Copy it or download it instead.",
+      offline: "You're offline. Send it later, or copy the report or download it.",
+    });
   });
 
   test('F3\'s order, no form element, every button type="button", the limits, the focus in the text', () => {
@@ -127,7 +151,10 @@ describe('the form', () => {
     const toggle = f.button('Show the report');
     assert.deepEqual([toggle.getAttribute('aria-expanded'), toggle.getAttribute('aria-controls')], ['false', f.preview.id]);
     assert.deepEqual(f.dialog.byClass('hint-line').slice(1).map((p) => p.textContent), [FEEDBACK_WORDS.privacy, FEEDBACK_WORDS.nothingSent]);
-    assert.deepEqual(f.dialog.byClass('dlg-actions')[0].byTag('button').map((b) => [b.textContent, b.className]), [['Close', ''], ['Download', ''], ['Copy report', 'primary-btn']]);
+    // Changes on purpose in v1.9.1 (item 5): Send is the fourth button, and the primary one.
+    assert.deepEqual(f.dialog.byClass('dlg-actions')[0].byTag('button').map((b) => [b.textContent, b.className]), [['Close', ''], ['Download', ''], ['Copy report', ''], ['Send', 'primary-btn']]);
+    assert.deepEqual([f.status.getAttribute('role'), f.status.textContent, f.status.hidden], ['status', '', false]);
+    assert.deepEqual([f.hidden.type, f.hidden.value, ...['name', 'tabindex', 'autocomplete', 'aria-hidden'].map((a) => f.hidden.getAttribute(a))], ['text', '', 'website', '-1', 'off', 'true']);
     assert.equal(f.error.getAttribute('role'), 'alert');
     assert.equal(f.note.hidden, true);
     assert.equal(t.w.doc.activeElement, f.text);
@@ -188,7 +215,7 @@ describe('the checks', () => {
   test('no text, and an address that is none, are refused before anything is taken; the next input clears the line', async () => {
     const t = world();
     const f = open(t);
-    for (const [label, seam] of [['Copy report', 'copy'], ['Download', 'save']]) {
+    for (const [label, seam] of [['Copy report', 'copy'], ['Download', 'save'], ['Send', 'send']]) {
       f.type(f.text, '  \n ');
       f.press(label);
       invalid(f, f.text, 'Write what happened first.');
@@ -306,6 +333,248 @@ describe('Copy and Download', () => {
     f.press('Copy report');
     await settle();
     assert.equal(f.error.textContent, FEEDBACK_WORDS.copyFailed);
+  });
+});
+
+describe('Send (v1.9.1)', () => {
+  /** The test's clock for `performance.now()`, and faked timers: `pass(ms)` moves both and lets what is due run. */
+  function clocked(t) {
+    let now = 1000;
+    t.mock.method(performance, 'now', () => now);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    return {
+      pass: async (ms) => {
+        now += ms;
+        t.mock.timers.tick(ms);
+        await settle();
+      },
+    };
+  }
+
+  /** A `send` that waits until the test answers it. */
+  function held() {
+    let answer;
+    const promise = new Promise((resolve) => { answer = resolve; });
+    return { sendResult: () => promise, answer: async (value) => { answer(value); await settle(); } };
+  }
+
+  const busy = (f) => f.dialog.getAttribute('aria-busy') === 'true';
+
+  test('the report sent is the preview\'s at the press: the details as taken when the form opened, what is typed after the press left out', async (t) => {
+    const clock = clocked(t);
+    const w = world();
+    const f = open(w);
+    f.type(f.text, 'broke');
+    f.type(f.steps, 'press it');
+    f.type(f.email, 'me@example.test');
+    f.tickBox(true);
+    w.w.doc.defaultView.innerWidth = 320; // the details were taken at the opening
+    const shown = f.preview.textContent;
+    f.press('Send');
+    f.type(f.text, 'typed after the press');
+    await clock.pass(3200);
+    assert.equal(w.calls.send.length, 1);
+    const { report } = w.calls.send[0];
+    assert.equal(textOf(report), shown);
+    assert.equal(report.details.window, '1440×900 at 1.25×');
+    assert.deepEqual(Object.keys(report), ['kind', 'text', 'steps', 'email', 'details']);
+  });
+
+  test('without the box, no details go', async (t) => {
+    const clock = clocked(t);
+    const w = world();
+    const f = open(w);
+    f.type(f.text, 'broke');
+    f.press('Send');
+    await clock.pass(3200);
+    assert.equal(w.calls.send[0].report.details, null);
+  });
+
+  test('a form younger than 3.2 s waits for that moment, then sends how long it was open', async (t) => {
+    const clock = clocked(t);
+    const w = world();
+    const f = open(w);
+    f.type(f.text, 'broke');
+    await clock.pass(500);
+    f.press('Send');
+    assert.equal(busy(f), true);
+    assert.equal(f.status.textContent, 'Sending…');
+    await clock.pass(2699);
+    assert.equal(w.calls.send.length, 0, 'not before 3.2 s');
+    await clock.pass(1);
+    assert.equal(w.calls.send.length, 1);
+    assert.deepEqual(w.calls.send[0].envelope, { website: '', elapsed: 3.2 });
+  });
+
+  test('an older form sends at once; `elapsed` is to a tenth of a second', async (t) => {
+    const clock = clocked(t);
+    const w = world();
+    const f = open(w);
+    f.type(f.text, 'broke');
+    await clock.pass(12_345);
+    f.press('Send');
+    assert.equal(w.calls.send.length, 1, 'called in the click\'s own step');
+    assert.equal(w.calls.send[0].envelope.elapsed, 12.3);
+  });
+
+  test('while it is under way: busy, Sending…, and Close, ✕, Esc, a second press, Copy and Download do nothing', async (t) => {
+    const clock = clocked(t);
+    const h = held();
+    const w = world(h);
+    const f = open(w);
+    f.type(f.text, 'broke');
+    await clock.pass(5000);
+    f.press('Send');
+    assert.equal(busy(f), true);
+    assert.equal(f.status.textContent, 'Sending…');
+    for (const label of ['Close', 'Download', 'Copy report', 'Send']) f.action(label).click();
+    f.dialog.byTag('button').find((b) => b.getAttribute('aria-label') === 'Close').click();
+    f.dialog.fire('cancel');
+    await settle();
+    assert.equal(w.w.dialogs().length, 1, 'the form is open');
+    assert.deepEqual([w.calls.send.length, w.calls.copy.length, w.calls.save.length], [1, 0, 0]);
+    await h.answer({ sent: false, why: 'unsure', wait: 0 });
+    assert.equal(busy(f), false);
+    assert.equal(f.status.textContent, '');
+    assert.equal(f.action('Close').getAttribute('aria-disabled'), null);
+  });
+
+  test('sent: the form closes, the focus goes back, the toast, and no draft', async (t) => {
+    const clock = clocked(t);
+    const w = world();
+    const opener = control(w.w);
+    opener.focus();
+    const f = open(w);
+    f.press('Idea');
+    f.type(f.text, 'a thought');
+    f.type(f.email, 'me@example.test');
+    await clock.pass(5000);
+    f.press('Send');
+    await settle();
+    assert.equal(w.w.dialogs().length, 0);
+    assert.equal(w.feedback.isOpen(), false);
+    assert.equal(w.w.doc.activeElement, opener);
+    assert.deepEqual(w.calls.toast, [{ text: 'Report sent. Thank you!' }]);
+    const g = open(w);
+    assert.deepEqual([g.text.value, g.email.value, g.note.hidden], ['', '', true]);
+  });
+
+  test('not sent: the form stays with everything in it, the line says why under the email, Copy works, nothing is sent again, and the draft stays', async (t) => {
+    const clock = clocked(t);
+    const rows = [
+      [{ why: 'off' }, FEEDBACK_WORDS.notSent.off],
+      [{ why: 'limit', wait: 600 }, FEEDBACK_WORDS.tooMany('10 minutes')],
+      [{ why: 'limit', wait: 7200 }, FEEDBACK_WORDS.tooMany('2 hours')],
+      [{ why: 'undelivered' }, FEEDBACK_WORDS.notSent.undelivered],
+      [{ why: 'unsure' }, FEEDBACK_WORDS.notSent.unsure],
+      [{ why: 'refused' }, FEEDBACK_WORDS.notSent.refused],
+      [{ why: 'offline' }, FEEDBACK_WORDS.notSent.offline],
+    ];
+    for (const [answer, line] of rows) {
+      const w = world({ sendResult: async () => ({ sent: false, wait: 0, ...answer }) });
+      let f = open(w);
+      f.type(f.text, 'broke');
+      f.type(f.steps, 'press it');
+      await clock.pass(5000);
+      f.press('Send');
+      await settle();
+      assert.equal(w.w.dialogs().length, 1, line);
+      assert.equal(f.error.hidden, false, line);
+      assert.equal(f.error.textContent, line);
+      const emailLabel = f.dialog.byClass('field')[2];
+      assert.equal(emailLabel.parent.nodes[emailLabel.parent.nodes.indexOf(emailLabel) + 1], f.error, 'about no field: under the last one');
+      assert.deepEqual([f.text.value, f.steps.value, f.status.textContent, busy(f)], ['broke', 'press it', '', false], line);
+      assert.equal(f.text.getAttribute('aria-invalid'), null);
+      assert.equal(w.calls.toast.length, 0, line);
+      await clock.pass(60_000);
+      assert.equal(w.calls.send.length, 1, `${line}: never sent again by itself`);
+      f.press('Copy report');
+      await settle();
+      assert.equal(w.calls.copy.length, 1, line);
+      assert.equal(f.error.hidden, true, 'the line goes');
+      f.type(f.text, 'broke!');
+      await f.close();
+      f = open(w);
+      assert.equal(f.text.value, 'broke!', `${line}: the draft`);
+      f.dialog.fire('cancel');
+      await settle();
+    }
+  });
+
+  test('a text changed while it was under way: the form stays with it, the toast comes, and it is the draft', async (t) => {
+    const clock = clocked(t);
+    for (const change of [(w, f) => f.type(f.text, 'broke and more'), (w) => w.feedback.open({ shown: 'That item is gone.' })]) {
+      const h = held();
+      const w = world(h);
+      let f = open(w);
+      f.type(f.text, 'broke');
+      await clock.pass(5000);
+      f.press('Send');
+      change(w, f);
+      const changed = f.text.value;
+      await h.answer({ sent: true });
+      assert.equal(w.w.dialogs().length, 1);
+      assert.equal(f.text.value, changed);
+      assert.equal(busy(f), false);
+      assert.deepEqual(w.calls.toast, [{ text: 'Report sent. Thank you!' }]);
+      await f.close();
+      f = open(w);
+      assert.equal(f.text.value, changed);
+      f.dialog.fire('cancel');
+      await settle();
+    }
+  });
+
+  test('30 seconds after a sent report, the next one is refused with the seconds left; then it goes', async (t) => {
+    const clock = clocked(t);
+    const w = world();
+    let f = open(w);
+    f.type(f.text, 'one');
+    await clock.pass(5000);
+    f.press('Send');
+    await settle();
+    f = open(w);
+    f.type(f.text, 'two');
+    f.press('Send');
+    assert.equal(f.error.textContent, 'You just sent a report. Wait 30 seconds.');
+    assert.equal(busy(f), false);
+    await clock.pass(29_500);
+    f.press('Send');
+    assert.equal(f.error.textContent, 'You just sent a report. Wait 1 second.');
+    assert.equal(w.calls.send.length, 1);
+    await clock.pass(500);
+    f.press('Send');
+    await settle();
+    assert.equal(w.calls.send.length, 2);
+  });
+
+  test('a failed send starts no 30 seconds', async (t) => {
+    const clock = clocked(t);
+    const w = world({ sendResult: async () => ({ sent: false, why: 'unsure', wait: 0 }) });
+    const f = open(w);
+    f.type(f.text, 'one');
+    await clock.pass(5000);
+    f.press('Send');
+    await settle();
+    f.press('Send');
+    await settle();
+    assert.equal(w.calls.send.length, 2);
+  });
+
+  test('the hidden field: its text never leaves the form, only the word `filled`; blank is nothing', async (t) => {
+    const clock = clocked(t);
+    for (const [typed, website] of [['Alex Example, 12 Some Street', 'filled'], ['   ', ''], ['', '']]) {
+      const w = world();
+      const f = open(w);
+      f.type(f.text, 'broke');
+      f.hidden.value = typed;
+      await clock.pass(5000);
+      assert.doesNotMatch(f.preview.textContent, /Alex/);
+      f.press('Send');
+      await settle();
+      assert.equal(w.calls.send[0].envelope.website, website);
+      assert.doesNotMatch(JSON.stringify(w.calls.send), /Alex/);
+    }
   });
 });
 
@@ -601,7 +870,7 @@ describe('the arguments', () => {
     const good = { version: '1.9.0', build: BUILD, errors };
     assert.throws(() => createFeedback(null, good), { name: 'TypeError', message: 'createFeedback: doc must be a document' });
     assert.throws(() => createFeedback(w.doc, null), /createFeedback: options/);
-    for (const [name, bad] of [['version', { version: 1 }], ['build', { build: null }], ['errors', { errors: [] }], ['toast', { toast: 'x' }], ['save', { save: 1 }], ['copy', { copy: {} }]]) {
+    for (const [name, bad] of [['version', { version: 1 }], ['build', { build: null }], ['errors', { errors: [] }], ['toast', { toast: 'x' }], ['save', { save: 1 }], ['copy', { copy: {} }], ['send', { send: 'x' }]]) {
       assert.throws(() => createFeedback(w.doc, { ...good, ...bad }), (e) => e instanceof TypeError && e.message.includes(`createFeedback: ${name}`), name);
     }
     const feedback = createFeedback(w.doc, good);
