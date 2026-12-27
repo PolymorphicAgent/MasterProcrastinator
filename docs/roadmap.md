@@ -3543,9 +3543,8 @@ page that didn't start. Tell us if a browser stays on the new version.
    message ask you to keep the CP-3b build open in a tab and watch for the update toast.)
 2. **Feedback** (v1.9.1; its step 1 is the deploy above, which makes the network `mp-feedback`; feedback is still off
    and `check-host` says `ok, reminders on`).
-   - **Folio:** look at the branch (`git diff main...feat/mp-feedback` in Folio's checkout), then on `main`
-     `git merge --no-ff feat/mp-feedback`, and push. Its server and deploy suites passed and the panel was looked at;
-     its unit and browser suites were not run, so settle provisional point 4 (step 3) before the merge. On the homelab
+   - **Folio:** `feat/mp-feedback` is merged into Folio's `main` (2026-12-27, after the owner's run of its four suites on
+     Windows); push it. On the homelab
      run `update.sh`, uncomment the two `mp-feedback` places in its compose file, make the key and put it into Folio's
      `.env`, and run `update.sh` again (`--applied` if it stopped). Its log says `Master Procrastinator's reports on`.
      From now on that compose copy counts as edited: when its template changes, `update.sh` shows the change and waits

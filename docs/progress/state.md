@@ -138,10 +138,10 @@ this file at the next Finalize.
   Docker network `mp-feedback`; the form, ABOUT and README carry the privacy promise for reminders and feedback. No
   storage key, data shape or migration. Stamp 1.9.1. Review: no blocker or major; 13 minor or nit findings, all fixed in
   Finalize. Told and provisional points (CP-4's): `docs/decisions.md` and `docs/progress/v1.9.1.md`.
-- **Folio's half waits for the owner:** branch `feat/mp-feedback` in the Folio repository (the checkout beside this one),
-  never pushed or merged by an agent. Its server and deploy suites passed; **its unit and browser suites were not run**
-  (their setup downloads), so the owner runs them where that setup exists before merging (or approves the downloads and
-  an agent runs them; source and size asked first).
+- **Folio's half is merged (2026-12-27):** the owner ran Folio's suites on the Windows machine on `feat/mp-feedback` at
+  cb485ef (unit 1355, server 106, deploy 117, browser 2455 in mode 3, all passed) and asked for the merge; the parent
+  merged it into Folio's `main` (`--no-ff`, no Folio release or page build, as the branch changes nothing of `src/`).
+  Folio's `main` waits for the owner's push.
 - **Next step: v2.0.0 (Final review, test, release, ★, CP-4).** What CP-4 checks of v1.9.1 is in
   `docs/progress/v1.9.1.md` ("What this version leaves for CP-4" and "Untestable here").
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
@@ -149,8 +149,7 @@ this file at the next Finalize.
 
 ## Open branches
 
-None here once v1.9.1 is merged. In the Folio repository, `feat/mp-feedback` (above) waits for the owner; its worktree is
-removed (a CP-4 fix adds it again).
+None. In the Folio repository, `feat/mp-feedback` is merged (above); a CP-4 fix opens a new branch.
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
