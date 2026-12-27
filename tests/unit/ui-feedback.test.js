@@ -103,6 +103,7 @@ describe('the form', () => {
     assert.deepEqual([W.needProblem, W.needIdea, W.badEmail, W.copied, W.copyFailed, W.downloaded('a.txt')], ['Write what happened first.', 'Write your idea first.',
       'Check the email address, or leave it empty.', 'Report copied.', "The report couldn't be copied here. Download it instead.", 'Downloaded a.txt']);
     assert.deepEqual([W.restored, W.startOver, W.appShowed('x'), W.doing], ['Your unfinished report is back.', 'Start over', 'The app showed: “x”', 'What I was doing: ']);
+    assert.equal(W.report, 'Report this');
   });
 
   test('F3\'s order, no form element, every button type="button", the limits, the focus in the text', () => {

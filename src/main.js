@@ -42,14 +42,14 @@ import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
-import { watchErrors } from './net/feedback.js';
+import { shownText, watchErrors } from './net/feedback.js';
 import { FEEDBACK_WORDS, createFeedback } from './ui/dialog-feedback.js';
 import { createUpdates } from './net/updates.js';
 import { createWorker } from './net/worker.js';
 import { createReminders } from './net/reminders.js';
 import { createUpdatePrompt } from './ui/update-prompt.js';
 import { createShell } from './ui/shell.js';
-import { ACTION_TOAST_MS, showToast } from './ui/toasts.js';
+import { ACTION_TOAST_MS, setErrorAction, showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { createThemeEngine, THEME_FORCED, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
@@ -58,7 +58,7 @@ import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
 import {
-  CREATED_NOT_SAVED, createCalendarModeControl, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl, createViewControl,
+  CREATED_NOT_SAVED, SEARCH_NOT_SAVED, createCalendarModeControl, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl, createViewControl,
 } from './ui/sort.js';
 import { createMonth } from './ui/calendar/month.js';
 import { createRail } from './ui/rail.js';
@@ -103,6 +103,12 @@ function throwLater(err) {
 const errors = watchErrors(window);
 const feedback = createFeedback(document, { version, build, errors });
 const openFeedback = () => feedback.open();
+// Report this (item 5): every error message without a button of its own offers the form, started with what the app said. A theme's name is taken out of it,
+// the two sentences that name one of the app's own switches stay. None while the form is open.
+setErrorAction((text, opener) => (feedback.isOpen() ? null : {
+  label: FEEDBACK_WORDS.report,
+  run: () => feedback.open({ shown: shownText(text, [CREATED_NOT_SAVED, SEARCH_NOT_SAVED]), back: opener }),
+}));
 
 const banner = wirePreviewBanner(document, { onReset: () => reset() });
 if (mode === 'real') banner.hide(); // the real app has no preview banner

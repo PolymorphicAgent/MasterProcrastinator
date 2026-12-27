@@ -50,6 +50,7 @@ export const FEEDBACK_WORDS = Object.freeze({
   downloaded: (name) => `Downloaded ${name}`,
   restored: 'Your unfinished report is back.',
   startOver: 'Start over',
+  report: 'Report this',
   appShowed: (shown) => `The app showed: “${shown}”`,
   doing: 'What I was doing: ',
 });
