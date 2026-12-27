@@ -2,18 +2,13 @@
 // fake fetch: nothing here reaches a network or waits by the clock. No routes: "mount" is startReminders on a DATA_DIR.
 
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { parseKeys } from '../../server/lib/keys.mjs';
 import { createNtfy, parseNtfy } from '../../server/lib/ntfy.mjs';
-import { DAY, MINUTE, parseReminders } from '../../server/lib/schedules.mjs';
-import { parseBudgets, startReminders } from '../../server/lib/scheduler.mjs';
-import { openState } from '../../server/lib/statefile.mjs';
-import { REPO_ROOT } from '../helpers/mpserver.js';
-import { NOON, fakeTime } from './reminders.helpers.js';
+import { DAY, MINUTE } from '../../server/lib/schedules.mjs';
+import { parseBudgets } from '../../server/lib/scheduler.mjs';
+import { NOON, fakeFetch, fakeTime, folder, keysOf, mount } from './reminders.helpers.js';
 
 const POSIX = process.platform !== 'win32';
 const HOUR = 60 * MINUTE;
@@ -23,101 +18,11 @@ const C = 'topic-cccccccccccccccc';
 const D = 'topic-dddddddddddddddd';
 const NO_DROPS = { limit: 0, late: 0, failed: 0 };
 
-const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
-/** parseKeys' Map for 'phone' or 'phone:30' (a reserved budget). A label always has the same key. */
-function keysOf(...entries) {
-  const parsed = parseKeys(entries.map((entry) => entry.replace(/^([^:]+)/, (label) => `${label}:${sha(label)}`)).join(','));
-  assert.ok(parsed.ok, parsed.reason);
-  return parsed.keys;
-}
-
 const at = (minutes) => NOON + minutes * MINUTE;
 const reminder = (rid, fireAt, title) => (title === undefined ? { rid, fireAt } : { rid, fireAt, title });
 
-/** A temporary folder, removed after the test. */
-function folder(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-scheduler-')));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
 const fileIn = (dir) => path.join(dir, 'reminders.json');
 const stateIn = (dir) => JSON.parse(fs.readFileSync(fileIn(dir), 'utf8'));
-
-/**
- * A fetch that records { at, topic, message, respond } per call. `script` holds the next answers, one each, then 200: a
- * status, { status, headers }, 'network' (a rejection) or 'hold' (nothing until respond(), or until it is aborted).
- */
-function fakeFetch(time) {
-  const fake = { calls: [], script: [], onCall: () => {} };
-  fake.fetch = async (url, { body, signal }) => {
-    const { topic, message } = JSON.parse(body);
-    const { promise, resolve, reject } = Promise.withResolvers();
-    const respond = (answer) => {
-      if (answer === 'network') return reject(new TypeError('fetch failed'));
-      const { status, headers } = typeof answer === 'number' ? { status: answer } : answer;
-      return resolve(new Response(status === 204 ? null : 'an answer', { status, headers }));
-    };
-    signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-    fake.calls.push({ at: time.now(), topic, message, respond });
-    fake.onCall();
-    const answer = fake.script.shift() ?? 200;
-    if (answer !== 'hold') respond(answer);
-    return promise;
-  };
-  return fake;
-}
-
-/**
- * Start reminders on a folder (or on `opened`). `beats` has one { wrote, delay } per beat that ran, `delays` every delay
- * the scheduler set (not ntfy's), `writes` how often the file was written.
- */
-async function mount(t, options = {}) {
-  const { dir = folder(t), keys = keysOf('phone'), env = {}, time = fakeTime(), fake = fakeFetch(time), ...make } = options;
-  const opened = options.opened ?? (await openState({ dir, root: REPO_ROOT }));
-  assert.ok(opened.ok, opened.reason);
-  const budgets = parseBudgets(env, keys);
-  assert.ok(budgets.ok, budgets.reason);
-  const app = { dir, keys, env, time, fake, lines: [], beats: [], delays: [], writes: 0 };
-  const write = (state) => {
-    opened.write(state);
-    app.writes += 1;
-  };
-  const timers = {
-    set(fn, ms) {
-      app.delays.push(ms);
-      const run = () => {
-        const before = app.writes;
-        fn();
-        if (fn.name === 'beat') app.beats.push({ wrote: app.writes > before, delay: app.delays.at(-1) });
-      };
-      return time.timers.set(run, ms);
-    },
-    clear: time.timers.clear,
-  };
-  const { settings } = parseNtfy({ NTFY_SERVER: 'http://127.0.0.1:9' });
-  const ntfy = options.ntfy ?? createNtfy({ settings, fetch: fake.fetch, timers: time.timers });
-  const log = (line) => app.lines.push(line);
-  Object.assign(app, startReminders({ opened: { ...opened, write }, keys, budgets: budgets.budgets, ntfy, now: time.now, timers, log, ...make }));
-  time.idle = app.scheduler.idle;
-  app.add = (topic = A, label = 'phone') => app.devices.add(keys.get(label), topic).id;
-  app.put = (id, reminders) => {
-    const parsed = parseReminders({ reminders }, time.now());
-    assert.ok(Array.isArray(parsed), parsed);
-    assert.ok(app.schedules.replace(id, parsed));
-    app.devices.touch(id);
-  };
-  app.remove = (id, label = 'phone') => {
-    app.devices.remove(label, id);
-    app.schedules.drop(id);
-  };
-  app.close = () => app.scheduler.close();
-  /** Move to the time `when`. */
-  app.until = (when, how) => time.advance(when - time.now(), how);
-  /** The same clock, folder and settings again, after a close. */
-  app.again = (more = {}) => mount(t, { dir, keys, env, time, fake, ...more });
-  return app;
-}
 
 /** What was sent, as [ms after NOON, topic, message]. */
 const sent = (app) => app.fake.calls.map((call) => [call.at - NOON, call.topic, call.message]);
