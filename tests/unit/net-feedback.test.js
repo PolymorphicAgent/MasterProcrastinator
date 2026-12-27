@@ -327,6 +327,29 @@ describe('a message of a known form is kept', () => {
     assert.equal(noteOne({ error: { name: 'TypeError', message: 'insulin: Buy milk for mum' } }).msg, `TypeError: ${LEFT_OUT}`, 'no stack, no voucher');
   });
 
+  test("the word before a function in a frame (`async`, `new`, `get`, `set`, Firefox's `async*`) is no function name", () => {
+    const msg = (engine, message, name) => noteOne({ error: {
+      name: 'TypeError', message, stack: engine === 'chromium' ? `TypeError: ${message}\n    at ${name} (${O}/a.js:1:2)` : `${name}@${O}/a.js:1:2`,
+    } }).msg;
+    // the frame names as the engines write them for an async function, a constructor, a getter and a setter
+    const rows = [
+      ['chromium', 'new: Buy insulin for mum is not a constructor', 'new Saver'], ['chromium', 'new: Buy insulin for mum', 'new Saver'],
+      ['chromium', 'async: Buy insulin for mum', 'async save'], ['chromium', 'async: Buy insulin for mum', 'async window.run'],
+      ['chromium', 'get: Buy insulin for mum', 'get p'], ['chromium', 'set: Buy insulin for mum', 'set p'],
+      ['firefox', 'async: Buy insulin for mum', 'async*save'], ['firefox', 'async: Buy insulin for mum', 'async*window.run/<'],
+      ['firefox', 'get: Buy insulin for mum', 'get p'], ['firefox', 'set: Buy insulin for mum', 'set p'],
+      ['webkit', 'async: Buy insulin for mum', 'async outer'],
+    ];
+    for (const [engine, message, name] of rows) assert.equal(msg(engine, message, name), `TypeError: ${LEFT_OUT}`, `${engine}, ${name}: ${message}`);
+    // the function after that word still vouches, and so does one that is really called get or set
+    const own = [
+      ['chromium', 'save: id must be a string', 'async save'], ['firefox', 'save: id must be a string', 'async*save'], ['webkit', 'outer: id must be a string', 'async outer'],
+      ['chromium', 'p: id must be a string', 'get p'], ['firefox', 'run: id must be a string', 'async*window.run/<'],
+      ['chromium', 'get: key must be a string', 'Object.get'], ['chromium', 'set: key must be a string', 'set'], ['firefox', 'get: key must be a string', 'get'],
+    ];
+    for (const [engine, message, name] of own) assert.equal(msg(engine, message, name), `TypeError: ${message}`, `${engine}, ${name}: ${message}`);
+  });
+
   test("the app's own form is one line of names and words, no address, no sentence with a colon, 200 characters at most", () => {
     const msg = (message) => noteOne({ error: { name: 'TypeError', message, stack: `patchItem@${O}/src/a.js:1:1` } }).msg;
     assert.equal(msg("patchItem: it's [a] (b) #c, d-e. \"f\""), "TypeError: patchItem: it's [a] (b) #c, d-e. \"f\"");
@@ -500,6 +523,18 @@ describe('frames are built from the lines with an own address', () => {
       assert.deepEqual(noteOne({ error: { name: 'TypeError', message, stack: `${head}\n    at run (${O}/a.js:3:4)` } }).frames, ['at run (a.js:3:4)'], head.slice(0, 10));
     }
     assert.deepEqual(framesOf(`o is undefined: in a frame\n    at run (${O}/a.js:3:4)`), ['at run (a.js:3:4)']);
+  });
+
+  test("Chromium's `Failed to ...: ` messages have a prefix that the stack's head lacks: a line of the message is still no frame", () => {
+    for (const end of ['\n', '\r\n']) {
+      const value = ['Notes', `    at insulin (${O}/buy-insulin-for-mum-555-1234.js:1:2)`, 'end'].join(end);
+      const entry = noteOne({ error: {
+        name: 'TypeError', message: `Failed to construct 'Request': '${value}' is not a valid HTTP method.`,
+        stack: `TypeError: '${value}' is not a valid HTTP method.\n    at run (${O}/a.js:3:4)`,
+      } });
+      assert.equal(entry.msg, "TypeError: Failed to construct 'Request'");
+      assert.deepEqual(entry.frames, ['at run (a.js:3:4)'], JSON.stringify(end));
+    }
   });
 
   test('six at most, and a frame of 300 characters at most', () => {

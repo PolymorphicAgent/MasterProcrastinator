@@ -89,6 +89,6 @@ Some preset colors were adjusted a little so text reaches a contrast of 4.5:1 (W
 - The color of delete and other destructive actions is lighter in Solar Warm and High Contrast: `#f87171` → `#fca5a5`.
 
 ## Found a bug or have an idea?
-**Send feedback**, at the bottom of the page, at the end of the **⋯** menu and in **Settings ⚙️ › About**, makes a report of a problem or an idea that you write, with your email and technical details only if you add them. Copy it or download it and pass it on yourself: Send feedback sends nothing. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report first. An error message without a button of its own has **Report this**, which starts a report with it.
+**Send feedback**, at the bottom of the page, at the end of the **⋯** menu and in **Settings ⚙️ › About**, makes a report of a problem or an idea that you write, with your email and technical details only if you add them. Copy it or download it and pass it on yourself: Send feedback sends nothing. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report first. An error message that pops up without a button of its own has **Report this**, which starts a report with it.
 
 [Open an issue on GitHub](https://github.com/PolymorphicAgent/MasterProcrastinator/issues) and tag it `bug` or `feature-request`.

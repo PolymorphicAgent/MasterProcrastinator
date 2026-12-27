@@ -160,3 +160,10 @@ body.selecting .app-footer {
   filter: none;
   text-decoration: underline;
 }
+
+/* A button is drawn as text in forced colors: this one stays a link, like the footer's others. */
+@media (forced-colors: active) {
+  .app-footer .linkbtn {
+    color: LinkText;
+  }
+}

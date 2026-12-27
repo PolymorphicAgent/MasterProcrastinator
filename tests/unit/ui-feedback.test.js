@@ -213,6 +213,33 @@ describe('the checks', () => {
   });
 });
 
+describe('the refusal line', () => {
+  test('it stands under the field it is about and is scrolled into view; a failed copy puts it back under the email', async () => {
+    const t = world({ copyResult: () => Promise.reject(new Error('no')) });
+    const f = open(t);
+    const [textLabel, , emailLabel] = f.dialog.byClass('field');
+    const after = (el) => el.parent.nodes[el.parent.nodes.indexOf(el) + 1];
+    const scrolled = () => t.w.scrolls.at(-1);
+    f.press('Copy report');
+    assert.equal(after(textLabel), f.error, 'under the text');
+    assert.deepEqual(scrolled(), ['scrollIntoView', f.error, { block: 'nearest' }]);
+    f.type(f.text, 'broke');
+    f.type(f.email, 'nope@');
+    f.press('Download');
+    assert.equal(after(emailLabel), f.error, 'under the email');
+    f.type(f.email, '');
+    f.type(f.text, '');
+    f.press('Download');
+    assert.equal(after(textLabel), f.error);
+    f.type(f.text, 'broke');
+    f.press('Copy report');
+    await settle();
+    assert.equal(f.error.textContent, FEEDBACK_WORDS.copyFailed);
+    assert.equal(after(emailLabel), f.error, 'a failed copy is about no field');
+    assert.deepEqual(scrolled(), ['scrollIntoView', f.error, { block: 'nearest' }]);
+  });
+});
+
 describe('Copy and Download', () => {
   test('both take the report\'s text as it stands at the press, the preview open or not; copy is called in the click\'s own step', async () => {
     const t = world();
@@ -386,6 +413,43 @@ describe('the draft', () => {
       assert.equal(f.note.hidden, false, label);
       assert.equal(f.text.value, 'broke!', label);
       t.w.dialogs()[0].fire('cancel');
+      await settle();
+    }
+  });
+
+  test('after a copy or a download, a change of only the email, the steps or the kind keeps it', async () => {
+    const changes = [
+      ['email', (f) => f.type(f.email, 'me@example.test'), (f) => assert.equal(f.email.value, 'me@example.test')],
+      ['steps', (f) => f.type(f.steps, 'open the list'), (f) => assert.equal(f.steps.value, 'open the list')],
+      ['kind', (f) => f.press('Idea'), (f) => assert.equal(f.dialog.byClass('seg')[0].children[1].getAttribute('aria-pressed'), 'true')],
+    ];
+    for (const label of ['Copy report', 'Download']) {
+      for (const [what, change, held] of changes) {
+        const t = world();
+        let f = open(t);
+        f.type(f.text, 'broke');
+        f.press(label);
+        await settle();
+        change(f);
+        f = await reopen(t, f);
+        assert.equal(f.note.hidden, false, `${label}, ${what}`);
+        assert.equal(f.text.value, 'broke', `${label}, ${what}`);
+        held(f);
+        f.dialog.fire('cancel');
+        await settle();
+      }
+    }
+  });
+
+  test('a form with only steps, or only an email, is kept', async () => {
+    for (const [field, value] of [['steps', 'open the list'], ['email', 'me@example.test']]) {
+      const t = world();
+      let f = open(t);
+      f.type(f[field], value);
+      f = await reopen(t, f);
+      assert.equal(f.note.hidden, false, field);
+      assert.equal(f[field].value, value, field);
+      f.dialog.fire('cancel');
       await settle();
     }
   });

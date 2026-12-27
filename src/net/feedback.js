@@ -160,6 +160,9 @@ const FORMS = Object.freeze([
 /** Form 5: the app's own `<function>: <rest>`, kept only when the function is one of the error's own frames. */
 const APP = /^([a-z][A-Za-z0-9]{0,40}): [\w ,.#'"()[\]-]{1,200}$/;
 
+/** What a frame puts before a function's name (V8, WebKit; `async*` is Firefox's): no function, so it vouches for no message. */
+const QUALIFIER = /^(?:async |new |get |set |async\*)/;
+
 /** A token, a file id or a topic can be letters only, so every long run goes; a long function name goes with it (the frames still name it). */
 const coded = (s) => s.replace(/[A-Za-z0-9_-]{16,}/g, '[code]');
 
@@ -176,7 +179,7 @@ function keptMessage(raw, frames) {
   if (webkit) return coded(webkit[1]);
   if (FORMS.some((re) => re.test(message))) return coded(message);
   const app = APP.exec(message);
-  if (app && frames.some((f) => f.name.split(/[ ./<*#]/).includes(app[1]))) return coded(message);
+  if (app && frames.some((f) => f.name.replace(QUALIFIER, '').split(/[ ./<*#]/).includes(app[1]))) return coded(message);
   return LEFT_OUT;
 }
 
@@ -197,12 +200,15 @@ function withoutHead(stack, message) {
   return i !== -1 && /^(?:[^\n]{0,80}: )?$/.test(stack.slice(0, i)) ? stack.slice(i + message.length) : stack;
 }
 
-/** { own, first }: the frames with an own address, and whether the first frame with any address is one of them (null when none has one). */
-function readStack(stack, origin) {
+/**
+ * { own, first }: the frames with an own address, and whether the first frame with any address is one of them (null when none has one). A line that
+ * the message holds is no frame: a browser can word the stack's head unlike the message (Chromium's `Failed to ...: `), so `withoutHead` can miss it.
+ */
+function readStack(stack, origin, message) {
   const own = [];
   let first = null;
   for (const line of stack.split('\n', STACK_LINES)) {
-    if (line.length > LINE_MAX) continue;
+    if (line.length > LINE_MAX || message.includes(line.trim())) continue;
     const m = V8_LINE.exec(line) ?? AT_SIGN_LINE.exec(line);
     if (m === null || !ADDRESS.test(m[2])) continue;
     const ours = m[2].startsWith(`${origin}/`);
@@ -268,7 +274,7 @@ export function createErrorLog({ origin, now = () => Date.now() } = {}) {
         const isError = name !== null && text !== null;
         const event = typeof message === 'string' ? message : '';
         if (name === 'AbortError' || HARMLESS.test(event) || (text !== null && HARMLESS.test(text))) return;
-        const { own, first } = readStack(isError ? withoutHead(stringOf(error, 'stack') ?? '', text) : '', origin);
+        const { own, first } = readStack(isError ? withoutHead(stringOf(error, 'stack') ?? '', text) : '', origin, isError ? text : '');
         // from elsewhere (a browser extension): the first frame with an address decides, without one the event's file
         if (first === false || (first === null && typeof filename === 'string' && filename !== '' && !filename.startsWith(`${origin}/`))) return;
         let msg = NOT_AN_ERROR;

@@ -19,6 +19,8 @@
 //   FB10  a success toast after a refused copy
 //   FB11  the footer's button wired only at `ready`
 //   FB12  the preview not wrapping; a long word widening the dialog
+//   FB13  the refusal line left below the email field; no scroll to it; no border on the refused field
+//   FB14  no forced-colors rule for the footer's button
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -584,4 +586,47 @@ test('FB12. 390 and 320 px: no sideways scroll, every button in view, Tab goes r
     await expect(dialog).toHaveCount(0);
   }
   expect(backgrounds.size, 'the three themes were painted').toBe(3);
+});
+
+test('FB13. a phone\'s and a short screen\'s heights: a refusal\'s line is in view and its field is marked, at an empty form and at a bad email', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'the sizes are set by the test: one run is enough');
+  await openReady(page);
+  for (const [width, height] of [[390, 844], [390, 664], [320, 568], [844, 390]]) {
+    const size = `${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    expect(await waitBooted(page)).toBe('ready');
+    const dialog = await openForm(page);
+    const alert = dialog.getByRole('alert');
+    const borderOf = (field) => field.evaluate((e) => getComputedStyle(e).borderTopColor);
+
+    await press(dialog, 'Copy report');
+    await expect(alert).toHaveText('Write what happened first.');
+    await expect(alert, `${size}, an empty form`).toBeInViewport({ ratio: 1 });
+    await expect(textBox(dialog), `${size}, an empty form`).toBeInViewport();
+    await expect(textBox(dialog)).toBeFocused();
+    const danger = await alert.evaluate((e) => getComputedStyle(e).color);
+    await expect.poll(() => borderOf(textBox(dialog)), `${size}: the refused text`).toBe(danger);
+
+    await textBox(dialog).fill('it jumps');
+    await emailBox(dialog).fill('nope@');
+    await dialog.locator('.dlg-body').evaluate((e) => { e.scrollTop = 0; });
+    await press(dialog, 'Download');
+    await expect(alert).toHaveText('Check the email address, or leave it empty.');
+    await expect(alert, `${size}, a bad email`).toBeInViewport({ ratio: 1 });
+    await expect(emailBox(dialog), `${size}, a bad email`).toBeInViewport();
+    await expect.poll(() => borderOf(emailBox(dialog)), `${size}: the refused email`).toBe(danger);
+    await expect.poll(() => borderOf(textBox(dialog)), `${size}: the text is not marked`).not.toBe(danger);
+  }
+});
+
+test('FB14. in forced colors the footer\'s Send feedback has the links\' color, not the text\'s', async ({ page }) => {
+  await openReady(page);
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme });
+    const colorOf = (selector) => page.locator(selector).first().evaluate((e) => getComputedStyle(e).color);
+    const link = await colorOf('.app-footer a');
+    expect(link, `${colorScheme}: a link is set apart from the text`).not.toBe(await colorOf('.app-footer .sub'));
+    await expect.poll(() => colorOf('#feedback-button'), colorScheme).toBe(link);
+  }
 });

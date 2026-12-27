@@ -215,7 +215,8 @@ export class LiveEl extends FakeEl {
   }
 
   after(...items) {
-    const next = this.parent.nodes[this.parent.nodes.indexOf(this) + 1] ?? null;
+    // as the DOM: the next sibling that is not itself one of the items (a node put where it already stands stays there)
+    const next = this.parent.nodes.slice(this.parent.nodes.indexOf(this) + 1).find((n) => !items.includes(n)) ?? null;
     for (const it of items) this.parent.insertBefore(it, next);
   }
 

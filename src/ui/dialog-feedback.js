@@ -207,17 +207,23 @@ export function createFeedback(doc, options = {}) {
       }
     }
 
-    function say(message) {
+    /** Puts the one line under `under` and says it. */
+    function say(under, message) {
+      under.label.after(alert);
       alert.hidden = false;
       alert.textContent = ''; // emptied first, so the same sentence is read again
       alert.textContent = message;
     }
 
-    function refuse(control, message) {
-      say(message);
+    /** On a phone the line can be out of the dialog's visible part: scrolled to after the focus has moved. */
+    const showLine = () => alert.scrollIntoView?.({ block: 'nearest' });
+
+    function refuse(under, control, message) {
+      say(under, message);
       control.setAttribute('aria-invalid', 'true');
       control.setAttribute('aria-describedby', alert.id);
       control.focus();
+      showLine();
     }
 
     function changed() {
@@ -260,11 +266,11 @@ export function createFeedback(doc, options = {}) {
       changed();
       const made = current();
       if (made.report.text === '') {
-        refuse(text, kind === 'idea' ? W.needIdea : W.needProblem);
+        refuse(textField, text, kind === 'idea' ? W.needIdea : W.needProblem);
         return null;
       }
       if (!emailOk(made.report.email)) {
-        refuse(email, W.badEmail);
+        refuse(emailField, email, W.badEmail);
         return null;
       }
       return made;
@@ -290,8 +296,8 @@ export function createFeedback(doc, options = {}) {
         took(key);
         toast(doc, { text: W.copied });
       }, () => {
-        say(W.copyFailed);
-        alert.scrollIntoView?.({ block: 'nearest' });
+        say(emailField, W.copyFailed); // about no field: in its own place, under the last one
+        showLine();
       });
     }
 

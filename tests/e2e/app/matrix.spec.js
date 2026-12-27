@@ -552,7 +552,6 @@ const DIALOG_SCENES = [
       }
     },
   },
-  // last: its failing file puts are an init script of the page, so they would reach a later scene's seed
   {
     // v1.9.0: the Send feedback form, filled in, with the technical details and the preview. The form is taller than a screen, so it takes the theme scenes'
     // tall window (the whole form in one shot), and the preview is scrolled to its end, where the details and the errors are
@@ -576,6 +575,7 @@ const DIALOG_SCENES = [
       await page.mouse.move(2, 2); // no tile or button is hovered
     },
   },
+  // last: its failing file puts are an init script of the page, so they would reach a later scene's seed
   {
     name: 'task-view',
     seedIt: async (page, id) => {

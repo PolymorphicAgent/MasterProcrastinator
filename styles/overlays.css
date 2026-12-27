@@ -280,6 +280,11 @@ dialog.mp-dialog::backdrop {
   font-size: 13px;
 }
 
+/* A field that failed its check (the line stands right under it). */
+.mp-feedback [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .toast {
   position: fixed;
   left: 50%;

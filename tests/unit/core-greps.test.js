@@ -794,10 +794,32 @@ const FEEDBACK_BANNED = [
 ];
 const DIALOG_BANNED = [
   ['execCommand', /\bexecCommand\b/], ['location', /\blocation\b/], ['ownerDocument', /\bownerDocument\b/],
-  ['document member', /(?<![\w$.])document\s*(?:\?\.\s*|\.\s*(?=[A-Za-z_$])|\[)/],
+  ['document member', /(?<![\w$])document\s*(?:\?\.\s*|\.\s*(?=[A-Za-z_$])|\[)/],
+  ['getRootNode', /\bgetRootNode\b/],
   ['doc under another name', /\b(?:const|let|var)\s+[^=;]+=\s*doc\s*(?:[;,\n]|$)/],
 ];
 const DOC_USES = ['createElement', 'activeElement', 'defaultView'];
+/** The four things the form reads of its window, which it holds only as `win`. */
+const WIN_USES = /^\s*\??\.\s*(?:navigator|innerWidth|innerHeight|devicePixelRatio)(?![\w$])/;
+
+/** The window is a way to the document, so `doc.defaultView` and `win` are allowed only as written, never aliased, destructured or indexed. */
+function windowUses(code) {
+  const out = [];
+  for (const m of code.matchAll(/(?<![\w$])defaultView(?![\w$])/g)) {
+    const before = code.slice(0, m.index);
+    const after = code.slice(m.index + m[0].length);
+    const declared = /(?<![\w$])const\s+win\s*=\s*doc\s*\.\s*$/.test(before) && /^\s*;/.test(after);
+    const copied = /(?<![\w$.])doc\s*\??\.\s*$/.test(before) && /^\s*\??\.\s*navigator\s*\??\.\s*clipboard\s*\??\.\s*writeText\b/.test(after);
+    if (!declared && !copied) out.push('defaultView');
+  }
+  for (const m of code.matchAll(/(?<![\w$])win(?![\w$])/g)) {
+    const before = code.slice(0, m.index);
+    const after = code.slice(m.index + m[0].length);
+    const declared = /(?<![\w$])const\s+$/.test(before) && /^\s*=\s*doc\s*\.\s*defaultView\s*;/.test(after);
+    if (!declared && !WIN_USES.test(after)) out.push('win');
+  }
+  return out;
+}
 
 /** The static import and re-export specifiers, and `import(`, of comment-stripped code. */
 function importsOf(code) {
@@ -824,6 +846,7 @@ function feedbackUses(sources) {
     for (const [rule, re] of FEEDBACK_BANNED) if (re.test(named)) found.push({ file, rule });
     if (file !== FEEDBACK_DIALOG) continue;
     for (const [rule, re] of DIALOG_BANNED) if (re.test(code)) found.push({ file, rule });
+    for (const rule of windowUses(code)) found.push({ file, rule });
     for (const m of code.matchAll(/(?<![\w$])doc\s*(?:\?\.\s*(?=\[)|(?=\[))|(?<![\w$])doc\s*\??\.\s*([A-Za-z_$][\w$]*)/g)) {
       const name = m[1];
       const allowed = DOC_USES.includes(name)
@@ -2707,9 +2730,9 @@ describe('feedback: the report and its form read nothing stored, send nothing an
 
   test('planted: neither names fetch, KEYS, hw., mp., createObjectURL or new Blob(', () => {
     const cases = [
-      ["fetch('/api/feedback');", 'fetch'], ['const send = fetch;', 'fetch'], ["win['fetch'](url);", 'fetch'], ["const s = 'Failed to fetch it';", 'fetch'],
+      ["fetch('/api/feedback');", 'fetch'], ['const send = fetch;', 'fetch'], ["window['fetch'](url);", 'fetch'], ["const s = 'Failed to fetch it';", 'fetch'],
       ['const k = KEYS.tasks;', 'KEYS'], ["const k = 'hw.tasks';", 'hw.'], ["const k = 'mp.reminders';", 'mp.'], ['URL.createObjectURL(b);', 'createObjectURL'],
-      ['const b = new Blob([t]);', 'new Blob('], ['const b = new win.Blob([t]);', 'new Blob('],
+      ['const b = new Blob([t]);', 'new Blob('], ['const b = new window.Blob([t]);', 'new Blob('],
     ];
     for (const [line, rule] of cases) {
       assert.deepEqual(inReport(line), [rule], line);
@@ -2728,16 +2751,22 @@ describe('feedback: the report and its form read nothing stored, send nothing an
     for (const file of [FEEDBACK, 'src/ui/card.js', 'src/main.js']) assert.deepEqual(rules({ [file]: 'navigator.clipboard.writeText(t);' }), ['clipboard'], file);
   });
 
-  test('planted: the form has no execCommand, location or document, and uses doc for four things only', () => {
-    const fine = "const a = doc.createElement('p'); const b = doc.activeElement; const w = doc.defaultView; const c = doc.getElementById('feedback-button');\n"
+  test('planted: the form has no execCommand, location or document, and uses doc and its window for a few things only', () => {
+    const fine = "const a = doc.createElement('p'); const b = doc.activeElement; const win = doc.defaultView; const c = doc.getElementById('feedback-button');\n"
+      + "win.navigator.userAgent; win.innerWidth; win?.innerHeight; win.devicePixelRatio; doc.defaultView.navigator.clipboard.writeText(t);\n"
       + "openDialog(doc, {}); const d = a.querySelector('pre'); const t = 'Read the document.'; const n = doc?.activeElement;";
     assert.deepEqual(inForm(fine), []);
     const cases = [
-      ["doc.execCommand('copy');", ['execCommand', 'doc.execCommand']], ["a.execCommand('copy');", ['execCommand']], ['const u = win.location.href;', ['location']],
+      ["doc.execCommand('copy');", ['execCommand', 'doc.execCommand']], ["a.execCommand('copy');", ['execCommand']], ['const u = win.location.href;', ['location', 'win']],
       ["doc.querySelector('pre');", ['doc.querySelector']], ["doc.querySelectorAll('p');", ['doc.querySelectorAll']], ["doc?.querySelector('p');", ['doc.querySelector']],
       ['doc.body.append(el);', ['doc.body']], ["doc.getElementById('new-button');", ['doc.getElementById']], ['doc.getElementById(id);', ['doc.getElementById']],
       ["doc['body'];", ['doc.[]']], ["doc?.['body'];", ['doc.[]']], ["document.querySelector('p');", ['document member']], ["el.ownerDocument.body;", ['ownerDocument']],
       ['const d = doc; d.body.append(el);', ['doc under another name']], ['const { body } = doc;', ['doc under another name']],
+      ["win.document.querySelector('p');", ['document member', 'win']], ['window.document.body;', ['document member']],
+      ['globalThis.document?.title;', ['document member']], ['doc.defaultView.document.body;', ['document member', 'defaultView']],
+      ['const { document: d } = win;', ['win']], ['const w = win;', ['win']], ["win['document'];", ['win']], ['win.parent;', ['win']],
+      ['const w = doc.defaultView;', ['defaultView']], ["doc.defaultView['document'];", ['defaultView']], ['const { defaultView } = doc;', ['doc under another name', 'defaultView']],
+      ['doc.activeElement.getRootNode().body;', ['getRootNode']],
     ];
     for (const [line, expected] of cases) assert.deepEqual(inForm(line), expected, line);
     assert.deepEqual(rules({ 'src/ui/toasts.js': 'doc.body.append(el); const u = location.href;' }), [], 'only the two files are judged');
