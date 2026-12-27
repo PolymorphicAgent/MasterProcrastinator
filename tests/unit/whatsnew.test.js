@@ -161,8 +161,9 @@ describe('notesBetween, minorOf and compareMinors', () => {
     // Changes on purpose in v1.6.0: 1.6 has notes (this row and the one over 1.10.0 below)
     // Changes on purpose in v1.7.0: 1.7 has notes (the same two rows)
     // Changes on purpose in v1.8.2: 1.8 has notes (the same two rows)
-    assert.deepEqual([...notesBetween('1.2.5', '2.0.0')], ['1.8', '1.7', '1.6', '1.5', '1.4', '1.3']);
+    assert.deepEqual([...notesBetween('1.2.5', '2.0.0')], ['1.9', '1.8', '1.7', '1.6', '1.5', '1.4', '1.3']); // Changes on purpose in v1.9.0: 1.9
     assert.deepEqual([...notesBetween('1.7.3', '1.8.2')], ['1.8']);
+    assert.deepEqual([...notesBetween('1.8.3', '1.9.0')], ['1.9']);
     assert.deepEqual([...notesBetween('1.6.1', '1.7.0')], ['1.7']);
     assert.deepEqual([...notesBetween('1.5.3', '1.6.0')], ['1.6']);
     assert.deepEqual([...notesBetween('1.3.9', '1.4.0')], ['1.4']);
@@ -184,7 +185,7 @@ describe('notesBetween, minorOf and compareMinors', () => {
     assert.deepEqual([...notesIn(minors, '1.2.5', '1.10.0')], ['1.10', '1.9', '1.3']);
     assert.deepEqual(minors, ['1.3', '1.9', '1.10', '2.0'], 'the input is not reordered');
     assert.throws(() => notesIn('1.3', '1.2.0', '1.3.0'), /notesIn/);
-    assert.deepEqual([...notesBetween('1.2.5', '1.10.0')], ['1.8', '1.7', '1.6', '1.5', '1.4', '1.3'], 'the real list over a minor above 9'); // Changes on purpose in v1.8.2: 1.8
+    assert.deepEqual([...notesBetween('1.2.5', '1.10.0')], ['1.9', '1.8', '1.7', '1.6', '1.5', '1.4', '1.3'], 'the real list over a minor above 9'); // Changes on purpose in v1.9.0: 1.9
   });
 
   test('notesBetween: both arguments must be versions', () => {
