@@ -3282,7 +3282,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0`
 
-- **Status (2026-12-27 22:45 UTC):** planning (v1.9.1 and Folio's `feat/mp-feedback` merged; the brief, its two maps and two Opus lenses).
+- **Status (2026-12-27 23:05 UTC):** planned (Cut, Parts 1 to 4 and Integrate on `v2.0.0-rc`, then review rounds of 14 reviewers; 16 lens findings applied); building rc0.
 - Work happens on the branch `v2.0.0-rc`, stamped with `npm run stamp -- 2.0.0 --release` when it is cut (§2.7).
   - The confirmed findings of each review round are fixed on a few grouped branches, one per dimension (or per related
     set of findings): `v2.0.0-fix-r<N>-<dimension>`, each with its progress file `docs/progress/v2.0.0-fix-r<N>-<dimension>.md`.
