@@ -249,6 +249,23 @@ describe('the simulation', () => {
     assert.ok(sim.offset.x > 0 && sim.offset.y > 0);
   });
 
+  // Roadmap §7 (v2.0.0): the particle field at 10,000. About 0.5 ms on the development machine; the fastest of 50, so a busy machine's pause does not fail it.
+  test('stepField: one frame of 10,000 points with two ripples takes under 4 ms (the fastest of 50)', () => {
+    const random = mulberry32(7);
+    const sim = createSim(MIDNIGHT);
+    seedSim(sim, 10000, random);
+    addRipple(sim, 200, 150, 800, 600);
+    addRipple(sim, 600, 450, 800, 600);
+    let fastest = Infinity;
+    for (let i = 0; i < 50; i++) {
+      const start = performance.now();
+      stepField(sim, random);
+      fastest = Math.min(fastest, performance.now() - start);
+    }
+    assert.equal(sim.ripples.length, 2, 'both ripples lived through every timed frame');
+    assert.ok(fastest < 4, `fastest of 50: ${fastest.toFixed(2)} ms`);
+  });
+
   test('stepField: a point exactly at the cursor is not pushed and never becomes NaN', () => {
     const sim = createSim(MIDNIGHT);
     sim.positions = new Float32Array([0, 0, 0]);
