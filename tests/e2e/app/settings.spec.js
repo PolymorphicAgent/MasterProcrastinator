@@ -28,6 +28,7 @@ import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
 import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 import { CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
+import { FEEDBACK_WORDS } from '../../../src/ui/dialog-feedback.js';
 import { THEME_WORDS } from '../../../src/ui/settings/theme-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
@@ -194,7 +195,11 @@ test('S3. B11: Enter and Space on every control of every panel leave the dialog 
    * The controls a user can focus in the shown panel: buttons, inputs, selects, textareas and summaries (a link is left out: Enter follows it).
    * Changes on purpose in v1.6.0: the theme editor's Save, Import and Export are left out (theme-editor.spec.js' TE9 presses them), and so is what is
    * `inert` (its sample card). Every other control of the editor stays in the loop.
+   * Changes on purpose in v1.9.0: About's Send feedback opens the form over Settings, so after each of its two keys the form is shown to be there and is
+   * closed with Esc; the Settings dialog has stayed open under it.
    */
+  const form = page.locator('dialog.mp-feedback');
+  let formsOpened = 0;
   async function exercise(label) {
     const controls = dialog.locator('.spanel:not([hidden]) :is(button, input, select, textarea, summary)');
     const skipped = await controls.evaluateAll((els, texts) => els.map((el) => el.closest('[inert]') !== null
@@ -207,6 +212,13 @@ test('S3. B11: Enter and Space on every control of every panel leave the dialog 
         await c.focus();
         await page.keyboard.press(key);
         await expect(dialog, `${label}: ${key} on control ${i} left the dialog open`).toBeVisible();
+        if (label === 'About' && await c.textContent() === FEEDBACK_WORDS.title) {
+          await expect(form, `${key} on Send feedback opened the form`).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(form).toBeHidden();
+          await expect(dialog, `${key}: Esc closed the form only`).toBeVisible();
+          formsOpened += 1;
+        }
       }
     }
     return count;
@@ -229,6 +241,7 @@ test('S3. B11: Enter and Space on every control of every panel leave the dialog 
     controls += await exercise(name);
   }
   expect(controls, 'Appearance alone has ten tiles').toBeGreaterThanOrEqual(10);
+  expect(formsOpened, 'About has Send feedback, pressed with both keys').toBe(2);
 
   // an input a test adds to the panel takes Enter and the dialog stays open
   await tab(page, 'General').click();

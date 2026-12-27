@@ -237,7 +237,8 @@ test('E3. one click, one download: a second request while an export runs is igno
   expect(downloads).toEqual([NAME, NAME, NAME, NAME]);
 });
 
-test('E4. the ⋯ menu has six items and "Export all tasks" comes before Settings, by mouse and by keyboard', async ({ page, browserName }) => {
+// Changes on purpose in v1.9.0: Send feedback follows Settings, so the menu has seven items and End reaches it.
+test('E4. the ⋯ menu has seven items and "Export all tasks" comes before Settings, by mouse and by keyboard', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   await open(page);
   const menuItems = () => page.getByRole('menuitem');
@@ -245,12 +246,13 @@ test('E4. the ⋯ menu has six items and "Export all tasks" comes before Setting
 
   await more.click();
   // Changes on purpose in v1.4.3: Select items (hint "multi-select") joins the menu first, so there are six `menuitem`s and every index below is one further (five before)
-  await expect(menuItems()).toHaveCount(6);
+  await expect(menuItems()).toHaveCount(7);
   const names = (await menuItems().allTextContents()).map((n) => n.replace(/\s+/g, ' ').trim());
   expect(names[0]).toBe('Select itemsmulti-select');
   expect(names.slice(1, 4)).toEqual(['Search tasks… search bar', 'Filter… by type', 'Sort… manual by default'].map((n) => n.replace('… ', '…')));
   expect(names[4]).toMatch(/^Export all tasks\s?Ctrl\+S$/);
   expect(names[5]).toBe('Settings');
+  expect(names[6]).toBe('Send feedback'); // Changes on purpose in v1.9.0
   // Changes on purpose in v1.4.1: the menu starts with the checkbox "Show date created" (a `menuitemcheckbox`, not counted above) and a separator, so
   // there are two separators (one after it, one before Export all tasks)
   await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toHaveCount(1);
@@ -261,11 +263,13 @@ test('E4. the ⋯ menu has six items and "Export all tasks" comes before Setting
   expect(byMouse.name).toBe(NAME);
   await expect(page.getByRole('menu')).toHaveCount(0);
 
-  // by keyboard: End goes to Settings, ArrowUp to Export all tasks, Enter exports
+  // by keyboard: End goes to Send feedback (v1.9.0), ArrowUp to Settings, ArrowUp to Export all tasks, Enter exports
   await more.focus();
   await page.keyboard.press('Enter');
-  await expect(menuItems()).toHaveCount(6);
+  await expect(menuItems()).toHaveCount(7);
   await page.keyboard.press('End');
+  await expect(page.getByRole('menuitem', { name: 'Send feedback', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
   await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(page.getByRole('menuitem', { name: /^Export all tasks/ })).toBeFocused();

@@ -719,7 +719,7 @@ const EVENT_SCENES = [
       await page.getByRole('button', { name: 'More options', exact: true }).click();
       const menu = page.getByRole('menu');
       await expect(menu).toBeVisible();
-      await expect(menu.getByRole('menuitem')).toHaveCount(6); // v1.4.3: Select items joins the five
+      await expect(menu.getByRole('menuitem')).toHaveCount(7); // v1.4.3: Select items joins the five; v1.9.0: Send feedback
       await expect(menu.getByRole('menuitem', { name: /^Filter…/ })).toHaveText('Filter…by type');
     },
   },

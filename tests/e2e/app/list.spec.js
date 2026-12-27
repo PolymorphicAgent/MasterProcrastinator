@@ -482,8 +482,9 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   // Changes on purpose in v1.3.8: Export all tasks (with its Ctrl+S hint) joins the menu before Settings (four items before)
   await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(1);
   await expect(created).toHaveAttribute('aria-checked', 'false');
-  await expect(menu.getByRole('menuitem')).toHaveCount(6);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Select itemsmulti-select', 'Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
+  // Changes on purpose in v1.9.0: Send feedback is the last item (seven, six before)
+  await expect(menu.getByRole('menuitem')).toHaveCount(7);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Select itemsmulti-select', 'Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings', 'Send feedback']);
   await expect(menu.getByRole('group', { name: 'Where did these go?' })).toBeVisible();
   await expect(item(/^Search tasks…/)).toHaveText('Search tasks…search bar');
   // Changes on purpose in v1.4.0: Filter… says "by type" and focuses the bar's type select (the text is the Search item's)
@@ -514,7 +515,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await expect(more).toBeFocused();
 
   // the keyboard: Enter opens with the first item (Select items) focused, two ArrowDowns reach Search and Enter selects; ArrowUp opens with the last
-  // (Settings), End reaches it from the first
+  // (Send feedback, v1.9.0; Settings before), End reaches it from the first
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(selectItem).toBeFocused();
@@ -546,6 +547,8 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.focus();
   await page.keyboard.press('ArrowUp');
+  await expect(item('Send feedback')).toBeFocused(); // Changes on purpose in v1.9.0: the last item
+  await page.keyboard.press('ArrowUp');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(item(/^Export all tasks/)).toBeFocused(); // v1.3.8: the item before Settings
@@ -554,6 +557,8 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('Home');
   await expect(selectItem).toBeFocused();
   await page.keyboard.press('End');
+  await expect(item('Send feedback')).toBeFocused(); // Changes on purpose in v1.9.0
+  await page.keyboard.press('ArrowUp');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
