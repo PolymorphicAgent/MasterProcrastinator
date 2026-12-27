@@ -3247,8 +3247,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     shows). The sending and retention wording arrives with v1.9.1.
   - Tests: unit tests for the builder and scrubber, with Folio's `validate()` test vectors; e2e that each entry point
     and "Report this" open the dialog, and that using it makes no request.
-- [ ] **v1.9.1 — Unify with Folio's feedback service** ★ (A2)
-  - **Status (2026-12-27 17:35 UTC):** planning (maps of both repositories, brief, lenses); v1.9.0 merged.
+- [x] **v1.9.1 — Unify with Folio's feedback service** ★ (A2)
   - **Gate:** the questions go out in the CP-3b message: is Folio's refactor done, where does its feedback service live
     now, and may agents branch the Folio repo? So the answer is in hand when v1.9.1 starts.
   - **If Folio is ready**, the MP server proxies `POST /api/feedback` to Folio's service over a named Docker network that both join.

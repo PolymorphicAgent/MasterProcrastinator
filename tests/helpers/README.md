@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1350 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1380 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1250,7 +1250,8 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.9.0 it is ten tests per preset per project (300 runs, 45 scenes, 1350 PNGs): `feedback` (the Send feedback form filled in, the details ticked, two errors dispatched as events, the preview open) in the dialog
+  Since v1.9.1 it is 46 scenes and 1380 PNGs, ten tests per preset per project (300 runs): `feedback-failed` stands after `feedback` (a refused send, over a `page.route` that answers a 201 without an `id`: the line and the four buttons, no details).
+  In v1.9.0 it was ten tests per preset per project (300 runs, 45 scenes, 1350 PNGs): `feedback` (the Send feedback form filled in, the details ticked, two errors dispatched as events, the preview open) in the dialog
   scenes before `task-view`, whose init script stays last, and `feedback-toast` (a failed check-off's error message with **Report this**, held by a hover) last of the list scenes.
   v1.8.2, ten tests per preset per project (43 scenes, 1290 PNGs): a group of reminder scenes, `notify-locked` (Settings › Notifications, never
   unlocked), `notify-on` (unlocked, the panel at its top), `notify-paused` (paused, two devices, the panel scrolled to its end) and `notify-ask` (About's question before
@@ -1334,6 +1335,22 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
 `validate()` and its limits, ported from Folio's feedback service as read at a75e784, with `VECTORS` (name, input, expected).
 `tests/unit/folio-validate.test.js` runs the vectors and `net-feedback.test.js` runs every report it builds through `validate()`,
 so the report stays in the shape the service takes; v1.9.1's route runs the same vectors. **No test reads `../Folio`.**
+
+**From v1.9.1** `validate()`, `LIMITS` and `CONFIG` are `server/lib/report.mjs`' (the route runs them before it forwards),
+and the helper re-exports them. `VECTORS` are the rows of **`report-vectors.json`** (`{ name, input, expected }`, `expected`
+the whole answer), **the same bytes as `tests/server/report-vectors.json` in Folio's repository**: each repository runs them
+over its own `validate()`. They hold the good report, both drops, each error, and every limit at its value and one over
+(23 rows, counted in `tests/server/feedback-proxy.test.js` here and in Folio's server test). A change goes into both files,
+written as `JSON.stringify(rows, null, 2)` and a final line break; `cmp` them.
+
+## The stand-in Folio (`fake-folio.js`, v1.9.1)
+
+`startFakeFolio({ key })` starts a server on 127.0.0.1, port 0, that answers `POST /api/feedback/mp` as Folio's route does
+(with this repository's `validate()`); pass `folio.url` as `FEEDBACK_URL` and call `folio.stop` after the test.
+`folio.requests` holds every request (`method`, `path`, `rawHeaders`, `headers`, `body` as text), `folio.received()`
+resolves with the next one, `folio.reports` holds what it kept, and `folio.behaviour` makes it answer otherwise (a set
+status, no `id`, a redirect, a long body, a drip, silence, a cut connection, a held answer): the file's header lists them.
+Used by `tests/server/feedback-proxy.test.js`, `deploy-feedback.test.js` and `tests/e2e/app/feedback-send.spec.js`.
 
 ## Fixtures (`tests/fixtures/`)
 
