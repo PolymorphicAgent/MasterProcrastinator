@@ -308,7 +308,6 @@ export function createFeedback(doc, options = {}) {
       steps.value = '';
       email.value = '';
       tick.checked = false;
-      draft = null;
       note.hidden = true;
       showPreview(false);
       setKind('problem');
