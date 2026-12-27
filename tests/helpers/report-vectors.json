@@ -1,0 +1,477 @@
+[
+  {
+    "name": "a report is checked and kept to the fields Folio sends",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "report": {
+        "kind": "problem",
+        "text": "It broke.",
+        "steps": "Click.",
+        "email": "a@b.test",
+        "details": {
+          "build": "stage 8 part 3b",
+          "browser": "Chrome 141",
+          "errors": [
+            {
+              "at": "09:00:00",
+              "kind": "uncaught",
+              "msg": "E",
+              "frames": [
+                "at f (a.html:1:2)"
+              ],
+              "n": 2
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the hidden field filled in is dropped",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "http://spam",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "drop": "honeypot"
+    }
+  },
+  {
+    "name": "sent too soon after the form opened is dropped",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 1,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "drop": "too-fast"
+    }
+  },
+  {
+    "name": "sent with no time is dropped",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "drop": "too-fast"
+    }
+  },
+  {
+    "name": "an unknown kind",
+    "input": {
+      "v": 1,
+      "kind": "rant",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "error": "kind"
+    }
+  },
+  {
+    "name": "a blank text",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": "  ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "error": "text"
+    }
+  },
+  {
+    "name": "a text over its limit",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "error": "text-too-long"
+    }
+  },
+  {
+    "name": "steps over their limit",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "error": "steps-too-long"
+    }
+  },
+  {
+    "name": "a bad email address",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "nope",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "error": "email"
+    }
+  },
+  {
+    "name": "errors that are no list",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "errors": "x"
+      }
+    },
+    "expected": {
+      "error": "details"
+    }
+  },
+  {
+    "name": "a browser over its limit",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "browser": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    "expected": {
+      "error": "details"
+    }
+  },
+  {
+    "name": "null is no report",
+    "input": null,
+    "expected": {
+      "error": "not-a-report"
+    }
+  },
+  {
+    "name": "a list is no report",
+    "input": [
+      1
+    ],
+    "expected": {
+      "error": "not-a-report"
+    }
+  },
+  {
+    "name": "an idea keeps no steps",
+    "input": {
+      "v": 1,
+      "kind": "idea",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      }
+    },
+    "expected": {
+      "report": {
+        "kind": "idea",
+        "text": "It broke.",
+        "steps": "",
+        "email": "a@b.test",
+        "details": {
+          "build": "stage 8 part 3b",
+          "browser": "Chrome 141",
+          "errors": [
+            {
+              "at": "09:00:00",
+              "kind": "uncaught",
+              "msg": "E",
+              "frames": [
+                "at f (a.html:1:2)"
+              ],
+              "n": 2
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no details is fine",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": null
+    },
+    "expected": {
+      "report": {
+        "kind": "problem",
+        "text": "It broke.",
+        "steps": "Click.",
+        "email": "a@b.test",
+        "details": null
+      }
+    }
+  },
+  {
+    "name": "app in a body is dropped",
+    "input": {
+      "v": 1,
+      "kind": "problem",
+      "text": " It broke. ",
+      "steps": "Click.",
+      "email": "a@b.test",
+      "website": "",
+      "elapsed": 5,
+      "details": {
+        "build": "stage 8 part 3b",
+        "browser": "Chrome 141",
+        "extra": "gone",
+        "errors": [
+          {
+            "at": "09:00:00",
+            "kind": "uncaught",
+            "msg": "E",
+            "frames": [
+              "at f (a.html:1:2)"
+            ],
+            "n": 2
+          }
+        ]
+      },
+      "app": "mp"
+    },
+    "expected": {
+      "report": {
+        "kind": "problem",
+        "text": "It broke.",
+        "steps": "Click.",
+        "email": "a@b.test",
+        "details": {
+          "build": "stage 8 part 3b",
+          "browser": "Chrome 141",
+          "errors": [
+            {
+              "at": "09:00:00",
+              "kind": "uncaught",
+              "msg": "E",
+              "frames": [
+                "at f (a.html:1:2)"
+              ],
+              "n": 2
+            }
+          ]
+        }
+      }
+    }
+  }
+]
