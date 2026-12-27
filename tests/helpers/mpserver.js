@@ -104,7 +104,8 @@ export function startServer({ dev = false, root, args = [], env, port = 0, scrip
         },
         stop: () =>
           new Promise((done) => {
-            if (child.exitCode !== null) return done();
+            // An ended child has an exitCode or, ended by a signal (Windows: always), a signalCode.
+            if (child.exitCode !== null || child.signalCode !== null) return done();
             child.once('exit', () => done());
             child.kill();
           }),
