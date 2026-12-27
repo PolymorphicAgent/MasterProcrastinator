@@ -14,6 +14,16 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 | CP-3a | `main` at 5cb5ae8 (site files as the Windows fixes' merge 2c0db52; stamp 1.7.3, build b7d67495b8c76dbd), on the homelab with `deploy/README.md`; no tag | 2026-12-25 | 2026-12-25 | `fix/v1.7.3-windows-live-test`, `fix/v1.7.3-windows` (before the message) | Rollback: the tag `v1.3` (08806ed), §2.9 and `deploy/README.md`'s Rollback; then refresh once any page that didn't start. The owner: "I ran through that checklist, and I found no issues! Signing off on this checkpoint." The told points of v1.4.0 to v1.7.3 and v1.7.3's two provisional points (the press queues files for 24 h; the rows show count, size and date, no names) stand as built. Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` clean-up on Windows; U24-1 (Tab after a look goes to the close button). |
 | CP-3b | `main` at f72f2e4 (site files as v1.8.3's merge 5fb0883; stamp 1.8.3, build 2e02d6440bc9be5e), on the homelab with `deploy/README.md`, "Reminders (v1.8)"; no tag | 2026-12-27 | 2026-12-27 | `fix/v1.8.3-windows-stop` (before the message) | Rollback: CP-3a's 5cb5ae8, §2.9 and `deploy/README.md`'s Rollback (`reminders.json` stays on the disk). The owner: "checkpoint passed!" No choice was changed, so the eleven choices of the message keep their defaults (`docs/decisions.md`). The v1.9.1 gate answered in the same message: Folio's refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository (cloned beside this one). |
 
+## Before CP-4
+
+- 2026-12-27: the owner ran Folio's four suites on the Windows machine on `feat/mp-feedback` at cb485ef: unit 1355
+  passed, server 106, deploy 117, browser 2455 (Chromium, PDF.js mode 3), 0 failed in each; the owner: "passed with no
+  changes, so you may move on". The parent merged the branch into Folio's `main` (`--no-ff`, no Folio release or page
+  build, as the branch changes nothing of `src/`), and Folio's server and deploy suites passed again on the merge. This
+  settles v1.9.1's provisional point (d) except the push, which is the owner's. The parent's record of it on `main`
+  (d72afc8, `state.md` and roadmap §8's CP-4 step) was committed straight to `main`, which §2.8 doesn't allow; this entry
+  is the record §2.8 asks for.
+
 ## Before CP-3b (signed off 2026-12-27, row above)
 
 ### The CP-3b candidate (roadmap §8)
