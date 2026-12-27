@@ -11,8 +11,8 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-26 15:10, UTC** (v1.8.3's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
-28 logical CPUs, about 62 GB RAM).
+**As of 2026-12-27 (v1.9.0's Finalize), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
+28 logical CPUs, about 62 GB RAM.
 
 ## Now
 
@@ -125,11 +125,18 @@ this file at the next Finalize.
   (B40). No storage key, data shape or migration. Stamp 1.8.3. Review: seven minors, all fixed in Finalize. Told and
   provisional points: `docs/decisions.md` and `docs/progress/v1.8.3.md`; what only Docker, Cloudflare, ntfy and a phone
   show is its Untestable list, for CP-3b.
-- **Next step: v1.9.0 (Feedback dialog), then v1.9.1 (Unify with Folio's feedback service, ★).** CP-3b is signed off
-  (2026-12-27, `docs/progress/checkpoints.md`): `main` at f72f2e4 is live at todo.polimorph.dev (stamp 1.8.3, build
-  2e02d6440bc9be5e); no tag. Its choices kept their defaults. The v1.9.1 gate is answered (`docs/decisions.md`): Folio's
-  refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository.
-  Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
+- **CP-3b is signed off** (2026-12-27, `docs/progress/checkpoints.md`): `main` at f72f2e4 is live at todo.polimorph.dev
+  (stamp 1.8.3, build 2e02d6440bc9be5e); no tag. Its choices kept their defaults. Deferred from v1.8.3: the intermittent
+  `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
+- **v1.9.0 (Feedback dialog) is done (merge pending):** "Send feedback" (footer, ⋯, About, and **Report this** on error
+  messages) makes a plain-text report that can be copied or downloaded; **nothing is sent or stored**. Uncaught errors are
+  noted in memory, a message kept only in a known form. No storage key, data shape, migration or request. Stamp 1.9.0.
+  Review: one major (the refusal line out of view on a phone) and eight minors or nits, all fixed in Finalize. Told and
+  provisional points (CP-4's): `docs/decisions.md` and `docs/progress/v1.9.0.md`.
+- **Next step: v1.9.1 (Unify with Folio's feedback service, ★).** Its gate is answered (`docs/decisions.md`): Folio's
+  refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository. Folio's
+  compose file puts the review panel on 8384 and the public feedback API on 8383: **check which in v1.9.1** before the
+  proxy is written.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
