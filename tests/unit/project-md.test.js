@@ -378,7 +378,7 @@ describe('fetchAbout and fetchNotes', () => {
 
   test('fetchNotes takes only a minor of NOTES_MINORS: anything else is a TypeError at once, and nothing is asked', () => {
     globalThis.fetch = async (url) => { calls.push(url); return answer(200, 'x'); };
-    for (const bad of ['1.2', '9.9', '', '../1.3', '1.3 ', 1.3, null, undefined, '2.0']) {
+    for (const bad of ['1.2', '9.9', '', '../1.3', '1.3 ', 1.3, null, undefined, '2.1']) { // Changes on purpose in v2.0.0: '2.0' has notes, '2.1' is the unknown minor
       assert.throws(() => fetchNotes(bad), { name: 'TypeError', message: /fetchNotes: minor/ });
     }
     assert.deepEqual(calls, []);
