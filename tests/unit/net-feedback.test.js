@@ -11,6 +11,7 @@ import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { patchItem } from '../../src/core/schema.js';
 import { LIMITS, createErrorLog, detailsOf, emailOk, reportName, reportOf, shownText, textOf, watchErrors } from '../../src/net/feedback.js';
+import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../../src/ui/sort.js';
 import { validate } from '../helpers/folio-validate.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
@@ -734,9 +735,13 @@ describe('the email, the file name and an app message for the form', () => {
   });
 
   test("the app's own two sentences with quotes stay", () => {
-    const own = ['“Show created date” couldn\'t be saved.', '“Search button” couldn\'t be saved.'];
-    for (const text of own) assert.equal(shownText(text, own), text);
-    assert.equal(shownText('“Show created date” couldn\'t be saved. “Mum”', own), '“…”', 'another text is not one of them');
+    const own = [CREATED_NOT_SAVED, SEARCH_NOT_SAVED];
+    for (const text of own) {
+      assert.match(text, /“.*”/, 'it quotes a switch');
+      assert.equal(shownText(text, own), text);
+      assert.notEqual(shownText(text), text, 'without `own` it loses the name');
+    }
+    assert.equal(shownText(`${CREATED_NOT_SAVED} “Mum”`, own), 'Couldn\'t save “…”', 'another text is not one of them');
   });
 });
 
