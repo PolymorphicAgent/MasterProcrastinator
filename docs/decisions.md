@@ -8,6 +8,8 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
   (below). The roadmap is `docs/roadmap.md`. Once it passes Opus review, implementation follows it, version by version.
 - **2026-12-05: the roadmap passed Opus review** (in round 9, confirmed in rounds 10 and 11; revision 12 is final) and
   merged to `main` (1dfe18a). Implementation started with v1.1.0. The owner's answers to the hand-off are below.
+- **2026-12-27: every version from v1.1.0 to v1.9.1 is merged into `main`.** v2.0.0, the final review and test, is built on the release
+  candidate `v2.0.0-rc`, which goes to the owner as CP-4; after the sign-off it merges to `main` and gets the tag `v2.0`.
 
 ## Approved design (round 2)
 
