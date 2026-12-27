@@ -501,6 +501,20 @@ describe('Send (v1.9.1)', () => {
     }
   });
 
+  test('a failed send is not a taking: closed as it was sent, with nothing copied or changed, it is the draft', async (t) => {
+    const clock = clocked(t);
+    const w = world({ sendResult: async () => ({ sent: false, why: 'undelivered', wait: 0 }) });
+    let f = open(w);
+    f.type(f.text, 'broke');
+    f.type(f.steps, 'press it');
+    await clock.pass(5000);
+    f.press('Send');
+    await settle();
+    await f.close();
+    f = open(w);
+    assert.deepEqual([f.text.value, f.steps.value, f.note.hidden], ['broke', 'press it', false]);
+  });
+
   test('a text changed while it was under way: the form stays with it, the toast comes, and it is the draft', async (t) => {
     const clock = clocked(t);
     for (const change of [(w, f) => f.type(f.text, 'broke and more'), (w) => w.feedback.open({ shown: 'That item is gone.' })]) {
