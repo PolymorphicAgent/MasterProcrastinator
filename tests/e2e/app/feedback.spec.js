@@ -1,6 +1,6 @@
 // Send feedback (v1.9.0; roadmap section 7 v1.9.0 and the brief's Tests, "FB"): the form's entry points, what the report holds, Copy, Download, the draft, the
 // secrets an error message must not carry, and that nothing is sent. The report's rules are in tests/unit/net-feedback.test.js, the form's in
-// tests/unit/ui-feedback.test.js. FB8 ("Report this") comes with the toasts.
+// tests/unit/ui-feedback.test.js, the hook's in tests/unit/ui-components.test.js (FB8 is "Report this", from an error message).
 //
 // Only FB1 is `@smoke`: Firefox and WebKit stop at its toast (Playwright's permissions to read the clipboard are Chromium's). Chromium gets
 // `clipboard-read` and `clipboard-write` in the tests that read it back; FB10 gets none.
@@ -13,6 +13,8 @@
 //   FB5   the details not ticked into the report; a noted error left out; the details kept when unticked; the preview's row squeezed
 //   FB6   a request made while the form is used; a write to storage
 //   FB7   the message kept as it came; the frames kept as they came
+//   FB8   no hook set by main.js; no `back`; a theme's name kept, or the app's own sentences cut; a button while the form is open; the message behind the
+//         draft; an Undo toast given the button
 //   FB9   no draft; the draft stored
 //   FB10  a success toast after a refused copy
 //   FB11  the footer's button wired only at `ready`
@@ -22,7 +24,12 @@ import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
-import { downloadOf, noWebGL, scrollToTop, seedApp, seedList, seedSeen, stampOf, storeIdle, waitBooted, watchBlobTypes, blobTypes } from './support.js';
+import { fakes, setFake } from '../classic/inline-support.js';
+import { WORDS } from '../../../src/ui/list-model.js';
+import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../../../src/ui/sort.js';
+import {
+  blobTypes, cardOfApp, downloadOf, noWebGL, openEdit, scrollToTop, seedApp, seedList, seedSeen, stampOf, storeIdle, waitBooted, watchBlobTypes,
+} from './support.js';
 
 const BROKEN = 'FB11: this build does not start';
 const FB7_PATH = '/__fb7.js';
@@ -327,6 +334,144 @@ export function raise(names, v) {
   // what is kept of them is there: the page did note these errors
   for (const kept of ['JSON that could not be read', 'not a valid URL', "Failed to execute 'querySelector' on 'Document'", 'message left out', 'A value that is not an error was thrown']) {
     expect(all, kept).toContain(kept);
+  }
+});
+
+const errorToast = (page) => page.locator('.toast.toast-error');
+const reportThis = (page) => page.locator('.toast').getByRole('button', { name: 'Report this', exact: true });
+const prefill = (shown) => `The app showed: “${shown}”\n\nWhat I was doing: `;
+const plainItem = (id, title) => ({
+  id, title, due: '', description: '', color: '', iconId: null, attachments: [], completed: false, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, completedAt: null,
+});
+/** A toast raised by the app's own module (the page's instance, so main.js's hook answers it). */
+const raiseToast = (page, text, kind = 'error') => page.evaluate(async ([t, k]) => {
+  const { showToast } = await import('/src/ui/toasts.js');
+  showToast(document, { text: t, kind: k });
+}, [text, kind]);
+/** Stop the page's clock, so a toast's 6 seconds can't run out under a slow run. */
+const holdClock = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+
+async function openList(page, config) {
+  await page.clock.install();
+  await seedList(page, [plainItem('t_a', 'Alpha'), plainItem('t_b', 'Bravo')]);
+  await fakes(page, config);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+}
+const boxOf = (page, title) => cardOfApp(page, title).first().getByRole('checkbox', { name: WORDS.markComplete(title), exact: true });
+
+test('FB8. Report this on a refused action: the form starts with the message, and the focus goes back to the card\'s control, by mouse and by keyboard', async ({ page }) => {
+  await openList(page, { lsFail: ['hw.tasks'] });
+  const dialog = dialogOf(page);
+  const box = boxOf(page, 'Bravo');
+
+  await box.click();
+  await expect(errorToast(page).locator('.toast-text')).toHaveText(WORDS.full);
+  await holdClock(page);
+  await reportThis(page).click();
+  await expect(textBox(dialog)).toHaveValue(prefill(WORDS.full));
+  await expect(textBox(dialog)).toBeFocused();
+  expect(await textBox(dialog).evaluate((el) => el.selectionStart === el.value.length), 'the caret is at the end').toBe(true);
+  await expect(dialog.getByRole('button', { name: 'Problem', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(detailsBox(dialog)).not.toBeChecked();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(box, 'the toast\'s button is gone: the control that had the focus when the message came').toBeFocused();
+
+  // by keyboard: Tab to the button, Enter, Esc
+  await page.clock.resume();
+  await press(await reopenDraft(page), 'Start over');
+  await page.keyboard.press('Escape');
+  await box.focus();
+  await page.keyboard.press('Space');
+  await expect(errorToast(page).locator('.toast-text')).toHaveText(WORDS.full);
+  await holdClock(page);
+  await expect(box).toBeFocused();
+  const button = reportThis(page);
+  for (let i = 0; i < 60 && !await button.evaluate((el) => el === document.activeElement); i += 1) await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(textBox(dialog)).toHaveValue(prefill(WORDS.full));
+  await expect(textBox(dialog)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(box).toBeFocused();
+});
+
+/** The footer's button, the form it opens. */
+async function reopenDraft(page) {
+  await footerButton(page).click();
+  const dialog = dialogOf(page);
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test('FB8b. Report this over an open task dialog: the form opens on top, and the dialog below keeps its text', async ({ page }) => {
+  await openList(page, { lsFail: ['hw.tasks'] });
+  const task = await openEdit(page, 'Alpha');
+  const title = task.getByRole('textbox', { name: 'Title', exact: true });
+  const save = task.getByRole('button', { name: 'Save', exact: true });
+  await title.fill('Alpha edited');
+  await save.click();
+  await expect(task.locator('.toast-text')).toHaveText(WORDS.full);
+  await holdClock(page);
+  await reportThis(page).click();
+  const dialog = dialogOf(page);
+  await expect(textBox(dialog)).toHaveValue(prefill(WORDS.full));
+  await expect(textBox(dialog)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(task).toBeVisible();
+  await expect(title).toHaveValue('Alpha edited');
+  await expect(save).toBeFocused();
+});
+
+test('FB8c. Report this from a message that moved into the open form: in front of what is there; none while the form is open, and none with Undo', async ({ page }) => {
+  await openList(page, {});
+  // a toast with Undo keeps its own button and gets no other
+  await boxOf(page, 'Alpha').click();
+  await expect(page.locator('.toast-text')).toHaveText(WORDS.completed('Alpha'));
+  await expect(page.locator('.toast').getByRole('button')).toHaveText(['Undo']);
+
+  await setFake(page, { lsFail: ['hw.tasks'] });
+  await boxOf(page, 'Bravo').click();
+  await expect(errorToast(page).locator('.toast-text')).toHaveText(WORDS.full);
+  await holdClock(page);
+  // by keyboard: on a short page the message lies over the footer's button
+  await footerButton(page).press('Enter');
+  const dialog = dialogOf(page);
+  await expect(textBox(dialog)).toBeFocused();
+  await expect(dialog.locator('.toast-text'), 'the message moved into the form').toHaveText(WORDS.full);
+  await textBox(dialog).fill('my own words');
+  await dialog.getByRole('button', { name: 'Report this', exact: true }).click();
+  await expect(textBox(dialog)).toHaveValue(`${prefill(WORDS.full)}\n\nmy own words`);
+  await expect(textBox(dialog)).toBeFocused();
+  await expect(page.locator('dialog.mp-feedback')).toHaveCount(1);
+
+  // a message that comes while the form is open has no button
+  await raiseToast(page, 'Another message.');
+  await expect(dialog.locator('.toast-text')).toHaveText('Another message.');
+  await expect(page.locator('.toast').getByRole('button')).toHaveCount(0);
+});
+
+test('FB8d. a theme\'s name is taken out of the message; the two sentences that name the app\'s own switches stay', async ({ page }) => {
+  await openList(page, {});
+  await holdClock(page);
+  const dialog = dialogOf(page);
+  for (const [shown, wanted] of [
+    ['Couldn\'t remove “Quetzalcoatl ”Sunset” here”.', 'Couldn\'t remove “…”.'],
+    [CREATED_NOT_SAVED, CREATED_NOT_SAVED],
+    [SEARCH_NOT_SAVED, SEARCH_NOT_SAVED],
+  ]) {
+    await raiseToast(page, shown);
+    await expect(errorToast(page).locator('.toast-text')).toHaveText(shown);
+    await reportThis(page).click();
+    await expect(textBox(dialog)).toHaveValue(prefill(wanted));
+    await textBox(dialog).fill(''); // an empty form leaves no draft for the next message
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
   }
 });
 
