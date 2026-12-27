@@ -92,7 +92,7 @@ test('CV1. Calendar is still Calendar after a reload, List still List @smoke', a
   if (!blobs) {
     // the store is read-only (first-load): the switch works on this page only, and says so
     untestable(testInfo, NO_BLOB);
-    await expect(toastOf(page)).toHaveText(VIEW_NOT_SAVED);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(VIEW_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
     await press(page, 'list');
     await expectView(page, 'list');
     return;

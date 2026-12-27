@@ -70,7 +70,7 @@ test('TS1. off by default; the General switch shows the button (one write), the 
   if (!blobs) {
     // reduced: the store is read-only here (first-load), so the change stays on this page and the toast says it was not saved
     untestable(testInfo, NO_BLOB);
-    await expect(toastOf(page)).toHaveText(SEARCH_NOT_SAVED);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(SEARCH_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
     await page.keyboard.press('Escape');
     await expect(search).toBeVisible();
     expect(await settingsWriteLog(page)).toEqual([]);

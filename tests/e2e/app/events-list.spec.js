@@ -180,7 +180,7 @@ test('EL2. Dismiss by keyboard moves the event to Past with a toast and an Undo 
     await expect(dismissOf(page, 'Team sync')).toHaveAttribute('aria-disabled', 'true');
     await expect(dismissOf(page, 'Team sync')).toHaveAttribute('title', WORDS.readOnly['first-load']);
     await dismissOf(page, 'Team sync').click({ force: true });
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     expect(await rawList(page)).toBe(seededRaw);
     return;
   }

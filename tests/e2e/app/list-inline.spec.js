@@ -153,6 +153,8 @@ test('LI1. inline cards say their files are not in storage and block every contr
     await box.click({ force: true });
     await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.inline); // Changes on purpose in v1.9.0: Report this
     await expect(box).not.toBeChecked();
+    // Changes on purpose in v1.9.0: with Report this the message is taller on a phone and stays 6 s, so it lies over the menu's swatches: it is let go first
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
     const menu = await openCardMenu(page, title);
     await expect(itemMenu(menu, 'Duplicate')).toHaveAttribute('aria-disabled', 'true');
     await expect(itemMenu(menu, 'Duplicate')).toHaveAttribute('title', WORDS.inline);

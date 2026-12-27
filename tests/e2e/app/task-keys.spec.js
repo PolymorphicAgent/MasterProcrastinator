@@ -81,7 +81,7 @@ test('K1. n opens New with an empty title (the key is swallowed); a second n typ
   await page.keyboard.press('n');
   if (!blobs) {
     untestable(testInfo, "Playwright's WebKit cannot store a Blob in IndexedDB: the store is read-only (first-load), so n shows the store's reason and opens no dialog");
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(taskDialog(page)).toHaveCount(0);
     return;
   }

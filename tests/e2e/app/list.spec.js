@@ -253,7 +253,7 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
     const box = chkOf(page, 'Shares the icon only');
     await expect(box).toHaveAttribute('aria-disabled', 'true');
     await box.click({ force: true });
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(box).not.toBeChecked();
     await box.focus();
     await page.keyboard.press('Space');

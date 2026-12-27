@@ -90,7 +90,7 @@ test('CD1. a chip dragged from Dec 23 to Dec 25, the toast, Undo by its button @
     untestable(testInfo, NO_BLOB);
     const stored = await raw(page);
     await dragChip(page, chipOf(from, 'Alpha'), to, { hold: true });
-    await expect(toasts(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(ghost(page)).toHaveCount(0);
     await page.mouse.up();
     await expect(chipOf(from, 'Alpha')).toBeVisible();
