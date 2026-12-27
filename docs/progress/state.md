@@ -119,23 +119,23 @@ this file at the next Finalize.
   from the back/forward cache trusting unchanged keys), closed in Finalize. Told and provisional points:
   `docs/decisions.md` and `docs/progress/v1.8.2.md`; what only a real ntfy, a phone and the deploy show is its Untestable
   list, for CP-3b.
-- **v1.8.3 (Release 1.8, 🚩 CP-3b) is done; its merge is pending** (branch `v1.8.3-release`): the compose file passes the
+- **v1.8.3 (Release 1.8, 🚩 CP-3b) is merged (5fb0883; the Windows test-helper fix f72f2e4) and live, CP-3b signed off 2026-12-27:** the compose file passes the
   nine reminder settings from `deploy/.env` (without them reminders stay off), `deploy/README.md` has "Reminders (v1.8)",
   `check-container` judges `reminders.json`, the notes of 1.4 to 1.8 are complete, and classic's About links can be read
   (B40). No storage key, data shape or migration. Stamp 1.8.3. Review: seven minors, all fixed in Finalize. Told and
   provisional points: `docs/decisions.md` and `docs/progress/v1.8.3.md`; what only Docker, Cloudflare, ntfy and a phone
   show is its Untestable list, for CP-3b.
-- **Next step: checkpoint CP-3b (the owner's; roadmap §8), after v1.8.3's merge.** Before the parent's message: one
-  `npm test` on the Windows side (§2.4 step 5) and the candidate block in `docs/progress/checkpoints.md`. From the message
-  on, only CP-3b's fixes merge to `main` (D22). **v1.9.0 may be built meanwhile.** CP-3a is signed off (2026-12-25): `main`
-  at 5cb5ae8 is live at todo.polimorph.dev (stamp 1.7.3, build b7d67495b8c76dbd); no tag. It is CP-3b's rollback target.
+- **Next step: v1.9.0 (Feedback dialog), then v1.9.1 (Unify with Folio's feedback service, ★).** CP-3b is signed off
+  (2026-12-27, `docs/progress/checkpoints.md`): `main` at f72f2e4 is live at todo.polimorph.dev (stamp 1.8.3, build
+  2e02d6440bc9be5e); no tag. Its choices kept their defaults. The v1.9.1 gate is answered (`docs/decisions.md`): Folio's
+  refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository.
   Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
-`v1.8.3-release`: finalized, waiting for its merge.
+None.
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
