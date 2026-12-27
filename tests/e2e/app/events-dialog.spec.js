@@ -84,7 +84,7 @@ test('ED1. ＋ Event opens New event with Event pressed and today\'s date; Save 
   if (!blobs) {
     untestable(testInfo, NO_BLOB);
     await newEventButton(page).click();
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(taskDialog(page)).toHaveCount(0);
     return;
   }

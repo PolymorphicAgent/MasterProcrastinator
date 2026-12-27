@@ -97,7 +97,7 @@ test('DD1. ＋ New task: a date, a time, 1 day and a custom 30 minutes are store
   if (!blobs) {
     untestable(testInfo, NO_BLOB);
     await newButton(page).click();
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(taskDialog(page)).toHaveCount(0);
     return;
   }
