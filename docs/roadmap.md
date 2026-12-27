@@ -3292,8 +3292,9 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     `check:stamp` and `test:sw-prod` (the matrix is skipped there) and merges into the rc after review.
   - CP-4 fixes work the same way (§2.8), as `v2.0.0-fix-cp4-<slug>`.
   - **Closing.** After the last CP-4 fix merges, the rc gets a Finalize: `npm test`, `npm run check:stamp`,
-    `npm run test:sw-prod` and `npm run test:matrix` (with no CP-4 fix, `check:stamp` and `npm run test:unit` only). If any CP-4 fix shipped, the owner deploys that rc commit and re-checks only the CP-4 items
-    those fixes touched (the parent lists them, each with its fix branch); nothing agents tested is asked again. The
+    `npm run test:sw-prod` and `npm run test:matrix` (with no CP-4 fix, `check:stamp` and `npm run test:unit` only).
+    If any CP-4 fix shipped, the owner deploys that rc commit and re-checks only the CP-4 items those fixes touched (the
+    parent lists them, each with its fix branch); nothing agents tested is asked again. The
     sign-off goes into the checkpoint log in a docs-only commit, which doesn't restart Finalize (§2.4). Only then does
     the rc merge to `main` with `--no-ff`, and the tag `v2.0` goes on that merge commit.
 - **The review workflow**, by dimension:
