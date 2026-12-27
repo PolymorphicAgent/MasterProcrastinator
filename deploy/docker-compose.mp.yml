@@ -46,6 +46,10 @@ services:
       KEY_DAILY_BUDGET: ${KEY_DAILY_BUDGET:-}
       DEVICE_DAILY_BUDGET: ${DEVICE_DAILY_BUDGET:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Feedback (v1.9.1): off while FEEDBACK_PROXY_KEY is unset. The key is the same text as in Folio's .env. Unset,
+      # FEEDBACK_URL is Folio's container on the network below. `docker inspect` shows the key too.
+      FEEDBACK_PROXY_KEY: ${FEEDBACK_PROXY_KEY:-}
+      FEEDBACK_URL: ${FEEDBACK_URL:-}
     # The app files are root-owned and read-only; /tmp is the only scratch space; no capability is kept, and no process
     # can gain a privilege.
     read_only: true
@@ -70,8 +74,15 @@ services:
     # The port is published on the host's loopback only: cloudflared runs on the host network (`network_mode: host`), so it
     # cannot resolve container names and reaches the server at http://127.0.0.1:8385. Never 0.0.0.0 or ::, which would open
     # the server to the LAN and the internet: it has no write timeout (v1.1.5), so only the tunnel's clients may reach it.
+    # From v1.9.1 Folio's container reaches this server too, over mp-feedback (below), so no other service may join that
+    # network.
     ports:
       - "127.0.0.1:8385:8080"
+    # The default network (the published port, and ntfy) and mp-feedback, which this file makes and Folio joins to take
+    # the feedback reports.
+    networks:
+      - default
+      - feedback
     # v1.1.5's shutdown has an 8 s deadline; the container gets 10 s to finish it.
     stop_grace_period: 10s
     # Exec form: no shell. Healthy means /api/health answers {"ok":true,...} on the container's own port.
@@ -86,3 +97,10 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+# The network between this server and Folio's feedback service. internal: it has no gateway, so nothing outside reaches it
+# and it reaches nothing outside. Never make it by hand: `up` here does.
+networks:
+  feedback:
+    name: mp-feedback
+    internal: true

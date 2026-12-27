@@ -17,7 +17,8 @@
 //   2. Split the query at the first literal "?" and decode the path into clean segments (400 if it can't be decoded,
 //      404 for the segment refusals of paths.mjs).
 //   3. --dev only: /__dev/fault (fault.mjs; POST with X-MP-Dev: 1, so it runs before the method check).
-//   4. The optional module (/api/reminders...), any method, only while its state is 'on' (else 404).
+//   4. The optional module (/api/reminders...) and the feedback route (exactly /api/feedback, v1.9.1), any method, each only
+//      while its state is 'on' (else 404).
 //   5. The method check: anything but GET and HEAD is 405 with Allow.
 //   6. /api/health.
 //   6b. --dev only, while the `v1-missing` fault is on (v1.3.9): a request under /v1/ is answered as a missing file (404), so
@@ -120,12 +121,14 @@ export function encodeHeaderValue(value) {
  *   reminders: the optional module as mounted (modules.mjs): { state, handler, close }, { state: 'misconfigured' } when it
  *     failed to load, or null/undefined for none. Its routes (/api/reminders...) reach handler(req, res) only while its state
  *     is 'on'; /api/health reports the state. Closing it is the caller's business (lifecycle.mjs).
+ *   feedback: the feedback route as mounted (feedback-proxy.mjs): { state, handler }, or null for none. POST /api/feedback
+ *     reaches handler(req, res) only while its state is 'on'.
  *   live: in dev only, the live stamped files (live.mjs's createLive), or null to serve the disk's.
  *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
  * With `dev` the result also holds `faults`, the in-memory state of /__dev/fault (fault.mjs), for in-process tests.
  * Throws if `dev` is set and `host` isn't a loopback address, or if `cspMode` is not one of the valid values.
  */
-export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined, reminders = null, live = null }) {
+export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined, reminders = null, feedback = null, live = null }) {
   const cspParsed = parseCspMode(cspModeOption);
   if (!cspParsed.ok) throw new Error(cspParsed.usage);
   const cspMode = cspParsed.mode;
@@ -291,7 +294,12 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     // reached only while its state is 'on', read now; in any other state its routes are 404 for every method.
     if (segments[0] === 'api' && segments[1] === 'reminders') {
       if (readState(reminders) !== 'on' || typeof reminders.handler !== 'function') return notFound(res, req);
-      return callModule(req, res, reminders.handler);
+      return callModule(req, res, reminders.handler, 'reminders');
+    }
+    // The feedback route: exactly this path (another spelling is no route), for every method while it is on.
+    if (segments.length === 2 && !trailingSlash && segments[0] === 'api' && segments[1] === 'feedback') {
+      if (readState(feedback) !== 'on' || typeof feedback.handler !== 'function') return notFound(res, req);
+      return callModule(req, res, feedback.handler, 'feedback');
     }
 
     // 5. Only GET and HEAD.
@@ -433,17 +441,17 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   }
 
   /**
-   * Hand a request to the optional module. The base headers are set on `res` first (the security headers, no-store and, in
+   * Hand a request to the optional module or the feedback route; `name` is what its log line calls it. The base headers are set on `res` first (the security headers, no-store and, in
    * dev, X-MP-Root), so the module's own writeHead merges with them and may override Cache-Control. The handler may return a
    * promise. If it throws before it sent headers the answer is 500, after that the connection is destroyed; either way one
    * line, unless the client was the one that left.
    */
-  async function callModule(req, res, handler) {
+  async function callModule(req, res, handler, name) {
     for (const [name, value] of Object.entries({ ...baseHeaders(), 'Cache-Control': CACHE_API })) res.setHeader(name, value);
     try {
       await handler(req, res);
     } catch (err) {
-      if (!isClientGone(err, res)) console.error(`mp-server: reminders handler failed (${errorLabel(err, 'Error')})`);
+      if (!isClientGone(err, res)) console.error(`mp-server: ${name} handler failed (${errorLabel(err, 'Error')})`);
       if (res.headersSent) return res.destroy();
       // Whatever the module set before it failed must not leak into the 500 (its Content-Length, its cookies, a reason phrase).
       for (const name of res.getHeaderNames()) res.removeHeader(name);
