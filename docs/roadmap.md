@@ -3242,7 +3242,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - Tests: unit tests for the builder and scrubber, with Folio's `validate()` test vectors; e2e that each entry point
     and "Report this" open the dialog, and that using it makes no request.
 - [ ] **v1.9.1 — Unify with Folio's feedback service** ★ (A2)
-  - **Status (2026-12-27 17:55 UTC):** planned (Folio 1 and 2, MP Parts 1 to 4 and Integrate; 14 lens findings applied); building on `v1.9.1-folio` and Folio's `feat/mp-feedback`.
+  - **Status (2026-12-27 20:10 UTC):** built on `v1.9.1-folio` and Folio's `feat/mp-feedback` (both real servers together: 67 of 67 checks; full run 5056 passed, 3 WebKit load failures that pass alone; matrix 1380 PNGs; Folio server 104, deploy 117); in review.
   - **Gate:** the questions go out in the CP-3b message: is Folio's refactor done, where does its feedback service live
     now, and may agents branch the Folio repo? So the answer is in hand when v1.9.1 starts.
   - **If Folio is ready**, the MP server proxies `POST /api/feedback` to Folio's service over a named Docker network that both join.
