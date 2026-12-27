@@ -180,7 +180,7 @@ test('EL2. Dismiss by keyboard moves the event to Past with a toast and an Undo 
     await expect(dismissOf(page, 'Team sync')).toHaveAttribute('aria-disabled', 'true');
     await expect(dismissOf(page, 'Team sync')).toHaveAttribute('title', WORDS.readOnly['first-load']);
     await dismissOf(page, 'Team sync').click({ force: true });
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     expect(await rawList(page)).toBe(seededRaw);
     return;
   }
@@ -328,7 +328,7 @@ test('EL5. the type filter: Events and Tasks in the bar, one write of mp.setting
   const seeded = await rawList(page);
   const writes = (await taskWrites(page)).length;
   await dragCard(page, 'Team sync', 'Dinner with Sam');
-  await expect(toastOf(page)).toHaveText(WORDS.dragFilter);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.dragFilter); // Changes on purpose in v1.9.0: Report this
   expect(await rawList(page)).toBe(seeded);
   expect((await taskWrites(page)).length).toBe(writes);
 
@@ -445,7 +445,7 @@ test('EL9. an event that holds inline data: Dismiss is disabled with the card\'s
   await expect(dismiss).toHaveAttribute('title', WORDS.inline);
   await expect(dismiss).toHaveAccessibleDescription(WORDS.inline);
   await dismiss.click({ force: true });
-  await expect(toastOf(page)).toHaveText(WORDS.inline);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.inline); // Changes on purpose in v1.9.0: Report this
   await expect(card.locator('.evtag')).toHaveText('Event');
   expect(await rawList(page), 'nothing written').toBe(seeded);
   // the plain event beside it dismisses
@@ -485,7 +485,7 @@ test('EL11. a newer schema: Dismiss is disabled with the store\'s reason and a c
   await expect(dismiss).toHaveAttribute('title', WORDS.readOnly['schema-newer']);
   await expect(dismiss).toHaveAccessibleDescription(WORDS.readOnly['schema-newer']);
   await dismiss.click({ force: true });
-  await expect(toastOf(page)).toHaveText(WORDS.readOnly['schema-newer']);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['schema-newer']); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   expect(await rawList(page)).toBe(seeded);
   expect(await taskWrites(page)).toEqual([]);

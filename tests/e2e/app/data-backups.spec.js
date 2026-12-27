@@ -248,7 +248,7 @@ test('B3. Export of a backup downloads a file that imports as an export; a backu
   expect(rawFile.rawExport).toBe(1);
   expect(rawFile.keys).toEqual({ 'hw.tasks': brokenRaw });
   await rowOf(dialog, 'Before 1.3.5').getByRole('button', { name: aria('Restore', 'Before 1.3.5', broken.createdAt), exact: true }).click();
-  await expect(toastOf(page)).toHaveText("This backup's tasks can't be read. Export it to keep its raw data.");
+  await expect(toastOf(page).locator('.toast-text')).toHaveText("This backup's tasks can't be read. Export it to keep its raw data."); // Changes on purpose in v1.9.0: Report this
   await expect(dialogOf(page, 'mp-restore')).toHaveCount(0);
   expect(await idsOfKind(page, 'prerestore')).toEqual([]);
 });

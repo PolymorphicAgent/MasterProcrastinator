@@ -170,7 +170,7 @@ function fakeElement() {
 
 const SHELL_IDS = [
   'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
-  'active-count', 'more-button', 'toasts', 'select-button', 'search-button', 'app', 'view-list', 'view-calendar',
+  'active-count', 'more-button', 'toasts', 'select-button', 'search-button', 'app', 'view-list', 'view-calendar', 'feedback-button', // v1.9.0
 ];
 
 function fakeDoc(ids = SHELL_IDS) {
@@ -648,6 +648,24 @@ describe('createShell', () => {
 
   test('onToggleTheme must be a function', () => {
     assert.throws(() => createShell(fakeDoc(), {}), (e) => e instanceof TypeError && /onToggleTheme/.test(e.message));
+  });
+
+  test('v1.9.0: the footer\'s Send feedback calls onFeedback from the start, with no argument, and does nothing without it', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12).getTime() });
+    try {
+      const doc = fakeDoc();
+      const calls = [];
+      createShell(doc, { onToggleTheme: () => {}, onFeedback: (...args) => calls.push(args.length) });
+      const button = doc.els.get('feedback-button');
+      button.fire('click', { detail: 1 });
+      assert.deepEqual(calls, [0], 'before ready');
+      const other = fakeDoc();
+      createShell(other, { onToggleTheme: () => {} });
+      assert.equal(other.els.get('feedback-button').listenerCount('click'), 0);
+      assert.throws(() => createShell(fakeDoc(), { onToggleTheme: () => {}, onFeedback: 'x' }), (e) => e instanceof TypeError && /onFeedback/.test(e.message));
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 

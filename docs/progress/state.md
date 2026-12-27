@@ -11,8 +11,8 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-26 15:10, UTC** (v1.8.3's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
-28 logical CPUs, about 62 GB RAM).
+**As of 2026-12-27 (v1.9.0's Finalize), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
+28 logical CPUs, about 62 GB RAM.
 
 ## Now
 
@@ -125,11 +125,18 @@ this file at the next Finalize.
   (B40). No storage key, data shape or migration. Stamp 1.8.3. Review: seven minors, all fixed in Finalize. Told and
   provisional points: `docs/decisions.md` and `docs/progress/v1.8.3.md`; what only Docker, Cloudflare, ntfy and a phone
   show is its Untestable list, for CP-3b.
-- **Next step: v1.9.0 (Feedback dialog), then v1.9.1 (Unify with Folio's feedback service, ★).** CP-3b is signed off
-  (2026-12-27, `docs/progress/checkpoints.md`): `main` at f72f2e4 is live at todo.polimorph.dev (stamp 1.8.3, build
-  2e02d6440bc9be5e); no tag. Its choices kept their defaults. The v1.9.1 gate is answered (`docs/decisions.md`): Folio's
-  refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository.
-  Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
+- **CP-3b is signed off** (2026-12-27, `docs/progress/checkpoints.md`): `main` at f72f2e4 is live at todo.polimorph.dev
+  (stamp 1.8.3, build 2e02d6440bc9be5e); no tag. Its choices kept their defaults. Deferred from v1.8.3: the intermittent
+  `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
+- **v1.9.0 (Feedback dialog) is done (merge pending):** "Send feedback" (footer, ⋯, About, and **Report this** on error
+  messages) makes a plain-text report that can be copied or downloaded; **nothing is sent or stored**. Uncaught errors are
+  noted in memory, a message kept only in a known form. No storage key, data shape, migration or request. Stamp 1.9.0.
+  Review: one major (the refusal line out of view on a phone) and eight minors or nits, all fixed in Finalize. Told and
+  provisional points (CP-4's): `docs/decisions.md` and `docs/progress/v1.9.0.md`.
+- **Next step: v1.9.1 (Unify with Folio's feedback service, ★).** Its gate is answered (`docs/decisions.md`): Folio's
+  refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository. Folio's
+  compose file puts the review panel on 8384 and the public feedback API on 8383: **check which in v1.9.1** before the
+  proxy is written.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
@@ -249,6 +256,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.8.1's integrate | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.1 891e21b (server with Finalize's two: 836) | 6960 | 834 | 4922 passed, 380 skipped, 3 load failures (`[tablet] data-notices` N9, `[tablet] move-swap` MS8, `[webkit] events-list` EL1; each a 60 s timeout, each 3 of 3 alone; another project's suite on the machine, load up to 115); timing pass 87 passed, 2 skipped (run alone); no matrix (server only) | e2e first pass 23 min, timing pass 12 min |
 | New machine, v1.8.2's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.2 3bff8d9 | 7256 | 836 | 4988 passed, 453 skipped, 1 load failure (`[webkit] events-list` EL1); timing, run alone, 88 passed, 2 skipped | first pass 21.1 min, timing 18.6 min (another project's tests on the machine); matrix 1290 PNGs in 4.8 min at 7 workers |
 | New machine, v1.8.3's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.3 7d8b015 | 7295 | 848 | 4994 passed, 453 skipped, 1 load failure (`[webkit] events-list` EL1, 3 of 3 alone; 5448 listed); timing pass 88 passed, 2 skipped (run alone); `tests/e2e/sw/` 59 passed, 2 skipped; no matrix | first pass 24.7 min, timing 12.3 min (other work on the machine, load up to about 90) |
+| New machine, v1.9.0's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.9.0 b816d89 | 7418 | 849 | 5043 passed, 457 skipped, 1 load failure (`[webkit] events-list` EL1, 3 of 3 alone; 5501 listed); timing pass 88 passed, 2 skipped (run alone); `tests/e2e/sw/` 59 passed, 2 skipped; the matrix 300 passed, 1350 PNGs | first pass 21.0 min, timing 11.7 min (other work on the machine) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -382,6 +390,7 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
 - **v1.8.2 (integrate and Finalize), at 10 workers:** `[webkit] events-list` EL1 again (60 s test timeout; 3 of 3 alone at 12 s); no test changed. Another
   project's suite ran on the machine during Finalize (load averages up to about 200).
 - **v1.8.3 (integrate and Finalize), at 10 workers:** `[webkit] events-list` EL1 again in both (60 s test timeout with the load near 50 and near 90; 3 of 3 alone at 12 to 17 s); no test changed.
+- **v1.9.0 (build, integrate and Finalize), at 8 and 10 workers:** `[webkit] events-list` EL1 again (Integrate and Finalize; 60 s test timeout; 3 of 3 alone at 12 s), `data-notices` N9 (Parts 2 and 3; 3 of 3 alone) and, once in a run of the changed specs, `task-keys` K7 (received "typ"; 3 of 3 alone); no test changed.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

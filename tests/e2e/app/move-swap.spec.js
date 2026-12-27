@@ -377,7 +377,7 @@ for (const mode of MODES) {
           expect(await btn.evaluate((el) => getComputedStyle(el).opacity), `${title}: ${label} is dimmed`).toBe('0.5');
           await card.hover();
           await btn.click({ force: true });
-          await expect(toastOf(page)).toHaveText(mode.reason);
+          await expect(toastOf(page).locator('.toast-text')).toHaveText(mode.reason); // Changes on purpose in v1.9.0: Report this
           await expect(toastOf(page)).toHaveClass(/toast-error/);
         }
       }
@@ -490,7 +490,7 @@ test('MS8. a read-only store: every move control is disabled with the read-only 
     if (wide(page)) {
       await cardOfApp(page, title).first().hover();
       await topButtonOf(page, title).click({ force: true });
-      await expect(toastOf(page)).toHaveText(reason);
+      await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
     }
     const menu = await openCardMenu(page, title);
     for (const name of ['Move to top', 'Move to bottom', 'Swap with…']) {
@@ -503,7 +503,7 @@ test('MS8. a read-only store: every move control is disabled with the read-only 
   // the line: drawn, its click toasts the reason and opens no dialog
   await expect(insertButtonOf(page, 'Item with unknown fields')).toHaveCount(1);
   await insertOf(page, 'Item with unknown fields');
-  await expect(toastOf(page)).toHaveText(reason);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await taskWrites(page)).toEqual([]);
   expect(await rawList(page)).toBe(seeded);

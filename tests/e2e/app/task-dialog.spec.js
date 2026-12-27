@@ -102,7 +102,7 @@ test('D1. ＋ New: the title has the focus; Save puts the task first with its st
   if (!blobs) {
     untestable(testInfo, "Playwright's WebKit cannot store a Blob in IndexedDB: the store is read-only (first-load), so ＋ New shows the store's reason and nothing can be saved");
     await newButton(page).click();
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(taskDialog(page)).toHaveCount(0);
     return;
   }
@@ -555,7 +555,7 @@ test('D8. a file put that fails keeps the draft and the list, cleans the record 
   await pickFiles(page, TASK_WORDS.addFiles, textFile('big.txt'));
   await expect(dialog.locator('.task-file.new')).toHaveCount(1);
   await f.save.click();
-  await expect(toastOf(page)).toHaveText(WORDS.fileFull);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.fileFull); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   await expect(dialog, 'the draft is kept: the dialog stays open').toBeVisible();
   await expect(f.title).toHaveValue('Alpha edited');
@@ -589,7 +589,7 @@ test('D8b. a hw.tasks write that fails deletes the records of the attempt at onc
   await pickFiles(page, TASK_WORDS.addFiles, textFile('one.txt'));
   await setFake(page, { lsFail: ['hw.tasks'] });
   await f.save.click();
-  await expect(toastOf(page)).toHaveText(WORDS.full);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.full); // Changes on purpose in v1.9.0: Report this
   await expect(dialog).toBeVisible();
   await expect(f.title).toHaveValue('Alpha edited');
   await storeIdle(page);
@@ -647,7 +647,7 @@ test('D9. view mode: a newer schema opens the read-only dialog with its reason a
   await openFixture(page, 'v1-classic-shared-files', { local: { 'hw.schema': '3' } });
   const seeded = await rawList(page);
   await newButton(page).click();
-  await expect(toastOf(page)).toHaveText(WORDS.readOnly['schema-newer']);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['schema-newer']); // Changes on purpose in v1.9.0: Report this
   await expect(taskDialog(page)).toHaveCount(0);
 
   const dialog = await openEdit(page, 'Shares icon and attachment');
@@ -662,7 +662,8 @@ test('D9. view mode: a newer schema opens the read-only dialog with its reason a
   await expect(dialog.getByText(TASK_WORDS.markdown), 'no Markdown hint for text that cannot be typed').toHaveCount(0);
   await expect(f.color).toBeDisabled();
   // Changes on purpose in v1.4.0: the Task and Event buttons are in the dialog, both disabled with the view's reason
-  const buttons = await dialog.getByRole('button').allTextContents();
+  // Changes on purpose in v1.9.0: Report this, the button of the error message that moved into the dialog, is the toast's, not the dialog's
+  const buttons = await dialog.locator(':scope > :not(.toast-host)').getByRole('button').allTextContents();
   expect(buttons.sort(), 'Close (the action and the ✕), the disabled segment and nothing that changes anything').toEqual(['Close', '✕', 'Task', 'Event'].sort());
   await expect(f.task).toBeDisabled();
   await expect(f.event).toBeDisabled();

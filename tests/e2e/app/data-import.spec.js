@@ -106,7 +106,7 @@ async function pick(page, file) {
 async function pickRefused(page, panel, file, sentence) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'Import a file…', exact: true }).click()]);
   await chooser.setFiles(file);
-  await expect(toastOf(page)).toHaveText(sentence);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(sentence); // Changes on purpose in v1.9.0: Report this
   await expect(importDialog(page)).toHaveCount(0);
 }
 

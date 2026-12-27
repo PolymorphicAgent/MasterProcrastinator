@@ -629,13 +629,13 @@ test('RL9. a store that refuses settings writes opens the week and says each sen
         for (const node of record.addedNodes) {
           if (node.nodeType !== 1) continue;
           const found = node.matches('.toast') ? [node] : [...node.querySelectorAll('.toast')];
-          for (const toast of found) window.__toasts.push(toast.textContent);
+          for (const toast of found) window.__toasts.push(toast.querySelector('.toast-text').textContent); // Changes on purpose in v1.9.0: Report this
         }
       }
     }).observe(document.body, { childList: true, subtree: true });
   });
   await openDayOfRail(page, '2026-12-25');
-  await expect(toastOf(page)).toHaveText(VIEW_NOT_SAVED);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(VIEW_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   const said = () => page.evaluate(() => [...window.__toasts].sort());
   expect(await said()).toEqual([MODE_NOT_SAVED, VIEW_NOT_SAVED].sort());

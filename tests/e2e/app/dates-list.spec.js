@@ -484,7 +484,7 @@ test('DL8. a read-only store that stores showCreated: true: the lines show at lo
   // unchecking: this page only; the toast says so
   await createdMenuItem(page).click();
   await expect(createdLines(page)).toHaveCount(0);
-  await expect(toastOf(page)).toHaveText(CREATED_NOT_SAVED);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(CREATED_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   await moreButton(page).click();
   await expect(createdMenuItem(page), 'the item shows the page\'s value').toHaveAttribute('aria-checked', 'false');
@@ -504,7 +504,7 @@ test('DL8. a read-only store that stores showCreated: true: the lines show at lo
   await sw.click();
   await expect(sw).not.toBeChecked();
   await expect(createdLines(page)).toHaveCount(0);
-  await expect(toastOf(page)).toHaveText(CREATED_NOT_SAVED);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(CREATED_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await storeIdle(page);

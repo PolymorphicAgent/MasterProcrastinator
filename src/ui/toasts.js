@@ -3,6 +3,8 @@
 //   const t = showToast(document, { text, action: { label: 'Undo', run, undo: true }, kind: 'info' | 'error', timeoutMs });
 //   t.element, t.close(), t.closed (a promise: 'timeout', 'action', 'replaced' or 'closed')
 //   createToastTimer({ ms, onEnd })  the pausable timer a toast uses: { pause(), resume(), stop(), remaining() }
+//   setErrorAction(fn)   (v1.9.0) a toast of kind `error` without an action of its own asks `fn(text, opener)` for one (null: none); `opener` is the
+//                        element with the focus when the toast came. main.js sets it once, for Report this; with no hook (null) nothing changes
 //
 // The text and the label are put in the page with `textContent`. A toast is shown in the `.toast-host` of the top dialog when one is open
 // (the rest of the page is inert under a modal; dialogs.js moves a toast in at open and out at close), else in the page's `#toasts`. Both are
@@ -108,27 +110,39 @@ export function isTextEntry(el) {
 /** The toast shown now (any host), or null. */
 let current = null;
 
+/** See `setErrorAction`. */
+let errorAction = null;
+
+/** Set, or with null take away, the hook that offers an action on an error toast without one. */
+export function setErrorAction(fn) {
+  if (fn !== null && typeof fn !== 'function') throw new TypeError('setErrorAction: fn must be a function or null');
+  errorAction = fn;
+}
+
 /** Show a toast; see the header. Returns a frozen { element, close(), closed }. */
 export function showToast(doc, options = {}) {
   checkDoc(doc);
   if (options === null || typeof options !== 'object') throw new TypeError('showToast: options must be an object');
-  const { text, action = null, kind = 'info' } = options;
+  const { text, action: own = null, kind = 'info' } = options;
   if (typeof text !== 'string') throw new TypeError('showToast: text must be a string');
-  if (action !== null) {
-    if (typeof action !== 'object') throw new TypeError('showToast: action must be null or an object');
-    if (typeof action.label !== 'string') throw new TypeError('showToast: action.label must be a string');
-    if (typeof action.run !== 'function') throw new TypeError('showToast: action.run must be a function');
-    if (action.undo !== undefined && typeof action.undo !== 'boolean') throw new TypeError('showToast: action.undo must be a boolean');
+  if (own !== null) {
+    if (typeof own !== 'object') throw new TypeError('showToast: action must be null or an object');
+    if (typeof own.label !== 'string') throw new TypeError('showToast: action.label must be a string');
+    if (typeof own.run !== 'function') throw new TypeError('showToast: action.run must be a function');
+    if (own.undo !== undefined && typeof own.undo !== 'boolean') throw new TypeError('showToast: action.undo must be a boolean');
   }
   if (!KINDS.includes(kind)) throw new TypeError('showToast: kind must be info or error');
-  const timeoutMs = options.timeoutMs === undefined ? (action === null ? TOAST_MS : ACTION_TOAST_MS) : options.timeoutMs;
-  if (!validMs(timeoutMs)) throw new TypeError('showToast: timeoutMs must be Infinity or a number above 0 and at most MAX_TIMER_MS');
+  if (options.timeoutMs !== undefined && !validMs(options.timeoutMs)) throw new TypeError('showToast: timeoutMs must be Infinity or a number above 0 and at most MAX_TIMER_MS');
 
   // From here on the DOM is used.
   const dialog = topDialog();
   const host = dialog !== null ? dialog.querySelector('.toast-host') : doc.getElementById('toasts');
   if (host === null) throw new TypeError('showToast: the page has no toast host');
   if (current !== null) current.end('replaced');
+  // Read after the replaced toast gave the focus back: where the user was when this one came.
+  const opener = doc.activeElement;
+  const action = own === null && kind === 'error' && errorAction !== null ? errorAction(text, opener) ?? null : own;
+  const timeoutMs = options.timeoutMs ?? (action === null ? TOAST_MS : ACTION_TOAST_MS);
 
   const element = doc.createElement('div');
   element.className = kind === 'error' ? 'toast toast-error' : 'toast';
@@ -147,7 +161,6 @@ export function showToast(doc, options = {}) {
     element.append(button);
   }
 
-  const opener = doc.activeElement;
   let done = false;
   let acted = false;
   let hover = false;

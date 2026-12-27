@@ -90,7 +90,7 @@ test('CD1. a chip dragged from Dec 23 to Dec 25, the toast, Undo by its button @
     untestable(testInfo, NO_BLOB);
     const stored = await raw(page);
     await dragChip(page, chipOf(from, 'Alpha'), to, { hold: true });
-    await expect(toasts(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(ghost(page)).toHaveCount(0);
     await page.mouse.up();
     await expect(chipOf(from, 'Alpha')).toBeVisible();
@@ -310,7 +310,7 @@ test('CD5. an inline, an id-less and two shared-id items do not start, a full st
   const refused = async (title, date, text) => {
     await clearToasts(page);
     await dragChip(page, chipOf(cellOf(page, date), title), cellOf(page, '2026-12-30'), { hold: true });
-    await expect(toasts(page), title).toHaveText(text);
+    await expect(toasts(page).locator('.toast-text'), title).toHaveText(text); // Changes on purpose in v1.9.0: Report this
     await expect(toasts(page), title).toHaveClass(/toast-error/);
     await expect(ghost(page), `${title}: it never leaves its day`).toHaveCount(0);
     await page.mouse.up();
@@ -332,7 +332,7 @@ test('CD5. an inline, an id-less and two shared-id items do not start, a full st
   await dragChip(page, chipOf(cellOf(page, '2026-12-25'), 'Plain'), cellOf(page, '2026-12-30'), { hold: true });
   await expect(ghost(page)).toHaveCount(1);
   await page.mouse.up();
-  await expect(toasts(page)).toHaveText(WORDS.full);
+  await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.full); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   await expect(chipOf(cellOf(page, '2026-12-25'), 'Plain')).toBeVisible();
   await expect(chipOf(cellOf(page, '2026-12-30'), 'Plain')).toHaveCount(0);

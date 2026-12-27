@@ -1,7 +1,8 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, reminders, tab, focus });   the handle of `openDialog`
+//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, reminders, onFeedback, tab, focus });
+//   the handle of `openDialog`
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
 // the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles (with the delete of a custom
@@ -29,6 +30,9 @@
 // v1.7.0 (item 8): `build` (the page's build) and `updates` ({ state, onChange, reload, store }, required in real mode, null in preview mode) go to About's
 // build line, update line and Reload; both are checked here, after `local`, so a late TypeError of `buildAbout` is never an unhandled rejection. Settings holds
 // nothing that a close would keep, so a Reload from it loses nothing.
+//
+// v1.9.0 (item 4): `onFeedback` (required in real mode) goes to About's Send feedback button, checked after `reminders`. The form opens over Settings, and closing
+// it returns there.
 //
 // v1.8.2 (item 4): `reminders` is the page's reminders engine (src/net/reminders.js), required in real mode, ignored in preview mode (which shows one line). It
 // goes to the Notifications tab (notifications.js), checked after `updates`; the tab asks the server only while it is the selected one, and its listener ends
@@ -362,6 +366,8 @@ export function openSettings(doc, options) {
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   const reminders = mode === 'real' ? options.reminders : null;
   if (mode === 'real' && !(isReminders(reminders) && isAboutReminders(reminders))) throw fail('reminders must be the reminders engine in real mode');
+  const { onFeedback } = options;
+  if (mode === 'real' && typeof onFeedback !== 'function') throw fail('onFeedback must be a function in real mode');
   if (open !== null && open.element.isConnected) {
     if (openTabs !== null) goTo(doc, openTabs, tab, focus);
     return open;
@@ -382,7 +388,7 @@ export function openSettings(doc, options) {
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode, build, updates, local, reminders, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
+    buildAbout(doc, { version, mode, build, updates, local, reminders, onFeedback, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
   }
 
   let notifications = null;

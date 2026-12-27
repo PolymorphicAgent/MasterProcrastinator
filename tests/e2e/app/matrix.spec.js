@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes): every preset in forty-three scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, forty-three PNGs per preset per project: 1290), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`): every preset in forty-five scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, forty-five PNGs per preset per project: 1350), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -19,11 +19,11 @@
 // keyboard, so its × shows at every width, and asserts the ×, the three color groups in view and both theme keys unchanged. `theme-effects` (the plain seed) is Appearance scrolled to Effects, with the sample card
 // and the buttons, the themes key still absent. The editor is longer than the panel, so these two take a window 1500 px high and let the panel grow (`seedThemeScene`, `letPanelGrow`): they are not what a user sees
 // on one screen. What changes by design in v1.6.0 and is for Finalize's look review: `settings-appearance` (the theme editor under the tiles, in place of the note) and `settings-particles` (the editor above it).
-// The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), v1.5.2's `move-date` (the same card, ⋯ › Move to date…, the date
+// The second (`... in the list scenes`) has six (the sixth, `feedback-toast`, is v1.9.0's, below): v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), v1.5.2's `move-date` (the same card, ⋯ › Move to date…, the date
 // emptied and Move pressed: the error under the field), `search` (`v2-classic-edited`, the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and
 // `drag-cards` (`v1-classic-shared-files` with `hw.sort` absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up). v1.3.5's
 // `drag-cells` on the harness page left in v1.5.2, for the calendar's `cal-drag` (the harness page stays for the engine's own specs).
-// The third (`... in the dialog scenes`, v1.3.7; v1.4.4 adds `task-tiles`) has four, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
+// The third (`... in the dialog scenes`, v1.3.7; v1.4.4 adds `task-tiles`; v1.9.0 `feedback`, below, before `task-view`) has five, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
 // and attachment" with one removal staged: the struck row and its `removed on Save`), `task-tiles` (v1.4.4: ＋ New on `v1-classic-shared-files` with saved colors and icons and both defaults: the default color's tile and the default
 // icon's tile pressed, **Use theme color** shown, the third icon's record missing, so its tile shows the placeholder, and the first icon tile focused by the keyboard, so its × shows) and, last because its failing puts are an init
 // script of the page, `task-view` (`v1-classic-legacy-inline` under `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
@@ -94,6 +94,13 @@
 // Turn reminders off) and `notify-ask` (About's "Always open classic" pressed while reminders run: the question). Each waits for the load's send, the drawn status and the
 // device rows before it scrolls. What changes by design in v1.8.2 and is for Finalize's look review: every task and event dialog (Remind me's hint), `about`, `settings-about`
 // (the Privacy section and the Reminders section) and `whatsnew`.
+//
+// **Send feedback** (v1.9.0) has two scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer: a problem with steps and an email, the details ticked and the preview open, two errors
+// dispatched as events with fixed stacks on the page's own address, so the log hears them, no page error is raised and their time is the fixed clock's; the form is
+// taller than a screen, so the window is the theme scenes' 1500 px and the preview is scrolled to its end), and `feedback-toast`, last of the list scenes (a failed
+// check-off's error message with **Report this** over the list, held by a hover as `bulk-skip` is: `holdsToast`). What changes by design in v1.9.0 and is for Finalize's look review: every shot that shows the
+// footer (Send feedback stands first in its hints), `settings-about` and `about` (the Send feedback button and ABOUT's paragraph), `whatsnew`, `event-filter` (the ⋯ menu has seven items) and every shot with an
+// error message (`bulk-skip` is a plain message; an error one has Report this).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -414,7 +421,33 @@ const LIST_SCENES = [
       await page.mouse.up();
     },
   },
+  {
+    // v1.9.0: an error message with Report this over the list (a check-off whose write fails), held by a hover: its 6 s run in real time
+    name: 'feedback-toast',
+    holdsToast: true,
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } });
+      await fakes(page, { lsFail: ['hw.tasks'] });
+    },
+    reach: async (page) => {
+      await page.locator('#list .active-cards .card').first().getByRole('checkbox').click();
+      await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.full);
+      await bulkToast(page).hover();
+      await expect(bulkToast(page).getByRole('button', { name: 'Report this', exact: true })).toBeVisible();
+    },
+  },
 ];
+
+/**
+ * Two uncaught errors as events (no page error is raised), with stacks of the page's own address: the log notes them at the fixed clock's time. Returns nothing.
+ */
+const dispatchErrors = (page) => page.evaluate(() => {
+  for (const [message, path] of [['item.nope is not a function', 'src/ui/list.js:12:34'], ["Cannot read properties of undefined (reading 'due')", 'src/ui/calendar/month.js:210:7']]) {
+    const error = new TypeError(message);
+    error.stack = `TypeError: ${message}\n    at draw (${location.origin}/${path})\n    at render (${location.origin}/src/main.js:40:3)`;
+    window.dispatchEvent(new ErrorEvent('error', { error, message: `Uncaught TypeError: ${message}`, filename: `${location.origin}/${path.split(':')[0]}` }));
+  }
+});
 
 /** The dialog's own pictures are in: every `<img>` of the open task dialog is `complete` and none has changed for five frames in a row. */
 function dialogPicturesSettled(page) {
@@ -517,6 +550,29 @@ const DIALOG_SCENES = [
       for (const [what, shown] of [['the pressed color', colorTile(dialog, '#84cc16')], ['Use theme color', useThemeColorButton(dialog)], ['the focused tile', focused], ['the missing icon', missing]]) {
         await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
       }
+    },
+  },
+  {
+    // v1.9.0: the Send feedback form, filled in, with the technical details and the preview. The form is taller than a screen, so it takes the theme scenes'
+    // tall window (the whole form in one shot), and the preview is scrolled to its end, where the details and the errors are
+    name: 'feedback',
+    seedIt: (page, id) => seedThemeScene(page, { [ACTIVE]: id }),
+    finish: projectWindow,
+    reach: async (page) => {
+      await dispatchErrors(page);
+      await page.locator('#feedback-button').click();
+      const dialog = dialogNamed(page, 'Send feedback');
+      await dialog.getByRole('textbox', { name: 'What happened?', exact: true }).fill('The list jumps when I open a card.');
+      await dialog.getByRole('textbox', { name: 'Steps to make it happen (optional)', exact: true }).fill('1. Open the list\n2. Press Edit on the second card');
+      await dialog.getByRole('textbox', { name: 'Your email (optional, only to reply)', exact: true }).fill('me@example.test');
+      await dialog.getByRole('checkbox', { name: 'Include technical details', exact: true }).check();
+      const preview = dialog.getByRole('region', { name: 'The report', exact: true });
+      await expect(preview).toContainText('Recent uncaught errors:\n1. 10:00:00 TypeError: item.nope is not a function');
+      await expect(preview).toContainText('\n2. 10:00:00 TypeError: Cannot read properties of undefined');
+      await preview.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      for (const [what, shown] of [['the kind', dialog.getByRole('group', { name: 'Kind', exact: true })], ['the preview', preview],
+        ['Copy report', dialog.getByRole('button', { name: 'Copy report', exact: true })]]) await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
+      await page.mouse.move(2, 2); // no tile or button is hovered
     },
   },
   // last: its failing file puts are an init script of the page, so they would reach a later scene's seed
@@ -719,7 +775,7 @@ const EVENT_SCENES = [
       await page.getByRole('button', { name: 'More options', exact: true }).click();
       const menu = page.getByRole('menu');
       await expect(menu).toBeVisible();
-      await expect(menu.getByRole('menuitem')).toHaveCount(6); // v1.4.3: Select items joins the five
+      await expect(menu.getByRole('menuitem')).toHaveCount(7); // v1.4.3: Select items joins the five; v1.9.0: Send feedback
       await expect(menu.getByRole('menuitem', { name: /^Filter…/ })).toHaveText('Filter…by type');
     },
   },

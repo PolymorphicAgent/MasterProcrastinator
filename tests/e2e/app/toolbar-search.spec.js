@@ -70,7 +70,7 @@ test('TS1. off by default; the General switch shows the button (one write), the 
   if (!blobs) {
     // reduced: the store is read-only here (first-load), so the change stays on this page and the toast says it was not saved
     untestable(testInfo, NO_BLOB);
-    await expect(toastOf(page)).toHaveText(SEARCH_NOT_SAVED);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(SEARCH_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
     await page.keyboard.press('Escape');
     await expect(search).toBeVisible();
     expect(await settingsWriteLog(page)).toEqual([]);
@@ -169,7 +169,7 @@ test('TS3. a read-only store shows the stored value; a change stays on this page
   const sw = searchSwitch(dialog);
   await expect(sw).toBeChecked();
   await sw.click();
-  await expect(toastOf(page)).toHaveText(SEARCH_NOT_SAVED);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(SEARCH_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   await expect(sw, 'the page shows what the person chose').not.toBeChecked();
   await expect(searchButton(page)).toBeHidden();

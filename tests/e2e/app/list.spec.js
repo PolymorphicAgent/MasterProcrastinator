@@ -253,7 +253,7 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
     const box = chkOf(page, 'Shares the icon only');
     await expect(box).toHaveAttribute('aria-disabled', 'true');
     await box.click({ force: true });
-    await expect(toastOf(page)).toHaveText(WORDS.readOnly['first-load']);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.readOnly['first-load']); // Changes on purpose in v1.9.0: Report this
     await expect(box).not.toBeChecked();
     await box.focus();
     await page.keyboard.press('Space');
@@ -482,8 +482,9 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   // Changes on purpose in v1.3.8: Export all tasks (with its Ctrl+S hint) joins the menu before Settings (four items before)
   await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(1);
   await expect(created).toHaveAttribute('aria-checked', 'false');
-  await expect(menu.getByRole('menuitem')).toHaveCount(6);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Select itemsmulti-select', 'Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
+  // Changes on purpose in v1.9.0: Send feedback is the last item (seven, six before)
+  await expect(menu.getByRole('menuitem')).toHaveCount(7);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Select itemsmulti-select', 'Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings', 'Send feedback']);
   await expect(menu.getByRole('group', { name: 'Where did these go?' })).toBeVisible();
   await expect(item(/^Search tasks…/)).toHaveText('Search tasks…search bar');
   // Changes on purpose in v1.4.0: Filter… says "by type" and focuses the bar's type select (the text is the Search item's)
@@ -514,7 +515,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await expect(more).toBeFocused();
 
   // the keyboard: Enter opens with the first item (Select items) focused, two ArrowDowns reach Search and Enter selects; ArrowUp opens with the last
-  // (Settings), End reaches it from the first
+  // (Send feedback, v1.9.0; Settings before), End reaches it from the first
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(selectItem).toBeFocused();
@@ -546,6 +547,8 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.focus();
   await page.keyboard.press('ArrowUp');
+  await expect(item('Send feedback')).toBeFocused(); // Changes on purpose in v1.9.0: the last item
+  await page.keyboard.press('ArrowUp');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(item(/^Export all tasks/)).toBeFocused(); // v1.3.8: the item before Settings
@@ -554,6 +557,8 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('Home');
   await expect(selectItem).toBeFocused();
   await page.keyboard.press('End');
+  await expect(item('Send feedback')).toBeFocused(); // Changes on purpose in v1.9.0
+  await page.keyboard.press('ArrowUp');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
@@ -772,7 +777,7 @@ test('L10b. a drag is refused under a query and under a sort: a toast and nothin
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
   await expect(cardOfApp(page, 'Alpha').first().locator('.drag-handle')).toHaveAttribute('title', WORDS.dragHandle);
   await dragCard(page, 'Alpha', 'Delta');
-  await expect(toastOf(page)).toHaveText(WORDS.dragSearch);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.dragSearch); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
   expect(await rawList(page)).toBe(seeded);
@@ -782,7 +787,7 @@ test('L10b. a drag is refused under a query and under a sort: a toast and nothin
   await page.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('title');
   await expect.poll(async () => (await storedSettings(page))?.sort ?? null).toBe('title');
   await dragCard(page, 'Alpha', 'Delta');
-  await expect(toastOf(page)).toHaveText(WORDS.dragSort);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.dragSort); // Changes on purpose in v1.9.0: Report this
   expect(await rawList(page)).toBe(seeded);
   expect(await taskWrites(page)).toEqual([]);
   // v1.4.0: a type other than All types refuses a drag as well (a manual sort and no query, so only the type is in the way)
@@ -790,7 +795,7 @@ test('L10b. a drag is refused under a query and under a sort: a toast and nothin
   await page.getByRole('combobox', { name: 'Filter by type', exact: true }).selectOption('tasks');
   await expect.poll(async () => (await storedSettings(page))?.filterType ?? null).toBe('tasks');
   await dragCard(page, 'Alpha', 'Delta');
-  await expect(toastOf(page)).toHaveText(WORDS.dragFilter);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.dragFilter); // Changes on purpose in v1.9.0: Report this
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
   expect(await rawList(page)).toBe(seeded);
   expect(await taskWrites(page)).toEqual([]);
@@ -822,7 +827,7 @@ test('L10d. the sort changed by a second page during the drag: the drop is refus
   expect((await listState(page)).deferred, 'nothing is drawn mid-drag: the redraw is held back').toBe(true);
   await titlesAre(page, 'active', ['Charlie', 'Alpha', 'Bravo']);
   await page.mouse.up();
-  await expect(toastOf(page)).toHaveText(WORDS.dragSort);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.dragSort); // Changes on purpose in v1.9.0: Report this
   expect(await rawList(page), 'the drop wrote nothing').toBe(seeded);
   expect(await taskWrites(page)).toEqual([]);
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']); // the held redraw, once, in the new sort
@@ -840,7 +845,7 @@ test('L10e. a drop the store does not write goes back to its place, with the err
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
   await setFake(page, { lsFail: ['hw.tasks'] });
   await dragCard(page, 'Alpha', 'Delta');
-  await expect(toastOf(page)).toHaveText(WORDS.full);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.full); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']); // not left at the optimistic place
   expect(await rawList(page)).toBe(seeded);
@@ -1016,9 +1021,9 @@ test('L13. a failed write shows the error and the checkbox goes back', async ({ 
   const seeded = await rawList(page);
   const box = chkOf(page, 'Alpha');
   await box.click();
-  await expect(toastOf(page)).toHaveText(WORDS.full);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.full); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
-  await expect(page.locator('.toast').getByRole('button')).toHaveCount(0);
+  await expect(page.locator('.toast').getByRole('button')).toHaveText(['Report this']); // Changes on purpose in v1.9.0: Report this
   await expect(box, 'the browser toggled the box; nothing was stored, so it is put back').not.toBeChecked();
   await titlesAre(page, 'active', ['Alpha', 'Bravo']);
   expect(await rawList(page)).toBe(seeded);
@@ -1043,7 +1048,7 @@ test('L13b. a read-only store blocks every control with its reason and a forced 
   await expect(box).toHaveAccessibleDescription(reason);
   await expect(card.locator('.drag-handle')).toHaveAttribute('title', reason);
   await box.click({ force: true });
-  await expect(toastOf(page)).toHaveText(reason);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
   await expect(box).not.toBeChecked();
   await box.focus();
   await page.keyboard.press('Space');
@@ -1073,15 +1078,15 @@ test('L13b. a read-only store blocks every control with its reason and a forced 
     if (await btn.isVisible()) {
       await card.hover();
       await btn.click({ force: true });
-      await expect(toastOf(page)).toHaveText(reason);
+      await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
     }
   }
   await expect(insertButtonOf(page, title), 'the line is drawn').toHaveCount(1);
   await insertOf(page, title);
-  await expect(toastOf(page)).toHaveText(reason);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
   await expect(page.locator('dialog[open]'), 'the line opens nothing').toHaveCount(0);
   await dragCard(page, title, 'Shares the icon only');
-  await expect(toastOf(page)).toHaveText(reason);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
   await titlesAre(page, 'active', ['Shares icon and attachment', 'Shares icon and attachment (copy)', 'Shares the icon only']);
 
   // Changes on purpose in v1.4.3: select mode works on a read-only store (nothing is written to turn it on or to select), but every button of the bulk bar is
@@ -1096,7 +1101,7 @@ test('L13b. a read-only store blocks every control with its reason and a forced 
     await expect(button).toHaveAttribute('title', reason);
     await expect(button).toHaveAccessibleDescription(reason);
     await button.click({ force: true });
-    await expect(toastOf(page)).toHaveText(reason);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
   }
   await expect(page.locator('dialog[open]'), 'Delete asks nothing on a read-only store').toHaveCount(0);
   await expect(page.getByRole('menu')).toHaveCount(0);
@@ -1179,9 +1184,9 @@ test('L14e. repeated ids and ids that look like keys give distinct cards; a repe
   // a press on the handle of the second 'dup' or of the item without an id is refused with its own sentence (a toast), and nothing is written
   const seeded = await rawList(page);
   await dragCard(page, 'Dup second', 'At three');
-  await expect(toastOf(page)).toHaveText(WORDS.repeatedId);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.repeatedId); // Changes on purpose in v1.9.0: Report this
   await dragCard(page, 'No id', 'Dup first');
-  await expect(toastOf(page)).toHaveText(WORDS.noId);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.noId); // Changes on purpose in v1.9.0: Report this
   await titlesAre(page, 'active', ['Dup first', 'Dup second', 'Hash two', 'No id', 'At three']);
   expect(await rawList(page)).toBe(seeded);
   // the second card of a repeated id acts on the first item with that id (classic's rule), and its toast names that item

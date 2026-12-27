@@ -3,10 +3,13 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): no `revokeObjectURL` at all, the revoke at
 // 0 ms, the revoke moved out of the `finally` (a throwing `click()` leaks the URL), the anchor left in the page (not removed), the name unchecked.
+// v1.9.0's: the report's Blob typed application/json, `saveReport` taking a .json name, `saveFile` or `saveText` taking a .txt name, the report
+// saved without the name checked.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { FILE_NAME_RE, REVOKE_AFTER_MS, saveFile, saveText } from '../../src/ui/download.js';
+import { FILE_NAME_RE, REVOKE_AFTER_MS, saveFile, saveReport, saveText } from '../../src/ui/download.js';
+import { reportName } from '../../src/net/feedback.js';
 
 /** A fake document over a recording URL: `log` lists every step in order. */
 function world({ clickThrows = false } = {}) {
@@ -164,6 +167,54 @@ describe('saveText', () => {
     assert.throws(() => saveText(doc, 5, 'x.json'), /^TypeError: saveText: text must be a string$/);
     assert.throws(() => saveText(doc, '{}', 'x.txt'), /^TypeError: saveText: name must be/);
     assert.throws(() => saveText(null, '{}', 'x.json'), /^TypeError: saveText: doc must be a document$/);
+    assert.deepEqual(log, []);
+  });
+});
+
+describe('saveReport', () => {
+  test('wraps the text in a plain-text Blob and downloads it, with one revoke', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { doc, log, URLfake, body } = world();
+    const name = reportName(new Date(2026, 11, 27));
+    saveReport(doc, 'What happened:\nIt broke ×\n', name);
+    assert.deepEqual(log, ['create', 'append', 'click', 'remove']);
+    assert.equal(body.children.length, 0);
+    const { blob: made } = URLfake.made[0];
+    assert.equal(made.type, 'text/plain;charset=utf-8');
+    assert.equal(await made.text(), 'What happened:\nIt broke ×\n');
+    t.mock.timers.tick(REVOKE_AFTER_MS);
+    assert.deepEqual(URLfake.revoked, ['blob:fake/1']);
+  });
+
+  test('the anchor is named as the report is', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { doc } = world();
+    let seen = null;
+    const original = doc.createElement;
+    doc.createElement = (tag) => {
+      seen = original(tag);
+      return seen;
+    };
+    saveReport(doc, 'x', 'master-procrastinator-feedback-2026-12-27.txt');
+    assert.equal(seen.download, 'master-procrastinator-feedback-2026-12-27.txt');
+    assert.equal(seen.href, 'blob:fake/1');
+    t.mock.timers.tick(REVOKE_AFTER_MS);
+  });
+
+  test('a bad document, text or name is a TypeError before anything is made', () => {
+    const { doc, log } = world();
+    assert.throws(() => saveReport(null, 'x', 'a.txt'), /^TypeError: saveReport: doc must be a document$/);
+    assert.throws(() => saveReport(doc, 5, 'a.txt'), /^TypeError: saveReport: text must be a string$/);
+    for (const name of ['', 'x', 'x.json', 'X.txt', '../x.txt', 'a/b.txt', '-x.txt', 'x.txt ', 'x.txt\n', 'x.txt.exe', 'a b.txt', 42, null, undefined]) {
+      assert.throws(() => saveReport(doc, 'x', name), /^TypeError: saveReport: name must be a lower-case file name ending in \.txt$/, String(name));
+    }
+    assert.deepEqual(log, []);
+  });
+
+  test('saveFile and saveText still take JSON names only', () => {
+    const { doc, log } = world();
+    assert.throws(() => saveFile(doc, blob(), 'report.txt'), /^TypeError: saveFile: name must be a lower-case file name ending in \.json$/);
+    assert.throws(() => saveText(doc, 'x', 'report.txt'), /^TypeError: saveText: name must be a lower-case file name ending in \.json$/);
     assert.deepEqual(log, []);
   });
 });

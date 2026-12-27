@@ -123,6 +123,11 @@
 //             backups.js. core/reminders.js joins the lock callers (it takes its own hold) and PREVIEW_FILES.
 //   reminder  (v1.8.2) `Authorization` and `api/reminders` appear in src/ (comments included) only in src/net/reminders.js, which makes one `fetch` per
 //   requests  route; the word `keepalive` appears nowhere in src/: a request that outlives its page could land after another tab's Pause.
+//   feedback  (v1.9.0) src/net/feedback.js imports nothing and src/ui/dialog-feedback.js only dialogs.js, toasts.js, download.js and net/feedback.js;
+//             neither names `fetch` (but for the report's two fixed sentences in net/feedback.js), `KEYS`, `hw.`, `mp.`, `createObjectURL` or
+//             `new Blob(`; `clipboard` appears in src/ only in dialog-feedback.js, and only as `clipboard.writeText`; that file has no `execCommand`,
+//             `location`, `ownerDocument` or `document.` member, and uses `doc` only for `createElement`, `activeElement`, `defaultView` and
+//             `getElementById('feedback-button')` (so no `querySelector` on the document), and never under another name. Both files join PREVIEW_FILES.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -761,6 +766,8 @@ const PREVIEW_FILES = [
   REMINDERS, REMINDER_NET,
   // v1.8.2: the task dialog's lead box, the Notifications tab and its words
   'src/ui/lead-picker.js', 'src/ui/reminders-model.js', 'src/ui/settings/notifications.js',
+  // v1.9.0: the feedback report and its form (skipped while missing)
+  'src/net/feedback.js', 'src/ui/dialog-feedback.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -769,6 +776,83 @@ function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.m
     if (!fs.existsSync(full)) continue;
     const m = /localStorage|indexedDB|navigator\.locks/.exec(fs.readFileSync(full, 'utf8'));
     if (m) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.9.0: the feedback rules. The report and its form read no stored data, send nothing and reach the clipboard one way.
+
+const FEEDBACK = 'src/net/feedback.js';
+const FEEDBACK_DIALOG = 'src/ui/dialog-feedback.js';
+const FEEDBACK_IMPORTS = ['./dialogs.js', './toasts.js', './download.js', '../net/feedback.js'];
+/** The two sentences of a browser that net/feedback.js keeps, which hold the word `fetch`; written exactly so, and nothing else of the word. */
+const FETCH_SENTENCES = /'Failed to fetch'|'NetworkError when attempting to fetch resource\.'/g;
+const FEEDBACK_BANNED = [
+  ['fetch', /\bfetch\b/], ['KEYS', /\bKEYS\b/], ['hw.', /\bhw\./], ['mp.', /\bmp\./], ['createObjectURL', /\bcreateObjectURL\b/],
+  ['new Blob(', /\bnew\s+(?:[\w$]+\s*\.\s*)*Blob\s*\(/],
+];
+const DIALOG_BANNED = [
+  ['execCommand', /\bexecCommand\b/], ['location', /\blocation\b/], ['ownerDocument', /\bownerDocument\b/],
+  ['document member', /(?<![\w$])document\s*(?:\?\.\s*|\.\s*(?=[A-Za-z_$])|\[)/],
+  ['getRootNode', /\bgetRootNode\b/],
+  ['doc under another name', /\b(?:const|let|var)\s+[^=;]+=\s*doc\s*(?:[;,\n]|$)/],
+];
+const DOC_USES = ['createElement', 'activeElement', 'defaultView'];
+/** The four things the form reads of its window, which it holds only as `win`. */
+const WIN_USES = /^\s*\??\.\s*(?:navigator|innerWidth|innerHeight|devicePixelRatio)(?![\w$])/;
+
+/** The window is a way to the document, so `doc.defaultView` and `win` are allowed only as written, never aliased, destructured or indexed. */
+function windowUses(code) {
+  const out = [];
+  for (const m of code.matchAll(/(?<![\w$])defaultView(?![\w$])/g)) {
+    const before = code.slice(0, m.index);
+    const after = code.slice(m.index + m[0].length);
+    const declared = /(?<![\w$])const\s+win\s*=\s*doc\s*\.\s*$/.test(before) && /^\s*;/.test(after);
+    const copied = /(?<![\w$.])doc\s*\??\.\s*$/.test(before) && /^\s*\??\.\s*navigator\s*\??\.\s*clipboard\s*\??\.\s*writeText\b/.test(after);
+    if (!declared && !copied) out.push('defaultView');
+  }
+  for (const m of code.matchAll(/(?<![\w$])win(?![\w$])/g)) {
+    const before = code.slice(0, m.index);
+    const after = code.slice(m.index + m[0].length);
+    const declared = /(?<![\w$])const\s+$/.test(before) && /^\s*=\s*doc\s*\.\s*defaultView\s*;/.test(after);
+    if (!declared && !WIN_USES.test(after)) out.push('win');
+  }
+  return out;
+}
+
+/** The static import and re-export specifiers, and `import(`, of comment-stripped code. */
+function importsOf(code) {
+  const out = [];
+  for (const m of code.matchAll(/(?:^|[;{}])[ \t]*(?:import|export)\s+[^'"`;]*?\s*from\s*(['"`])([^'"`]*)\1/gm)) out.push(m[2]);
+  for (const m of code.matchAll(/(?:^|[;{}])[ \t]*import\s*(['"`])([^'"`]*)\1/gm)) out.push(m[2]);
+  if (/\bimport\s*\(/.test(code)) out.push('import(');
+  return out;
+}
+
+/** [{ file, rule }] for what the two feedback files may not name or import, and for the clipboard anywhere in src/ (a missing file is skipped). */
+function feedbackUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const code = stripComments(text);
+    for (const m of code.matchAll(/clipboard/gi)) {
+      const allowed = file === FEEDBACK_DIALOG && m[0] === 'clipboard' && /^\s*\??\.\s*writeText\b/.test(code.slice(m.index + m[0].length));
+      if (!allowed) found.push({ file, rule: 'clipboard' });
+    }
+    if (file !== FEEDBACK && file !== FEEDBACK_DIALOG) continue;
+    const allowedImports = file === FEEDBACK ? [] : FEEDBACK_IMPORTS;
+    for (const spec of importsOf(code)) if (!allowedImports.includes(spec)) found.push({ file, rule: `import ${spec}` });
+    const named = file === FEEDBACK ? code.replace(FETCH_SENTENCES, "''") : code;
+    for (const [rule, re] of FEEDBACK_BANNED) if (re.test(named)) found.push({ file, rule });
+    if (file !== FEEDBACK_DIALOG) continue;
+    for (const [rule, re] of DIALOG_BANNED) if (re.test(code)) found.push({ file, rule });
+    for (const rule of windowUses(code)) found.push({ file, rule });
+    for (const m of code.matchAll(/(?<![\w$])doc\s*(?:\?\.\s*(?=\[)|(?=\[))|(?<![\w$])doc\s*\??\.\s*([A-Za-z_$][\w$]*)/g)) {
+      const name = m[1];
+      const allowed = DOC_USES.includes(name)
+        || (name === 'getElementById' && /^\s*\(\s*'feedback-button'\s*\)/.test(code.slice(m.index + m[0].length)));
+      if (!allowed) found.push({ file, rule: `doc.${name ?? '[]'}` });
+    }
   }
   return found;
 }
@@ -2617,5 +2701,74 @@ describe('v1.6.0: the preview files and the URL rule hold the theme editor\'s mo
     assert.deepEqual(objectUrlUses(readSources()), []);
     for (const file of FILES) assert.deepEqual(objectUrlUses({ [file]: 'const u = URL.createObjectURL(blob);' }), [file], file);
     assert.deepEqual(objectUrlUses({ 'src/theme/library.js': '// no createObjectURL here', 'src/ui/download.js': 'URL.createObjectURL(b);' }), []);
+  });
+});
+
+describe('feedback: the report and its form read nothing stored, send nothing and reach the clipboard one way (v1.9.0)', () => {
+  const rules = (sources) => feedbackUses(sources).map((u) => u.rule);
+  const inReport = (line) => rules({ [FEEDBACK]: line });
+  const inForm = (line) => rules({ [FEEDBACK_DIALOG]: line });
+
+  test('the real tree has none of it, and both files are in PREVIEW_FILES', () => {
+    const sources = readSources();
+    assert.deepEqual(feedbackUses(sources), []);
+    assert.ok(Object.hasOwn(sources, FEEDBACK), 'the rule reads the report');
+    for (const f of [FEEDBACK, FEEDBACK_DIALOG]) assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
+  });
+
+  test('planted: the report imports nothing, the form only its four', () => {
+    assert.deepEqual(inReport("import { x } from '../core/bus.js';"), ['import ../core/bus.js']);
+    assert.deepEqual(inReport("import './x.js';"), ['import ./x.js']);
+    assert.deepEqual(inReport("export { x } from './x.js';"), ['import ./x.js']);
+    assert.deepEqual(inReport("const m = import('./x.js');"), ['import import(']);
+    const four = FEEDBACK_IMPORTS.map((spec, i) => `import { a${i} } from '${spec}';`).join('\n');
+    assert.deepEqual(inForm(four), []);
+    assert.deepEqual(inForm("import {\n  a,\n  b,\n} from './dialogs.js';"), []);
+    assert.deepEqual(inForm(`${four}\nimport { readText } from '../core/storage.js';`), ['import ../core/storage.js']);
+    assert.deepEqual(inForm("import { x } from './list-model.js';"), ['import ./list-model.js']);
+  });
+
+  test('planted: neither names fetch, KEYS, hw., mp., createObjectURL or new Blob(', () => {
+    const cases = [
+      ["fetch('/api/feedback');", 'fetch'], ['const send = fetch;', 'fetch'], ["window['fetch'](url);", 'fetch'], ["const s = 'Failed to fetch it';", 'fetch'],
+      ['const k = KEYS.tasks;', 'KEYS'], ["const k = 'hw.tasks';", 'hw.'], ["const k = 'mp.reminders';", 'mp.'], ['URL.createObjectURL(b);', 'createObjectURL'],
+      ['const b = new Blob([t]);', 'new Blob('], ['const b = new window.Blob([t]);', 'new Blob('],
+    ];
+    for (const [line, rule] of cases) {
+      assert.deepEqual(inReport(line), [rule], line);
+      assert.deepEqual(inForm(line), [rule], line);
+    }
+    assert.deepEqual(inReport("const F = ['Failed to fetch', 'NetworkError when attempting to fetch resource.'];"), [], 'the two sentences of the known forms');
+    assert.deepEqual(inForm("const F = 'Failed to fetch';"), ['fetch'], 'the form has no such sentence');
+    assert.deepEqual(inReport("// no fetch, KEYS, hw.tasks or mp. here\nconst box = 'mp-feedback'; const tmp = a.tmp.b;"), []);
+  });
+
+  test('planted: the clipboard only in the form, and only as clipboard.writeText', () => {
+    assert.deepEqual(inForm('navigator.clipboard.writeText(text); doc.defaultView.navigator.clipboard?.writeText(text);'), []);
+    for (const line of ['navigator.clipboard.readText();', 'const c = navigator.clipboard;', 'const { clipboard } = navigator;', 'new ClipboardItem({});', "e.clipboardData.getData('text');", 'clipboard.write([item]);']) {
+      assert.deepEqual(inForm(line), ['clipboard'], line);
+    }
+    for (const file of [FEEDBACK, 'src/ui/card.js', 'src/main.js']) assert.deepEqual(rules({ [file]: 'navigator.clipboard.writeText(t);' }), ['clipboard'], file);
+  });
+
+  test('planted: the form has no execCommand, location or document, and uses doc and its window for a few things only', () => {
+    const fine = "const a = doc.createElement('p'); const b = doc.activeElement; const win = doc.defaultView; const c = doc.getElementById('feedback-button');\n"
+      + "win.navigator.userAgent; win.innerWidth; win?.innerHeight; win.devicePixelRatio; doc.defaultView.navigator.clipboard.writeText(t);\n"
+      + "openDialog(doc, {}); const d = a.querySelector('pre'); const t = 'Read the document.'; const n = doc?.activeElement;";
+    assert.deepEqual(inForm(fine), []);
+    const cases = [
+      ["doc.execCommand('copy');", ['execCommand', 'doc.execCommand']], ["a.execCommand('copy');", ['execCommand']], ['const u = win.location.href;', ['location', 'win']],
+      ["doc.querySelector('pre');", ['doc.querySelector']], ["doc.querySelectorAll('p');", ['doc.querySelectorAll']], ["doc?.querySelector('p');", ['doc.querySelector']],
+      ['doc.body.append(el);', ['doc.body']], ["doc.getElementById('new-button');", ['doc.getElementById']], ['doc.getElementById(id);', ['doc.getElementById']],
+      ["doc['body'];", ['doc.[]']], ["doc?.['body'];", ['doc.[]']], ["document.querySelector('p');", ['document member']], ["el.ownerDocument.body;", ['ownerDocument']],
+      ['const d = doc; d.body.append(el);', ['doc under another name']], ['const { body } = doc;', ['doc under another name']],
+      ["win.document.querySelector('p');", ['document member', 'win']], ['window.document.body;', ['document member']],
+      ['globalThis.document?.title;', ['document member']], ['doc.defaultView.document.body;', ['document member', 'defaultView']],
+      ['const { document: d } = win;', ['win']], ['const w = win;', ['win']], ["win['document'];", ['win']], ['win.parent;', ['win']],
+      ['const w = doc.defaultView;', ['defaultView']], ["doc.defaultView['document'];", ['defaultView']], ['const { defaultView } = doc;', ['doc under another name', 'defaultView']],
+      ['doc.activeElement.getRootNode().body;', ['getRootNode']],
+    ];
+    for (const [line, expected] of cases) assert.deepEqual(inForm(line), expected, line);
+    assert.deepEqual(rules({ 'src/ui/toasts.js': 'doc.body.append(el); const u = location.href;' }), [], 'only the two files are judged');
   });
 });

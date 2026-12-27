@@ -127,7 +127,8 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
   await expect(links).toHaveCount(3);
   for (let i = 0; i < 3; i++) await expect(links.nth(i)).toHaveAttribute('target', '_blank');
   // Changes on purpose in v1.3.8: the footer gains its third hint, "Ctrl+S export" (Ctrl+S exports from anywhere)
-  await expect(page.locator('.app-footer .sub')).toHaveText('N new task • Ctrl+S export • Esc close');
+  // Changes on purpose in v1.9.0: Send feedback starts the hints
+  await expect(page.locator('.app-footer .sub')).toHaveText('Send feedback • N new task • Ctrl+S export • Esc close');
 
   // Changes on purpose in v1.5.3: from 1200 px the rail stands right of the column; below that width it is hidden and the closed block stands above the list
   const wide = page.viewportSize().width >= 1200;
@@ -500,6 +501,7 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   const more = page.getByRole('button', { name: 'More options', exact: true });
   const settingsButton = page.getByRole('button', { name: 'Open settings', exact: true });
   const settingsItem = page.getByRole('menuitem', { name: 'Settings', exact: true });
+  const feedbackItem = page.getByRole('menuitem', { name: 'Send feedback', exact: true }); // v1.9.0
   const newButton = page.getByRole('button', { name: 'New task', exact: true });
 
   // "New task" opens the New dialog (v1.3.7: it said "not built yet" before) and no toast; Esc closes it with the focus back on the button; the settings
@@ -528,20 +530,22 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(taskDialog(page)).toHaveCount(0);
   await expect(eventButton, 'the focus is back on the opener').toBeFocused();
 
-  // the menu button, by keyboard (v1.3.8: five items, Search, Filter, Sort, Export all tasks and Settings, the first has the focus; End reaches Settings, the last;
-  // v1.3.6 had four, without Export): Enter
+  // the menu button, by keyboard (v1.3.8: five items, Search, Filter, Sort, Export all tasks and Settings, the first has the focus; v1.3.6 had four, without
+  // Export; v1.9.0 adds Send feedback after Settings, so End reaches it and ArrowUp then Settings): Enter
   // closes the menu, the focus is back on the button, then Settings opens
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(1);
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   // Changes on purpose in v1.4.3: Select items joins the menu first (a `menuitem`: six, five before) and has the focus; "Show date created" stays the one `menuitemcheckbox`
-  await expect(page.getByRole('menuitem')).toHaveCount(6); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before)
+  await expect(page.getByRole('menuitem')).toHaveCount(7); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before); v1.9.0: Send feedback
   await expect(page.getByRole('menuitem').nth(0)).toHaveText('Select itemsmulti-select');
   await expect(page.getByRole('menuitem').nth(2)).toHaveText('Filter…by type'); // Changes on purpose in v1.4.0: the second item filters by type (the third since v1.4.3)
   await expect(page.getByRole('menuitemcheckbox')).toHaveCount(1);
   await expect(page.getByRole('menuitem', { name: /^Select items/ })).toBeFocused();
   await page.keyboard.press('End');
+  await expect(feedbackItem).toBeFocused(); // Changes on purpose in v1.9.0: the last item
+  await page.keyboard.press('ArrowUp');
   await expect(settingsItem).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(0);
@@ -555,6 +559,8 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await more.focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('End');
+  await expect(feedbackItem).toBeFocused(); // Changes on purpose in v1.9.0
+  await page.keyboard.press('ArrowUp');
   await expect(settingsItem).toBeFocused();
   await page.keyboard.down('Space');
   await page.keyboard.up('Space');
@@ -593,7 +599,7 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await more.focus();
   await page.keyboard.press('ArrowUp');
   await expect(menu).toHaveCount(1);
-  await expect(settingsItem).toBeFocused();
+  await expect(feedbackItem).toBeFocused(); // Changes on purpose in v1.9.0: the last item
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   // ArrowDown opens it with the first (v1.4.3: "Select items", a `menuitem`; "Show date created" is the second)

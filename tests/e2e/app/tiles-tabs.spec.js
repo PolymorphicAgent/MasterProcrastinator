@@ -402,7 +402,7 @@ test('TT6. A tile removed elsewhere while A\'s dialog holds it: once the file is
   const save = a.getByRole('button', { name: 'Save', exact: true });
   const before = await localOf(page, 'hw.tasks');
   await save.click();
-  await expect(page.locator('.toast').first()).toHaveText(WORDS.iconGone);
+  await expect(page.locator('.toast').first().locator('.toast-text')).toHaveText(WORDS.iconGone); // Changes on purpose in v1.9.0: Report this
   await expect(a).toBeVisible();
   await expect(a.locator('.task-icon-caption')).toHaveText(TASK_WORDS.noIcon);
   await storeIdle(page);

@@ -280,16 +280,16 @@ test('SL3. a card with no id and both cards of a repeated id have a disabled box
 
   // the chain alternates the two reasons, so each toast is the answer to the click just made
   await selectCard(page, 'No id', { via: 'card' });
-  await expect(toastOf(page)).toHaveText(WORDS.selectNoId);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.selectNoId); // Changes on purpose in v1.9.0: Report this
   await selectCard(page, 'Dup first', { force: true });
-  await expect(toastOf(page)).toHaveText(WORDS.selectRepeated);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.selectRepeated); // Changes on purpose in v1.9.0: Report this
   // Changes on purpose in v1.5.0: on a phone the toolbar's first row is as tall as the List | Calendar switch, which puts this card's box under the toast, and a
   // forced click hits whatever lies on top. The card is scrolled to the middle of the screen, clear of it.
   await cardOfApp(page, 'No id').evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await selectCard(page, 'No id', { force: true });
-  await expect(toastOf(page)).toHaveText(WORDS.selectNoId);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.selectNoId); // Changes on purpose in v1.9.0: Report this
   await selectCard(page, 'Dup second', { via: 'card' });
-  await expect(toastOf(page)).toHaveText(WORDS.selectRepeated);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.selectRepeated); // Changes on purpose in v1.9.0: Report this
   await expect(bar(page).count).toHaveText(WORDS.selectedCount(0));
   await selectedAre(page, []);
   for (const title of ['No id', 'Dup first', 'Dup second']) await expect(selectBoxOf(page, title)).not.toBeChecked();

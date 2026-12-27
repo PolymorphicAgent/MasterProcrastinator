@@ -16,7 +16,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { DISMISS, confirmDialog, openDialog, topDialog, trapStep } from '../../src/ui/dialogs.js';
-import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, isTextEntry, showToast } from '../../src/ui/toasts.js';
+import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, isTextEntry, setErrorAction, showToast } from '../../src/ui/toasts.js';
+import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { closeMenu, isMenuOpen, menuStep, openMenu } from '../../src/ui/menus.js';
 import { createSelect } from '../../src/ui/select.js';
 
@@ -190,6 +191,120 @@ describe('createToastTimer under mock.timers', () => {
       assert.match(problem(() => createToastTimer({ ms, onEnd: () => {} })), /createToastTimer: ms/, String(ms));
     }
     assert.match(problem(() => createToastTimer({ ms: 1000 })), /createToastTimer: onEnd/);
+  });
+});
+
+describe('setErrorAction: an action for an error toast that has none (v1.9.0)', () => {
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }));
+  /** The toasts of the test: closed before the timers are reset, since a stale handle cleared later breaks the next mock's queue. */
+  const shown = [];
+  afterEach(() => {
+    for (const toast of shown.splice(0)) toast.close();
+    setErrorAction(null);
+    mock.timers.reset();
+  });
+  const show = (p, options) => {
+    const toast = showToast(p.doc, options);
+    shown.push(toast);
+    return toast;
+  };
+
+  function page() {
+    const w = createFakeUiDom({ live: true });
+    const host = w.doc.createElement('div');
+    host.id = 'toasts';
+    const control = w.doc.createElement('button');
+    w.doc.body.append(control, host);
+    control.focus();
+    return { doc: w.doc, control, host };
+  }
+  const buttons = (t) => t.element.byTag('button').map((b) => b.textContent);
+  /** A hook that records its calls and offers "Report this"; `ran` counts the presses. */
+  function hook(answer) {
+    const seen = { calls: [], ran: 0 };
+    setErrorAction((text, opener) => {
+      seen.calls.push({ text, opener });
+      return answer === undefined ? { label: 'Report this', run: () => { seen.ran += 1; } } : answer;
+    });
+    return seen;
+  }
+  /** The toast is still there just before `ms` and gone at it. */
+  async function lasts(t, ms) {
+    let reason = null;
+    t.closed.then((r) => { reason = r; });
+    mock.timers.tick(ms - 1);
+    await Promise.resolve();
+    assert.equal(reason, null, `still shown at ${ms - 1} ms`);
+    mock.timers.tick(1);
+    await Promise.resolve();
+    assert.equal(reason, 'timeout', `gone at ${ms} ms`);
+  }
+
+  test('with no hook, and after null, an error toast has no button and stays 3.2 s', async () => {
+    const p = page();
+    const plain = show(p, { text: 'no', kind: 'error' });
+    assert.deepEqual(buttons(plain), []);
+    await lasts(plain, TOAST_MS);
+    const seen = hook();
+    setErrorAction(null);
+    assert.deepEqual(buttons(show(p, { text: 'no', kind: 'error' })), []);
+    assert.equal(seen.calls.length, 0);
+  });
+
+  test('an error toast without an action gets the hook\'s: asked once with the text and the focused element, 6 s, run at a press', async () => {
+    const p = page();
+    const seen = hook();
+    const toast = show(p, { text: 'The thing failed.', kind: 'error' });
+    assert.deepEqual(seen.calls.map((c) => c.text), ['The thing failed.']);
+    assert.equal(seen.calls[0].opener, p.control);
+    assert.deepEqual(buttons(toast), ['Report this']);
+    assert.equal(toast.element.byClass('toast-text')[0].textContent, 'The thing failed.');
+    assert.equal(toast.element.byTag('button')[0].getAttribute('aria-keyshortcuts'), null, 'no key of its own');
+    await lasts(toast, ACTION_TOAST_MS);
+    const pressed = show(p, { text: 'again', kind: 'error' });
+    let reason = null;
+    pressed.closed.then((r) => { reason = r; });
+    pressed.element.byTag('button')[0].click();
+    await Promise.resolve();
+    assert.equal(seen.ran, 1);
+    assert.equal(reason, 'action');
+  });
+
+  test('the opener is read after a replaced toast has given the focus back', () => {
+    const p = page();
+    const seen = hook();
+    const first = show(p, { text: 'one', kind: 'error' });
+    first.element.byTag('button')[0].focus();
+    show(p, { text: 'two', kind: 'error' });
+    assert.equal(seen.calls[1].opener, p.control);
+  });
+
+  test('a toast with its own action keeps it, an info toast gets none: the hook is not asked', () => {
+    const p = page();
+    const seen = hook();
+    assert.deepEqual(buttons(show(p, { text: 'a', kind: 'error', action: { label: 'Open Settings', run() {} } })), ['Open Settings']);
+    assert.deepEqual(buttons(show(p, { text: 'b' })), []);
+    assert.deepEqual(buttons(show(p, { text: 'c', kind: 'info' })), []);
+    assert.equal(seen.calls.length, 0);
+  });
+
+  test('a hook that answers null offers none, and the toast stays 3.2 s; a given timeoutMs wins', async () => {
+    const p = page();
+    hook(null);
+    const none = show(p, { text: 'x', kind: 'error' });
+    assert.deepEqual(buttons(none), []);
+    await lasts(none, TOAST_MS);
+    hook();
+    await lasts(show(p, { text: 'x', kind: 'error', timeoutMs: 900 }), 900);
+  });
+
+  test('setErrorAction takes a function or null; a bad timeoutMs still throws before the DOM is used', () => {
+    for (const bad of [undefined, 'SECRET', 5, {}]) {
+      assert.equal(problem(() => setErrorAction(bad)), 'setErrorAction: fn must be a function or null', String(bad));
+    }
+    for (const timeoutMs of [null, 0, -1, Number.NaN]) {
+      assert.match(problem(() => showToast(fakeDoc(), { text: 'x', kind: 'error', timeoutMs })), /showToast: timeoutMs/, String(timeoutMs));
+    }
   });
 });
 

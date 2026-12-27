@@ -117,7 +117,7 @@ test('MT3. classic deletes Charlie: a stale A\'s Move to top and swap with Charl
 
   // ↑ on the deleted card
   await moveTopOf(page, 'Charlie');
-  await expect(toastOf(page)).toHaveText(WORDS.missing);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.missing); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
   await expect(toastOf(page)).toBeHidden(); // so the next toast is a new one
@@ -126,7 +126,7 @@ test('MT3. classic deletes Charlie: a stale A\'s Move to top and swap with Charl
   const { picker } = await swapOf(page, 'Alpha');
   await expect(picker).toBeVisible();
   await swapEntry(picker, 'Charlie').click();
-  await expect(toastOf(page)).toHaveText(WORDS.missing);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.missing); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
   expect(await rawList(page), 'the stored list is what classic left').toBe(after);
@@ -147,7 +147,7 @@ test('MT3b. A opens Alpha\'s picker, classic completes Charlie, A picks Charlie:
 
   await expect(picker, 'the picker is still open').toBeVisible();
   await swapEntry(picker, 'Charlie').click();
-  await expect(toastOf(page)).toHaveText(WORDS.swapNotActive);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.swapNotActive); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
   expect(await rawList(page), 'the stored list is what classic left').toBe(completed);

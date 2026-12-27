@@ -92,7 +92,7 @@ test('CW1. Week is still Week after a reload, Month still Month @smoke', async (
   if (!blobs) {
     // the store is read-only (first-load): the switch works on this page only, and says so
     untestable(testInfo, NO_BLOB);
-    await expect(page.locator('#toasts .toast, dialog .toast').first()).toHaveText(MODE_NOT_SAVED);
+    await expect(page.locator('#toasts .toast, dialog .toast').first().locator('.toast-text')).toHaveText(MODE_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
     await pressMode(page, 'month');
     await expectMode(page, 'month');
     return;

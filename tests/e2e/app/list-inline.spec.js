@@ -89,7 +89,7 @@ async function expectMoveRefused(page, titles, reason, pickerOwner, { quick = fa
       if (!quick && await btn.isVisible()) {
         await cardOfApp(page, title).first().hover();
         await btn.click({ force: true });
-        await expect(toastOf(page)).toHaveText(reason);
+        await expect(toastOf(page).locator('.toast-text')).toHaveText(reason); // Changes on purpose in v1.9.0: Report this
       }
     }
     if (quick) continue;
@@ -151,8 +151,10 @@ test('LI1. inline cards say their files are not in storage and block every contr
     // (v1.3.8: the notice above the list makes the page longer, so the card can be left behind the sticky header by the earlier scroll: bring it to the middle first)
     await box.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await box.click({ force: true });
-    await expect(toastOf(page)).toHaveText(WORDS.inline);
+    await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.inline); // Changes on purpose in v1.9.0: Report this
     await expect(box).not.toBeChecked();
+    // Changes on purpose in v1.9.0: with Report this the message is taller on a phone and stays 6 s, so it lies over the menu's swatches: it is let go first
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
     const menu = await openCardMenu(page, title);
     await expect(itemMenu(menu, 'Duplicate')).toHaveAttribute('aria-disabled', 'true');
     await expect(itemMenu(menu, 'Duplicate')).toHaveAttribute('title', WORDS.inline);
@@ -270,7 +272,7 @@ test('LI5. while the files move the cards say so and refuse with that reason; on
   await expect(box).toHaveAttribute('aria-disabled', 'true');
   await expect(box).toHaveAccessibleDescription(WORDS.movingReason);
   await box.click({ force: true });
-  await expect(toastOf(page)).toHaveText(WORDS.movingReason);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.movingReason); // Changes on purpose in v1.9.0: Report this
   // Changes on purpose in v1.4.2: the move controls say the same while the files move, and the cards' picker entries are disabled with it
   await expectMoveRefused(page, [ICON_TITLE, ONLY_TITLE], WORDS.movingReason, LIVE_TITLE, { quick: true });
   // release at once (a put's deadline is 10 s), and the move finishes

@@ -226,6 +226,65 @@ dialog.mp-dialog::backdrop {
   }
 }
 
+/* v1.9.0 (item 3): Send feedback (src/ui/dialog-feedback.js, F3's #dlgFeedback). One column that can shrink, so a long word in the report never widens the
+   dialog; the report wraps and scrolls inside its own box. */
+/* `grid-auto-rows`: the report scrolls in its own box, so a tall form would otherwise squeeze its row to nothing; the body scrolls instead. */
+.mp-feedback .dlg-body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+}
+
+.mp-feedback textarea {
+  min-height: 72px;
+  max-height: 260px;
+  resize: vertical;
+  overflow-y: auto;
+  line-height: 1.45;
+}
+
+.mp-feedback .check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* The box's hint, and the two sentences under the report: the hint sits right under its box. */
+.mp-feedback .check-row + .hint-line {
+  margin-top: -8px;
+}
+
+.mp-feedback .fb-toggle {
+  justify-self: start;
+}
+
+.mp-feedback .fb-preview {
+  min-width: 0;
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 13px/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mp-feedback .fb-error {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+/* A field that failed its check (the line stands right under it). */
+.mp-feedback [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .toast {
   position: fixed;
   left: 50%;

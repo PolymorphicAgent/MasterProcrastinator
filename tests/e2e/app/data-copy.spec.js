@@ -190,7 +190,7 @@ test('C5. a preview tab that is open holds the copy: Delete now says to close it
   const dialog = await openData(page, 'copy');
   await button(dialog, 'Delete now').click();
   await button(ask(page), 'Delete').click();
-  await expect(toastOf(page)).toHaveText('Close the preview tab first: it is open in another tab.');
+  await expect(toastOf(page).locator('.toast-text')).toHaveText('Close the preview tab first: it is open in another tab.'); // Changes on purpose in v1.9.0: Report this
   await expect(dialog.locator('h3#data-copy')).toBeVisible();
   expect(await hasCopy(page), 'the copy is still there').toBe(true);
   await page.keyboard.press('Escape');

@@ -144,3 +144,26 @@ body.selecting .app-footer {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* v1.9.0 (item 4): Send feedback stands first in the footer's hints and looks like the footer's links (F3's .linkbtn). */
+.app-footer .linkbtn {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--link);
+  font: inherit;
+}
+
+.app-footer .linkbtn:hover {
+  filter: none;
+  text-decoration: underline;
+}
+
+/* A button is drawn as text in forced colors: this one stays a link, like the footer's others. */
+@media (forced-colors: active) {
+  .app-footer .linkbtn {
+    color: LinkText;
+  }
+}

@@ -55,13 +55,13 @@ test('LT1. a task deleted in tab A: stale tab B says so for a complete and for a
   // B: a complete
   const box = chkOf(b, 'Alpha');
   await box.click();
-  await expect(toastOf(b)).toHaveText(WORDS.missing);
+  await expect(toastOf(b).locator('.toast-text')).toHaveText(WORDS.missing); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(b)).toHaveClass(/toast-error/);
   await expect(box).not.toBeChecked();
   // B: a delete (its menu, its own toast)
   const menuB = await openCardMenu(b, 'Alpha');
   await menuB.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-  await expect(toastOf(b)).toHaveText(WORDS.missing);
+  await expect(toastOf(b).locator('.toast-text')).toHaveText(WORDS.missing); // Changes on purpose in v1.9.0: Report this
   expect(await taskWrites(b), 'B wrote nothing').toEqual([]);
   expect(await rawList(page), 'the stored list is what A left').toBe(after);
 
@@ -119,7 +119,7 @@ test('LT4. a v2 complete, then classic renames and un-completes the task: the Un
   await titlesAre(page, 'active', ['Alpha renamed', 'Bravo']);
   await expect(toastOf(page), 'the toast and its Undo are still there').toHaveText(`${WORDS.completed('Alpha')}Undo`);
   await undoButton(page).click();
-  await expect(toastOf(page)).toHaveText(WORDS.undoChanged);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.undoChanged); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   const stored = (await storedList(page)).find((t) => t.id === 't_a');
   expect(stored).toMatchObject({ title: 'Alpha renamed', completed: false });
@@ -138,7 +138,7 @@ test('LT5. a v2 duplicate, then classic renames the copy: the Undo keeps the cop
   await renameIn(classic, 'Alpha (copy)', 'Copy renamed');
   await titlesAre(page, 'active', ['Alpha', 'Copy renamed', 'Bravo']);
   await undoButton(page).click();
-  await expect(toastOf(page)).toHaveText(WORDS.undoChanged);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.undoChanged); // Changes on purpose in v1.9.0: Report this
   await storedTitlesAre(page, ['Alpha', 'Copy renamed', 'Bravo']);
   await titlesAre(page, 'active', ['Alpha', 'Copy renamed', 'Bravo']);
 
@@ -236,11 +236,11 @@ test('LT7. classic 1.0 writes the list: v2 holds a foreign write it cannot back 
   await expect(toastOf(page), 'the Undo toast is still shown').toHaveText(`${WORDS.completed('Alpha')}Undo`);
   // Ctrl+Z runs the shown Undo: the store refuses it with its own sentence, and nothing is written
   await page.keyboard.press('ControlOrMeta+z');
-  await expect(toastOf(page)).toHaveText(WORDS.foreign);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.foreign); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   // a forced click on a checkbox says the same, and leaves it as it was
   await box.click({ force: true });
-  await expect(toastOf(page)).toHaveText(WORDS.foreign);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.foreign); // Changes on purpose in v1.9.0: Report this
   await expect(box).not.toBeChecked();
   expect((await spyLog(page)).slice(writesBefore).filter((w) => w.key === 'hw.tasks' || w.key === 'hw.tasksSeal'), 'nothing was written').toEqual([]);
   await titlesAre(page, 'completed', ['Alpha']);

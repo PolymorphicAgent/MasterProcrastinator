@@ -267,7 +267,7 @@ test('ET6. a stale A dismisses an event classic deleted: the item is missing, no
 
   await titlesAre(page, 'active', ['Team sync', 'A plain task']); // A heard nothing
   await clickBar(page, 'Team sync', dismissOf(page, 'Team sync'));
-  await expect(toastOf(page)).toHaveText(WORDS.missing);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.missing); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
   expect(await rawList(page), 'the stored list is what classic left').toBe(after);

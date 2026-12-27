@@ -1259,9 +1259,11 @@ item's types, v1.2.5). File references follow §4.12.
     and the hint there lists the shortcuts, as in the mockup.
 - **Feedback (O23, A2):** the dialog builds the exact report it shows in its preview: kind, text, steps (problems
   only), optional email, and technical details only when ticked.
-  - It uses Folio's report shape: the fields and limits of Folio's `validate()`, plus its honeypot `website`, `elapsed` and a 30-second cooldown.
-  - The technical details are the build, browser, OS, viewport and the last 5 errors, scrubbed: quoted text over 20 characters, `blob:` and `data:` URLs and query strings are removed, and each message is capped at 500 characters.
-  - Task data is never included.
+  - It uses Folio's report shape: the fields and limits of Folio's `validate()`. Its honeypot `website`, `elapsed` and a
+    30-second cooldown come with Send (v1.9.1).
+  - The technical details are the build, browser, OS, viewport and the last 5 errors. Of an error's message only a known
+    form is kept; any other message becomes `message left out`. Each message is capped at 500 characters.
+  - Task data is never included, but one word of it can turn up in an error's message, which the preview shows.
   - **Where a report goes** (from v1.9.1; v1.9.0 only copies or downloads it): it is kept on the owner's server for up
     to a year, or 30 days once handled (Folio's
     `retain()`: `KEEP_DAYS` 365, `KEEP_DONE_DAYS` 30). The owner's ntfy alert for a report from this app names only its
@@ -1295,7 +1297,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 43 scenes x 3 widths of PNGs (1290; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 45 scenes x 3 widths of PNGs (1350; v1.9.0 adds `feedback` and `feedback-toast`; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -3229,8 +3231,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v1.9 — Feedback (Folio unification last, per A2)
 
-- [ ] **v1.9.0 — Feedback dialog** (O23)
-  - **Status (2026-12-27 16:26 UTC):** reviewed (1 major, 8 minor or nit, all confirmed); fixing them in Finalize.
+- [x] **v1.9.0 — Feedback dialog** (O23)
   - The dialog and the report from §5, ported in spirit from Folio's `feedback.js`. Its preview equals the payload.
   - **No sending yet:** the dialog offers only Copy and Download. It has no Send button and makes no network request
     until v1.9.1 adds the route and the button, so `main` works between the two versions.
