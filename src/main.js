@@ -42,6 +42,8 @@ import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
+import { watchErrors } from './net/feedback.js';
+import { FEEDBACK_WORDS, createFeedback } from './ui/dialog-feedback.js';
 import { createUpdates } from './net/updates.js';
 import { createWorker } from './net/worker.js';
 import { createReminders } from './net/reminders.js';
@@ -97,6 +99,11 @@ function throwLater(err) {
   }, 0);
 }
 
+// Send feedback (v1.9.0): the log of uncaught errors listens from here on, and the form needs no store, so a page that couldn't start can still be reported.
+const errors = watchErrors(window);
+const feedback = createFeedback(document, { version, build, errors });
+const openFeedback = () => feedback.open();
+
 const banner = wirePreviewBanner(document, { onReset: () => reset() });
 if (mode === 'real') banner.hide(); // the real app has no preview banner
 
@@ -106,7 +113,8 @@ if (mode === 'real') banner.hide(); // the real app has no preview banner
 const theme = createThemeEngine(document);
 
 /**
- * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then (v1.3.8) Export all tasks, then Settings.
+ * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then (v1.3.8) Export all tasks, then Settings,
+ * then (v1.9.0) Send feedback.
  * v1.4.1 (item 10): it starts with "Show date created", a checkbox item over the page's `created` control (F3), then a separator. v1.4.3 (item 12): "Select items" (hint
  * `multi-select`; "Exit select mode" while select mode is on) is first, above "Show date created", with no separator between them.
  * "Filter…" (hint `by type`, v1.4.0) opens the search bar on the type select. Export is the page's one exporter: disabled with a
@@ -134,6 +142,7 @@ function moreItems(settings) {
     '-',
     { label: 'Export all tasks', hint: 'Ctrl+S', onSelect: () => S.exporter.run(), disabled: exporting, reason: 'An export is running.' },
     { label: 'Settings', onSelect: settings },
+    { label: FEEDBACK_WORDS.title, onSelect: openFeedback },
   ];
 }
 
@@ -151,7 +160,7 @@ function showFailure(res) {
   if (res.status === 'forced') showToast(document, { text: THEME_FORCED });
 }
 
-const shell = createShell(document, { onToggleTheme: () => theme.toggle().then(showFailure) });
+const shell = createShell(document, { onToggleTheme: () => theme.toggle().then(showFailure), onFeedback: openFeedback });
 
 // What the page holds. `dead` turns every listener and timer into a no-op (a failed page, or one that left for the back/forward cache).
 // `left` is set only by a persisted `pagehide`: the page has released `mp.preview`, so it must create no transaction, store or writer
@@ -554,6 +563,7 @@ async function start() {
   const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, status: S.prompt.status, onStatus: S.prompt.onStatus, store }));
   const settingsOptions = () => ({
     theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(), reminders: S.reminders,
+    onFeedback: openFeedback,
   });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */

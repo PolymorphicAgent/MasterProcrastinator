@@ -234,7 +234,8 @@ function fakeAbout() {
 }
 /** The options every real-mode About needs since v1.7.0 (item 8). */
 // v1.8.2: real mode also takes the reminders engine (the Notifications tab).
-const about = (updates = fakeAbout()) => ({ build: BUILD, updates, reminders: fakeReminders() });
+// Changes on purpose in v1.9.0: real mode also takes `onFeedback` (About's Send feedback button).
+const about = (updates = fakeAbout()) => ({ build: BUILD, updates, reminders: fakeReminders(), onFeedback: () => {} });
 
 // ---------- tabStep and createTabs ----------
 
@@ -2097,6 +2098,29 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     assert.equal(u.listeners.size + u.storeListeners.size + u.statusListeners.size, 0);
   });
 
+  test('v1.9.0: onFeedback is checked in real mode and reaches About\'s Send feedback button', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const realFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = realFetch; });
+    forgetFetched();
+    globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html';
+    assert.equal(problem(() => openSettings(w.doc, base({ local: fakeChoice(), onFeedback: undefined }))), 'openSettings: onFeedback must be a function in real mode');
+    assert.equal(problem(() => openSettings(w.doc, base({ local: fakeChoice(), onFeedback: 'x' }))), 'openSettings: onFeedback must be a function in real mode');
+    let presses = 0;
+    const d = openSettings(w.doc, base({ local: fakeChoice(), tab: 'about', onFeedback: () => { presses += 1; } }));
+    const panel = w.doc.getElementById('settings-panel-about');
+    const send = panel.byTag('button').find((b) => b.textContent === 'Send feedback');
+    send.fire('click');
+    assert.equal(presses, 1);
+    d.close();
+    await d.result;
+    t.mock.timers.tick(TEXT_DEADLINE_MS);
+  });
+
   test('v1.7.0: About is in its panel without waiting for the texts', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const realFetch = globalThis.fetch;
@@ -2198,7 +2222,9 @@ describe('buildAbout', () => {
     assert.equal(classic.children[3].href, 'v1/');
     assert.equal(classic.children[3].textContent, 'Open classic version');
     assert.equal(classic.children.length, 4);
-    assert.equal(root.children.length, 5);
+    // Changes on purpose in v1.9.0: after the Classic block stands Send feedback's row
+    assert.equal(root.children.length, 6);
+    assert.equal(root.children[5].className, 'row-inline');
     assert.deepEqual(calls.sort(), ['ABOUT.md', 'version-readmes/1.3.md']);
   });
 
@@ -2230,7 +2256,8 @@ describe('buildAbout', () => {
   /** The panel after a fetch or a render failed: the head with its lines, the one sentence, the Classic version block. */
   function assertFailed(root) {
     assert.equal(root.className, 'about');
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic']);
+    // Changes on purpose in v1.9.0: Send feedback's row follows the Classic block
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic', 'row-inline']);
     assert.equal(root.children[1].textContent, ABOUT_FAILED_TEXT);
     const who = root.children[0].children[1];
     assert.deepEqual(who.children.map((c) => c.className), ['', 'pill', 'hint-line', 'hint-line', 'about-update']);
@@ -2265,6 +2292,44 @@ describe('buildAbout', () => {
     assert.equal(root.byClass('hint-line').filter((p) => p.textContent === ABOUT_FAILED_TEXT).length, 0);
   });
 
+  // ---------- v1.9.0, item 4: Send feedback ----------
+
+  /** A fetch that answers nothing, ever. */
+  const silent = () => { globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); }); };
+
+  test('Send feedback stands after the Classic version block, in the page before the texts load, and calls onFeedback at each press', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    silent();
+    let presses = 0;
+    const placed = [];
+    const built = buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about(), onFeedback: () => { presses += 1; }, place: (root) => placed.push(root) });
+    const [root] = placed;
+    const row = root.children.at(-1);
+    assert.equal(row.className, 'row-inline');
+    assert.equal(root.children.at(-2).className, 'classic');
+    const [send] = row.children;
+    assert.deepEqual([send.tagName, send.type, send.textContent], ['BUTTON', 'button', 'Send feedback']);
+    assert.equal(presses, 0);
+    send.fire('click');
+    send.fire('click');
+    assert.equal(presses, 2);
+    t.mock.timers.tick(TEXT_DEADLINE_MS);
+    await built;
+  });
+
+  test('real mode without onFeedback is a TypeError; preview mode has the button only when it is given', async () => {
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    const real = { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() };
+    for (const onFeedback of [undefined, null, 'x', {}]) {
+      await assert.rejects(buildAbout(fakeDoc(), { ...real, onFeedback }), { name: 'TypeError', message: 'buildAbout: onFeedback must be a function in real mode' });
+    }
+    const without = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD });
+    assert.equal(without.byClass('row-inline').length, 0);
+    const given = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD, onFeedback: () => {} });
+    assert.equal(given.byClass('row-inline').length, 1);
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD, onFeedback: 5 }), /buildAbout: onFeedback/);
+  });
+
   // ---------- v1.7.0, item 8: the build and the update check ----------
 
   /** A fetch that answers nothing, ever: as a browser's, it ends only when the deadline aborts it. */
@@ -2285,7 +2350,8 @@ describe('buildAbout', () => {
     built.then(() => { ended = true; });
     assert.equal(placed.length, 1, 'placed in the same step as the call');
     const [root] = placed;
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'about-texts', 'sec-title', 'classic']);
+    // Changes on purpose in v1.9.0: Send feedback's row is there before the texts
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'about-texts', 'sec-title', 'classic', 'row-inline']);
     assert.equal(root.children[1].hidden, true, 'the placeholder takes no room');
     const who = root.children[0].children[1];
     assert.equal(who.children[1].textContent, 'v1.3.3');
@@ -2300,7 +2366,7 @@ describe('buildAbout', () => {
     assert.equal(ended, false);
     t.mock.timers.tick(TEXT_DEADLINE_MS);
     assert.equal(await built, root);
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic']);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic', 'row-inline']);
     assert.equal(root.children[1].textContent, ABOUT_FAILED_TEXT);
   });
 
@@ -2310,7 +2376,7 @@ describe('buildAbout', () => {
     const options = { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() };
     const root = await buildAbout(fakeDoc(), { ...options, place: (r) => placed.push(r) });
     assert.deepEqual(placed, [root]);
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'whatsnew', 'md-doc', 'sec-title', 'classic']);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'whatsnew', 'md-doc', 'sec-title', 'classic', 'row-inline']);
     await assert.rejects(buildAbout(fakeDoc(), { ...options, place: 'panel' }), { name: 'TypeError', message: 'buildAbout: place must be a function' });
   });
 
@@ -3264,6 +3330,7 @@ describe('About\'s "Always open classic" with reminders (v1.8.2, item 6)', () =>
     const closing = new AbortController();
     const root = await buildAbout(w.doc, {
       version: '1.8.2', mode: 'real', build: BUILD, updates: fakeAbout(), local, reminders, signal: closing.signal, toast: (d, o) => toasts.push(o),
+      onFeedback: () => {},
     });
     w.doc.body.append(root);
     const input = root.byClass('switch')[0].byTag('input')[0];

@@ -26,6 +26,7 @@
 // Changes on purpose in v1.5.0 (item 7): the List | Calendar switch, `div#view-switch.seg` with two buttons, between the h2 and .b-tools (18 buttons; still 8
 // `hidden` attributes); `switchProblems` below judges it, on planted pages too.
 // Changes on purpose in v1.7.2 (item 6): the fallback has a second line, a Reload link to the page's own address (`href=""` keeps `?v2`), before the <noscript>.
+// Changes on purpose in v1.9.0 (item 4): the footer's hints start with `<button type="button" id="feedback-button" class="linkbtn">Send feedback</button> • ` (19 buttons).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -176,14 +177,14 @@ describe('index.html, the new app', () => {
   });
 
   // Changes on purpose in v1.5.0 (item 7): the List | Calendar switch adds two buttons (16 to 18), before the tools.
-  test('every button has type="button": the four of the banner and the fourteen of the shell (v1.4.3: search, select and the bulk bar\'s five; v1.5.0: the switch\'s two)', () => {
+  test('every button has type="button": the four of the banner and the fifteen of the shell (v1.4.3: search, select and the bulk bar\'s five; v1.5.0: the switch\'s two; v1.9.0: Send feedback)', () => {
     const buttons = [...read().matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
-    assert.equal(buttons.length, 18);
+    assert.equal(buttons.length, 19); // Changes on purpose in v1.9.0: the footer's Send feedback
     for (const b of buttons) assert.match(b, /\stype="button"/, b);
     const shell = buttons.map((b) => /\sid="([^"]+)"/.exec(b)[1]).filter((id) => !id.startsWith('preview-'));
     assert.deepEqual(shell, [
       'new-button', 'theme-button', 'settings-button', 'view-list', 'view-calendar', 'search-button', 'select-button', 'event-button', 'more-button',
-      'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-cancel',
+      'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-cancel', 'feedback-button',
     ]);
   });
 
@@ -264,10 +265,11 @@ describe('index.html, the new app', () => {
     assert.match(html, /<div id="progress-bar" class="b-bar" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/);
   });
 
-  test("the footer: classic's first span byte for byte, once, and the shortcut hints", () => {
+  test("the footer: classic's first span byte for byte, once, then Send feedback and the shortcut hints", () => {
     const html = read();
     assert.equal(count(html, classicFooterSpan()), 1);
-    assert.match(html, /<span class="sub"><kbd>N<\/kbd> new task • <kbd>Ctrl<\/kbd>\+<kbd>S<\/kbd> export • <kbd>Esc<\/kbd> close<\/span>\s*<\/footer>/);
+    // Changes on purpose in v1.9.0: Send feedback stands first in the hints
+    assert.match(html, /<span class="sub"><button type="button" id="feedback-button" class="linkbtn">Send feedback<\/button> • <kbd>N<\/kbd> new task • <kbd>Ctrl<\/kbd>\+<kbd>S<\/kbd> export • <kbd>Esc<\/kbd> close<\/span>\s*<\/footer>/);
   });
 
   test('#boot-fallback is inside <main class="f-main">, after #app-status', () => {
@@ -377,7 +379,7 @@ function listProblems(page) {
   if (!/^\s*<\/div>\s*<section id="list"/.test(afterFallback)) out.push('#list does not follow #boot-fallback');
   const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
   if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
-  if ((page.match(/<button\b/g) || []).length !== 18) out.push('the page does not hold exactly 18 buttons');
+  if ((page.match(/<button\b/g) || []).length !== 19) out.push('the page does not hold exactly 19 buttons'); // v1.9.0: Send feedback
   if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 8) out.push('the page does not hold exactly 8 hidden attributes');
   return out;
 }
@@ -418,7 +420,7 @@ describe('the list section (v1.3.6, item 20)', () => {
 
   test('planted: a seventeenth button or a ninth hidden attribute fails', () => {
     const html = read();
-    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 18 buttons'));
+    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 19 buttons'));
     assert.ok(listProblems(html.replace('<section id="list" class="v-list"', '<section id="list" hidden class="v-list"')).length > 0);
   });
 });
