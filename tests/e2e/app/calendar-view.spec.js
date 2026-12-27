@@ -320,7 +320,7 @@ test('CV6. a read-only store switches for the page, writes nothing and says so o
   }, VIEW_NOT_SAVED);
   await press(page, 'calendar');
   await expectView(page, 'calendar');
-  await expect(toastOf(page)).toHaveText(VIEW_NOT_SAVED);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(VIEW_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   for (const view of ['list', 'calendar', 'list']) {
     await press(page, view);

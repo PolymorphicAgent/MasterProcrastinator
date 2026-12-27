@@ -250,7 +250,7 @@ test('K2c. n does nothing before the page is ready, shows the reason on a read-o
   expect(await waitBooted(readOnly)).toBe('ready');
   await readOnly.locator('body').click({ position: { x: 1, y: 1 } });
   await readOnly.keyboard.press('n');
-  await expect(toastOf(readOnly)).toHaveText(WORDS.readOnly['schema-newer']);
+  await expect(toastOf(readOnly).locator('.toast-text')).toHaveText(WORDS.readOnly['schema-newer']); // Changes on purpose in v1.9.0: Report this
   await expect(taskDialog(readOnly)).toHaveCount(0);
 
   // a first-load dialog is open (a profile that has not seen it): n opens nothing over it

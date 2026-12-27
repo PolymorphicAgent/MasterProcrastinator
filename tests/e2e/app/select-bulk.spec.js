@@ -197,7 +197,7 @@ test('BK2b. a completed item in the selection is counted as not active and stays
   await expect(bar(page).move).toHaveAccessibleDescription(WORDS.bulkNoneActive);
   const raw = await rawList(page);
   await bulk(page, 'move', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.bulkNoneActive);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.bulkNoneActive); // Changes on purpose in v1.9.0: Report this
   await expect(page.getByRole('menu')).toHaveCount(0);
   expect(await rawList(page)).toBe(raw);
 });
@@ -230,7 +230,7 @@ test('BK2c. Move ▾ refuses under a search, a type filter and a sort, with thei
   await expect(b.move).toHaveAttribute('aria-disabled', 'true');
   await expect(b.move).toHaveAttribute('title', WORDS.moveSearch);
   await bulk(page, 'move', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.moveSearch);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.moveSearch); // Changes on purpose in v1.9.0: Report this
   await closeBar(page).click();
   await expect(b.move).not.toHaveAttribute('aria-disabled', 'true');
 
@@ -241,7 +241,7 @@ test('BK2c. Move ▾ refuses under a search, a type filter and a sort, with thei
   await expect(b.move).toHaveAttribute('aria-disabled', 'true');
   await expect(b.move).toHaveAttribute('title', WORDS.moveFilter);
   await bulk(page, 'move', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.moveFilter);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.moveFilter); // Changes on purpose in v1.9.0: Report this
   await closeBar(page).click();
   await expect(b.move).not.toHaveAttribute('aria-disabled', 'true');
 
@@ -251,7 +251,7 @@ test('BK2c. Move ▾ refuses under a search, a type filter and a sort, with thei
   await expect(b.move).toHaveAttribute('aria-disabled', 'true');
   await expect(b.move).toHaveAttribute('title', WORDS.moveSort);
   await bulk(page, 'move', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.moveSort);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.moveSort); // Changes on purpose in v1.9.0: Report this
   await closeBar(page).click();
   await expect(b.move).not.toHaveAttribute('aria-disabled', 'true');
 
@@ -422,7 +422,7 @@ test('BK5. the inline seed: each action skips the item whose files are not in st
   await expect(b.remove).toHaveAccessibleDescription(WORDS.bulkOnlyInline);
   await expect(b.color).not.toHaveAttribute('aria-disabled', 'true');
   await bulk(page, 'delete', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.bulkOnlyInline);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.bulkOnlyInline); // Changes on purpose in v1.9.0: Report this
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await inlineIntact();
 });
@@ -440,7 +440,7 @@ test('BK6. an empty selection disables the four actions with "Select at least on
     await expect(button).toHaveAccessibleDescription(WORDS.selectFirst);
   }
   await bulk(page, 'complete', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.selectFirst);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.selectFirst); // Changes on purpose in v1.9.0: Report this
   await expect(bulkToast(page)).toHaveClass(/toast-error/);
   await bulk(page, 'delete', null, { force: true });
   await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -455,7 +455,7 @@ test('BK6. an empty selection disables the four actions with "Select at least on
   for (const button of [b.move, b.color, b.remove]) await expect(button).not.toHaveAttribute('aria-disabled', 'true');
   await expect(b.note, 'the note is for a mix of tasks and events').toBeHidden();
   await bulk(page, 'complete', null, { force: true });
-  await expect(bulkToast(page)).toHaveText(WORDS.bulkOnlyEvents);
+  await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.bulkOnlyEvents); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   expect((await taskWrites(page)).length).toBe(writes);
   expect(await rawList(page)).toBe(seededRaw);
@@ -539,7 +539,7 @@ test('BK8. a write that fails (storage full) says so, writes nothing, keeps the 
     seen += 1;
     await page.waitForFunction((n) => window.__toastsSeen >= n, seen);
     await storeIdle(page);
-    await expect(bulkToast(page)).toHaveText(WORDS.full);
+    await expect(bulkToast(page).locator('.toast-text')).toHaveText(WORDS.full); // Changes on purpose in v1.9.0: Report this
     await expect(bulkToast(page)).toHaveClass(/toast-error/);
     await expect(undoButton(page)).toHaveCount(0);
     await expect(b.count, 'the selection is kept').toHaveText(WORDS.selectedCount(2));

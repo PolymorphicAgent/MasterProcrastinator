@@ -355,12 +355,12 @@ test('T7. a read-only store: 🌗 and a tile change the page, say it was not sav
 
   await toggleButton(page).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('.toast')).toHaveText(THEME_NOT_SAVED);
+  await expect(page.locator('.toast .toast-text')).toHaveText(THEME_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
 
   await openAppearance(page);
   await tileOf(page, 'solar-warm').click();
   await expect(page.locator('html')).toHaveCSS('--bg', PRESETS.find((p) => p.id === 'solar-warm').vars['--bg']);
-  await expect(page.locator('dialog .toast')).toHaveText(THEME_NOT_SAVED);
+  await expect(page.locator('dialog .toast .toast-text')).toHaveText(THEME_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await expect(tileOf(page, 'solar-warm')).toHaveAttribute('aria-pressed', 'true');
 
   expect(await stored(page, [...THEME_KEYS, ...SEEN_KEYS])).toEqual(before);

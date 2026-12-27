@@ -388,7 +388,7 @@ test('BT8. classic 1.0 writes the list: A\'s bar blocks every action with the "o
   await expect(page.getByRole('dialog', { name: DATA_WORDS.foreignTitle })).toBeVisible();
   for (const [name, button] of [['complete', b.complete], ['move', b.move], ['color', b.color], ['delete', b.remove]]) {
     await button.dispatchEvent('click');
-    await expect(bulkToast(page), `${name}'s reason`).toHaveText(WORDS.foreign);
+    await expect(bulkToast(page).locator('.toast-text'), `${name}'s reason`).toHaveText(WORDS.foreign); // Changes on purpose in v1.9.0: Report this
     await expect(bulkToast(page)).toHaveClass(/toast-error/);
     await expect(page.locator('dialog.mp-foreign ~ dialog[open], dialog[open]:not(.mp-foreign)'), 'no menu and no bulk question').toHaveCount(0);
   }

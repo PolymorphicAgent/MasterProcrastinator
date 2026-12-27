@@ -169,7 +169,7 @@ test('TS3. a read-only store shows the stored value; a change stays on this page
   const sw = searchSwitch(dialog);
   await expect(sw).toBeChecked();
   await sw.click();
-  await expect(toastOf(page)).toHaveText(SEARCH_NOT_SAVED);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(SEARCH_NOT_SAVED); // Changes on purpose in v1.9.0: Report this
   await expect(toastOf(page)).toHaveClass(/toast-error/);
   await expect(sw, 'the page shows what the person chose').not.toBeChecked();
   await expect(searchButton(page)).toBeHidden();

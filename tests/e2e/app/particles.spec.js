@@ -621,7 +621,7 @@ test('Q10a. a read-only store: the page shows the change, the toast says it was 
   await particleControls(dialog).toggle.uncheck();
   await expect(page.locator('#particles')).toBeHidden();
   const words = await page.evaluate(async () => (await import('/src/fx/control.js')).PARTICLES_NOT_SAVED);
-  await expect(page.locator('.toast')).toHaveText(words);
+  await expect(page.locator('.toast .toast-text')).toHaveText(words); // Changes on purpose in v1.9.0: Report this
   expect(await particlesState(page)).toMatchObject({ on: false, source: 'page', points: 0 });
   expect(await storedSettings(page)).toBeNull();
   expect((await writesOf(page)).settings).toEqual([]);
@@ -639,7 +639,7 @@ test('Q10b. an unreadable mp.settings: the seed is shown, a change shows the toa
   const dialog = await openAppearance(page);
   await particleControls(dialog).reset.click();
   const words = await page.evaluate(async () => (await import('/src/fx/control.js')).PARTICLES_NOT_SAVED);
-  await expect(page.locator('.toast')).toHaveText(words);
+  await expect(page.locator('.toast .toast-text')).toHaveText(words); // Changes on purpose in v1.9.0: Report this
   expect(await particlesState(page)).toMatchObject({ count: 5000, source: 'page' });
   expect(await storedSettings(page)).toBe('{');
   expect((await writesOf(page)).settings).toEqual([]);

@@ -425,7 +425,7 @@ test('DT8b. A saves new lead times, classic deletes the task, A\'s Undo says the
   expect(writes, 'A wrote its own save and nothing since').toBeGreaterThan(0);
 
   await undoButton(page).click();
-  await expect(toastOf(page)).toHaveText(WORDS.undoMissing);
+  await expect(toastOf(page).locator('.toast-text')).toHaveText(WORDS.undoMissing); // Changes on purpose in v1.9.0: Report this
   expect(await rawList(page), 'the stored list is what classic left').toBe(before);
   expect((await taskWrites(page)).length, 'A wrote nothing').toBe(writes);
   expect((await storedList(page)).some((t) => t.id === id), 'the deleted item is not written back').toBe(false);

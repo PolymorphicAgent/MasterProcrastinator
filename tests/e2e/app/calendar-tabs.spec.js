@@ -420,7 +420,7 @@ test('CT7. classic writes during a held drag: nothing is drawn under it; retitle
   await expectHeld(page, '2026-12-23', { '2026-12-22': ['Clean the desk'] });
   await expect(chipsIn(page, '2026-12-28')).toHaveCount(0);
   await page.mouse.up();
-  await expect(toasts(page)).toHaveText(WORDS.dateChanged);
+  await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.dateChanged); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   expect((await storedItem(page, 't_ct_desk')).due).toBe('2026-12-28');
   await expect(chipsIn(page, '2026-12-28'), 'the draw that waited for the drag to end').toHaveText(['Clean the desk']);
@@ -432,7 +432,7 @@ test('CT7. classic writes during a held drag: nothing is drawn under it; retitle
   await expect.poll(() => cardTitles(page)).not.toContain('Call the bank');
   await expectHeld(page, '2026-12-30', { '2026-12-29': ['Call the bank'] });
   await page.mouse.up();
-  await expect(toasts(page)).toHaveText(WORDS.missing);
+  await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.missing); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   expect(await storedItem(page, 't_ct_call')).toBeUndefined();
   await expect(chipsIn(page, '2026-12-29')).toHaveCount(0);
@@ -469,7 +469,7 @@ test('CT7, a tab that heard nothing: classic re-dates during a held drag, the dr
   expect(await viewDue(page, 't_ct_desk'), 'the page still holds the old date').toBe('2026-12-22');
   const after = await rawList(page);
   await page.mouse.up();
-  await expect(toasts(page)).toHaveText(WORDS.dateChanged);
+  await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.dateChanged); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   expect(await rawList(page), 'the stored list is what classic left').toBe(after);
   expect(await taskWrites(page), 'this tab wrote nothing').toEqual([]);
@@ -554,7 +554,7 @@ test('CT9. a move that waits for the lock: the chip stays, the calendar is busy,
   // a second drag of it does not start
   await clearToasts(page);
   await dragChip(page, chipOf(cellOf(page, '2026-12-23'), 'Essay'), cellOf(page, '2026-12-24'), { hold: true });
-  await expect(toasts(page)).toHaveText(WORDS.datePending);
+  await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.datePending); // Changes on purpose in v1.9.0: Report this
   await expect(ghost(page)).toHaveCount(0);
   await page.mouse.up();
   await expect(taskDialog(page)).toHaveCount(0);
@@ -562,7 +562,7 @@ test('CT9. a move that waits for the lock: the chip stays, the calendar is busy,
   await clearToasts(page);
   await b.evaluate(() => window.__release());
   expect(await b.evaluate(() => window.__write)).toBe('written');
-  await expect(toasts(page)).toHaveText(WORDS.dateChanged);
+  await expect(toasts(page).locator('.toast-text')).toHaveText(WORDS.dateChanged); // Changes on purpose in v1.9.0: Report this
   await storeIdle(page);
   expect((await storedItem(page, 't_ct_essay')).due, 'B\'s date stays').toBe('2026-12-25');
   expect((await taskWrites(page)).length, 'no list write by A').toBe(written);
