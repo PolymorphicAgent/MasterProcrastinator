@@ -239,6 +239,43 @@ test.describe('dialogs', () => {
     expect(await page.evaluate(() => window.__t.d.result)).toBe('go');
   });
 
+  test('D11 a focused heading in the middle of a dialog: Tab goes to the first control after it, Shift+Tab to the last before it (U24-1)', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const button = (text) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        return b;
+      };
+      const heading = (text) => {
+        const h = document.createElement('h3');
+        h.tabIndex = -1;
+        h.textContent = text;
+        return h;
+      };
+      const content = [heading('Top'), button('First'), button('Second'), heading('Middle'), button('Third'), button('Fourth'), heading('End')];
+      window.__t = { d: openDialog(document, { title: 'Headings', content, actions: [{ label: 'Done', value: 'done' }] }) };
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    const from = async (heading, key, expected) => {
+      await dlg.getByRole('heading', { name: heading, exact: true }).focus();
+      await page.keyboard.press(key);
+      expect(await focusedName(page), `${key} from ${heading}`).toBe(expected);
+    };
+    await from('Middle', 'Tab', 'Third');
+    await from('Middle', 'Shift+Tab', 'Second');
+    await from('Top', 'Tab', 'First');
+    await from('Top', 'Shift+Tab', 'Close'); // only the cross stands before it
+    await from('End', 'Tab', 'Done');
+    await from('End', 'Shift+Tab', 'Fourth');
+    await from('Headings', 'Tab', 'Close'); // the dialog's own title
+    await from('Headings', 'Shift+Tab', 'Done'); // nothing stands before it: wrap to the last
+    await page.evaluate(() => window.__t.d.close());
+    await expect(dlg).toHaveCount(0);
+  });
+
   test('D10 a title that holds the first focus shows no focus ring; a control does after Tab', async ({ page }) => {
     await openReady(page);
     await page.evaluate(async () => {

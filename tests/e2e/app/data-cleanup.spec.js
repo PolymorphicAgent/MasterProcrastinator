@@ -129,6 +129,17 @@ test('SC1. the look finds what nothing uses, not what something holds or what wa
   await expect(deleteButton(dialog)).toBeVisible();
   await expect(findButton(dialog)).toBeHidden();
   await expect(dialog.locator('h3#data-files')).toBeFocused(); // the pressed button went away
+  // v2.0.0 (U24-1): Tab goes on from the heading, not to the dialog's ✕; Shift+Tab goes back to the control before it
+  await page.keyboard.press('Tab');
+  await expect(deleteButton(dialog), 'the next control after the heading').toBeFocused();
+  await dialog.locator('h3#data-files').focus();
+  await page.keyboard.press('Shift+Tab');
+  expect(await dialog.locator('h3#data-files').evaluate((h) => {
+    const active = document.activeElement;
+    const before = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const between = [...h.closest('dialog').querySelectorAll('button, [href], input, select, textarea')].filter((el) => el.getClientRects().length > 0 && !el.disabled && before(active, el) && before(el, h));
+    return { dialog: h.closest('dialog').contains(active), before: before(active, h), between: between.length, close: active.getAttribute('aria-label') === 'Close' };
+  }), 'Shift+Tab takes the control just before the heading').toEqual({ dialog: true, before: true, between: 0, close: false });
   const look = JSON.parse(await localOf(page, 'mp.cleanupCandidates'));
   expect({ ids: look.ids, bytes: look.bytes }).toEqual({ ids: ['f_classic', 'f_old'], bytes: 3072 });
   expect(look.scannedAt).toBeGreaterThanOrEqual(T0);

@@ -20,6 +20,8 @@
 //   const yes = await confirmDialog(document, { title, text, confirmLabel, cancelLabel, danger, initialFocus });
 //   topDialog()  the top open dialog this module made (its element) or null; the toasts and the menus host use it.
 //   trapStep(count, index, shift)  the pure step of the Tab trap.
+//   trapAround(list, active, shift)  its step from an element of the dialog that is no candidate, such as a heading that took the focus (v2.0.0, U24-1): the
+//                  position of the first candidate after it, Shift the last before it, wrapping.
 //
 // Every argument is checked before the first DOM access (so Node can run the checks), and a message names the function and the field, never
 // a value. Node and element checks use the document's own realm (`doc.defaultView`), never the globals `Node` and `Element`.
@@ -100,6 +102,24 @@ export function trapStep(count, index, shift) {
   return index + 1 >= count ? 0 : index + 1;
 }
 
+/**
+ * Pure (v2.0.0, U24-1): where a Tab goes from `active`, an element of the trap that is not one of `list` (the candidates, in DOM order): the position of the
+ * first candidate that follows it in the document, Shift the last that precedes it; wrapping when there is none on that side; -1 for an empty list.
+ */
+export function trapAround(list, active, shift) {
+  if (!Array.isArray(list)) throw new TypeError('trapAround: list must be an array');
+  if (active === null || typeof active !== 'object' || typeof active.compareDocumentPosition !== 'function') throw new TypeError('trapAround: active must be a node');
+  if (list.length === 0) return -1;
+  const side = shift ? 2 : 4; // Node.DOCUMENT_POSITION_PRECEDING and _FOLLOWING: Node has no `Node` here
+  const on = (el) => (active.compareDocumentPosition(el) & side) !== 0;
+  if (shift) {
+    const at = list.findLastIndex(on);
+    return at === -1 ? list.length - 1 : at;
+  }
+  const at = list.findIndex(on);
+  return at === -1 ? 0 : at;
+}
+
 /** The elements of `root` a Tab may reach, in DOM order (the brief's candidate rule; a radio group counts once). */
 function candidatesOf(root) {
   const all = [...root.querySelectorAll(CANDIDATES)].filter((el) => {
@@ -150,7 +170,8 @@ function onKeydown(e) {
   if (index === -1 && active !== null && active.tagName === 'INPUT' && active.type === 'radio' && active.name !== '') {
     index = list.findIndex((el) => el.tagName === 'INPUT' && el.type === 'radio' && el.name === active.name);
   }
-  const next = trapStep(list.length, index, e.shiftKey);
+  // a focused element of the dialog that is no candidate (a heading that took the focus) steps to its neighbours, not to the ends
+  const next = index === -1 && active !== null && top.dialog.contains(active) ? trapAround(list, active, e.shiftKey) : trapStep(list.length, index, e.shiftKey);
   if (next === -1) top.title.focus();
   else list[next].focus();
 }
