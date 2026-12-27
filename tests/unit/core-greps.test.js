@@ -123,11 +123,15 @@
 //             backups.js. core/reminders.js joins the lock callers (it takes its own hold) and PREVIEW_FILES.
 //   reminder  (v1.8.2) `Authorization` and `api/reminders` appear in src/ (comments included) only in src/net/reminders.js, which makes one `fetch` per
 //   requests  route; the word `keepalive` appears nowhere in src/: a request that outlives its page could land after another tab's Pause.
-//   feedback  (v1.9.0) src/net/feedback.js imports nothing and src/ui/dialog-feedback.js only dialogs.js, toasts.js, download.js and net/feedback.js;
+//   feedback  (v1.9.0) src/net/feedback.js imports nothing and src/ui/dialog-feedback.js only dialogs.js, toasts.js, download.js, net/feedback.js and
+//             (v1.9.1) net/feedback-send.js;
 //             neither names `fetch` (but for the report's two fixed sentences in net/feedback.js), `KEYS`, `hw.`, `mp.`, `createObjectURL` or
 //             `new Blob(`; `clipboard` appears in src/ only in dialog-feedback.js, and only as `clipboard.writeText`; that file has no `execCommand`,
 //             `location`, `ownerDocument` or `document.` member, and uses `doc` only for `createElement`, `activeElement`, `defaultView` and
 //             `getElementById('feedback-button')` (so no `querySelector` on the document), and never under another name. Both files join PREVIEW_FILES.
+//   send      (v1.9.1) `api/feedback` appears in src/ (comments included) only in src/net/feedback-send.js, which makes the one `fetch` of it (the fetch
+//             rule's count), imports nothing, and holds no `keepalive` or `Authorization` (comments included) and no storage name or `console`; only
+//             src/ui/dialog-feedback.js names that module. It joins PREVIEW_FILES.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -768,6 +772,8 @@ const PREVIEW_FILES = [
   'src/ui/lead-picker.js', 'src/ui/reminders-model.js', 'src/ui/settings/notifications.js',
   // v1.9.0: the feedback report and its form (skipped while missing)
   'src/net/feedback.js', 'src/ui/dialog-feedback.js',
+  // v1.9.1: the form's one request
+  'src/net/feedback-send.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -785,7 +791,8 @@ function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.m
 
 const FEEDBACK = 'src/net/feedback.js';
 const FEEDBACK_DIALOG = 'src/ui/dialog-feedback.js';
-const FEEDBACK_IMPORTS = ['./dialogs.js', './toasts.js', './download.js', '../net/feedback.js'];
+// Changes on purpose in v1.9.1 (item 5): the form sends, through the fifth.
+const FEEDBACK_IMPORTS = ['./dialogs.js', './toasts.js', './download.js', '../net/feedback.js', '../net/feedback-send.js'];
 /** The two sentences of a browser that net/feedback.js keeps, which hold the word `fetch`; written exactly so, and nothing else of the word. */
 const FETCH_SENTENCES = /'Failed to fetch'|'NetworkError when attempting to fetch resource\.'/g;
 const FEEDBACK_BANNED = [
@@ -852,6 +859,28 @@ function feedbackUses(sources) {
       const allowed = DOC_USES.includes(name)
         || (name === 'getElementById' && /^\s*\(\s*'feedback-button'\s*\)/.test(code.slice(m.index + m[0].length)));
       if (!allowed) found.push({ file, rule: `doc.${name ?? '[]'}` });
+    }
+  }
+  return found;
+}
+
+/** The one module that makes the feedback request (v1.9.1, item 5). */
+const FEEDBACK_SEND = 'src/net/feedback-send.js';
+const STORAGE_NAMES = /\b(?:localStorage|sessionStorage|indexedDB|caches|KEYS)\b|\bnavigator\s*\.\s*(?:locks|storage)\b|\bdocument\s*\.\s*cookie\b|['"`](?:hw|mp)\./;
+
+/** [{ file, rule }] for the route or its module named elsewhere, and for what the module itself may not hold. */
+function sendUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const code = stripComments(text);
+    if (file !== FEEDBACK_SEND) {
+      if (/api\/feedback/.test(text)) found.push({ file, rule: 'api/feedback' });
+      if (file !== FEEDBACK_DIALOG && /feedback-send/.test(code)) found.push({ file, rule: 'feedback-send' });
+      continue;
+    }
+    for (const spec of importsOf(code)) found.push({ file, rule: `import ${spec}` });
+    for (const [rule, re, judged] of [['keepalive', /keepalive/i, text], ['Authorization', /authorization/i, text], ['storage', STORAGE_NAMES, code], ['console', /\bconsole\b/, code]]) {
+      if (re.test(judged)) found.push({ file, rule });
     }
   }
   return found;
@@ -1999,7 +2028,8 @@ describe('fetch: a string or template literal with a same-origin path; no other 
   // Changes on purpose in v1.7.0 (item 3): the update check is the second caller, with one request.
   // Changes on purpose in v1.7.1 (item 4): the worker's side is the third: `/sw.js` (before an update, and with a `version.json` that is gone) and `/`.
   // Changes on purpose in v1.8.2 (item 2): the reminders, one request per route: unlock, schedule, topic, device, status, test and devices.
-  test('the real tree: fetch is called only in src/net/reminders.js seven times, src/net/updates.js once, src/net/worker.js three times and src/ui/project-md.js twice, with a same-origin literal each; no other network API', () => {
+  // Changes on purpose in v1.9.1 (item 5): Send's one request.
+  test('the real tree: fetch is called only in src/net/feedback-send.js once, src/net/reminders.js seven times, src/net/updates.js once, src/net/worker.js three times and src/ui/project-md.js twice, with a same-origin literal each; no other network API', () => {
     const sources = readSources();
     assert.deepEqual(fetchProblems(sources), []);
     assert.deepEqual(networkUses(sources), []);
@@ -2007,7 +2037,7 @@ describe('fetch: a string or template literal with a same-origin path; no other 
       .map(([f, t]) => [f, (stripComments(t).match(/\bfetch\s*\(/g) || []).length])
       .filter(([, n]) => n > 0)
       .sort();
-    assert.deepEqual(callers, [['src/net/reminders.js', 7], ['src/net/updates.js', 1], ['src/net/worker.js', 3], ['src/ui/project-md.js', 2]]);
+    assert.deepEqual(callers, [['src/net/feedback-send.js', 1], ['src/net/reminders.js', 7], ['src/net/updates.js', 1], ['src/net/worker.js', 3], ['src/ui/project-md.js', 2]]);
   });
 
   test('planted sources fail: a scheme, a protocol-relative start, an identifier, a call and a template that starts with ${', () => {
@@ -2716,15 +2746,17 @@ describe('feedback: the report and its form read nothing stored, send nothing an
     for (const f of [FEEDBACK, FEEDBACK_DIALOG]) assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
   });
 
-  test('planted: the report imports nothing, the form only its four', () => {
+  // Changes on purpose in v1.9.1 (item 5): net/feedback-send.js is the form's fifth import.
+  test('planted: the report imports nothing, the form only its five', () => {
     assert.deepEqual(inReport("import { x } from '../core/bus.js';"), ['import ../core/bus.js']);
     assert.deepEqual(inReport("import './x.js';"), ['import ./x.js']);
     assert.deepEqual(inReport("export { x } from './x.js';"), ['import ./x.js']);
     assert.deepEqual(inReport("const m = import('./x.js');"), ['import import(']);
-    const four = FEEDBACK_IMPORTS.map((spec, i) => `import { a${i} } from '${spec}';`).join('\n');
-    assert.deepEqual(inForm(four), []);
+    const five = FEEDBACK_IMPORTS.map((spec, i) => `import { a${i} } from '${spec}';`).join('\n');
+    assert.equal(FEEDBACK_IMPORTS.length, 5);
+    assert.deepEqual(inForm(five), []);
     assert.deepEqual(inForm("import {\n  a,\n  b,\n} from './dialogs.js';"), []);
-    assert.deepEqual(inForm(`${four}\nimport { readText } from '../core/storage.js';`), ['import ../core/storage.js']);
+    assert.deepEqual(inForm(`${five}\nimport { readText } from '../core/storage.js';`), ['import ../core/storage.js']);
     assert.deepEqual(inForm("import { x } from './list-model.js';"), ['import ./list-model.js']);
   });
 
@@ -2770,5 +2802,36 @@ describe('feedback: the report and its form read nothing stored, send nothing an
     ];
     for (const [line, expected] of cases) assert.deepEqual(inForm(line), expected, line);
     assert.deepEqual(rules({ 'src/ui/toasts.js': 'doc.body.append(el); const u = location.href;' }), [], 'only the two files are judged');
+  });
+});
+
+describe('send: one request of the feedback route, in one module that stores and logs nothing (v1.9.1)', () => {
+  const rules = (sources) => sendUses(sources).map((u) => u.rule);
+  const inSend = (line) => rules({ [FEEDBACK_SEND]: line });
+
+  test('the real tree has none of it; the module names the route and is in PREVIEW_FILES', () => {
+    const sources = readSources();
+    assert.deepEqual(sendUses(sources), []);
+    assert.ok(/fetch\('\/api\/feedback'/.test(sources[FEEDBACK_SEND] ?? ''), 'the rule is not vacuous');
+    assert.ok(PREVIEW_FILES.includes(FEEDBACK_SEND));
+  });
+
+  test('planted: the route and the module are named nowhere else, the form\'s import apart', () => {
+    assert.deepEqual(rules({ 'src/main.js': "fetch('/api/feedback');" }), ['api/feedback']);
+    assert.deepEqual(rules({ 'src/ui/dialog-feedback.js': '// posts to api/feedback' }), ['api/feedback']);
+    assert.deepEqual(rules({ 'src/main.js': "import { sendReport } from './net/feedback-send.js';" }), ['feedback-send']);
+    assert.deepEqual(rules({ 'src/ui/dialog-feedback.js': "import { sendReport } from '../net/feedback-send.js';" }), []);
+  });
+
+  test('planted: the module imports nothing and holds no keepalive, Authorization, storage name or log', () => {
+    const cases = [
+      ["import { x } from './feedback.js';", ['import ./feedback.js']], ['const o = { keepalive: true };', ['keepalive']], ['// with keepalive', ['keepalive']],
+      ["const h = { Authorization: t };", ['Authorization']], ['// no authorization header', ['Authorization']], ['localStorage.getItem(k);', ['storage']],
+      ['sessionStorage.setItem(k, v);', ['storage']], ['indexedDB.open(n);', ['storage']], ['caches.open(n);', ['storage']], ['navigator.locks.request(n, f);', ['storage']],
+      ['navigator.storage.estimate();', ['storage']], ['const c = document.cookie;', ['storage']], ["const k = 'mp.reminders';", ['storage']],
+      ['const k = KEYS.tasks;', ['storage']], ["console.warn('x');", ['console']],
+    ];
+    for (const [line, expected] of cases) assert.deepEqual(inSend(line), expected, line);
+    assert.deepEqual(inSend("const headers = { 'Content-Type': 'application/json' }; // no storage, no log"), []);
   });
 });
