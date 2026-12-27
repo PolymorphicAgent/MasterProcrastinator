@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`): every preset in forty-five scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, forty-five PNGs per preset per project: 1350), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`, v1.9.1 `feedback-failed`): every preset in forty-six scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, forty-six PNGs per preset per project: 1380), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -23,7 +23,7 @@
 // emptied and Move pressed: the error under the field), `search` (`v2-classic-edited`, the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and
 // `drag-cards` (`v1-classic-shared-files` with `hw.sort` absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up). v1.3.5's
 // `drag-cells` on the harness page left in v1.5.2, for the calendar's `cal-drag` (the harness page stays for the engine's own specs).
-// The third (`... in the dialog scenes`, v1.3.7; v1.4.4 adds `task-tiles`; v1.9.0 `feedback`, below, before `task-view`) has five, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
+// The third (`... in the dialog scenes`, v1.3.7; v1.4.4 adds `task-tiles`; v1.9.0 `feedback` and v1.9.1 `feedback-failed`, below, before `task-view`) has six, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
 // and attachment" with one removal staged: the struck row and its `removed on Save`), `task-tiles` (v1.4.4: ＋ New on `v1-classic-shared-files` with saved colors and icons and both defaults: the default color's tile and the default
 // icon's tile pressed, **Use theme color** shown, the third icon's record missing, so its tile shows the placeholder, and the first icon tile focused by the keyboard, so its × shows) and, last because its failing puts are an init
 // script of the page, `task-view` (`v1-classic-legacy-inline` under `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
@@ -95,12 +95,15 @@
 // device rows before it scrolls. What changes by design in v1.8.2 and is for Finalize's look review: every task and event dialog (Remind me's hint), `about`, `settings-about`
 // (the Privacy section and the Reminders section) and `whatsnew`.
 //
-// **Send feedback** (v1.9.0) has two scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer: a problem with steps and an email, the details ticked and the preview open, two errors
+// **Send feedback** (v1.9.0; `feedback-failed` v1.9.1) has three scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer: a problem with steps and an email, the details ticked and the preview open, two errors
 // dispatched as events with fixed stacks on the page's own address, so the log hears them, no page error is raised and their time is the fixed clock's; the form is
 // taller than a screen, so the window is the theme scenes' 1500 px and the preview is scrolled to its end), and `feedback-toast`, last of the list scenes (a failed
 // check-off's error message with **Report this** over the list, held by a hover as `bulk-skip` is: `holdsToast`). What changes by design in v1.9.0 and is for Finalize's look review: every shot that shows the
 // footer (Send feedback stands first in its hints), `settings-about` and `about` (the Send feedback button and ABOUT's paragraph), `whatsnew`, `event-filter` (the ⋯ menu has seven items) and every shot with an
 // error message (`bulk-skip` is a plain message; an error one has Report this).
+// The third (v1.9.1) is `feedback-failed`, after `feedback`: a problem sent and not delivered (the context's route answers 201 without an id, so the console
+// stays clean): the reason's line and the four buttons, no details, in the project's own window. What changes by design in v1.9.1 and is for Finalize's look
+// review: `feedback` (**Send**, the primary button now, and the new hints), `about`, `settings-about` and `whatsnew` (the privacy promise and the words on Send).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -122,6 +125,7 @@ import { WORDS } from '../../../src/ui/list-model.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { DATA_WORDS, backupWhen } from '../../../src/ui/data-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
+import { FEEDBACK_WORDS } from '../../../src/ui/dialog-feedback.js';
 import { THEME_WORDS } from '../../../src/ui/settings/theme-model.js';
 import { EDGE } from '../../../src/ui/pointer-drag.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
@@ -137,6 +141,7 @@ import {
 guard();
 
 const ACTIVE = 'hw.mp_active_theme_v1';
+const FEEDBACK_ROUTE = (url) => url.pathname === '/api/feedback';
 const THEMES = 'hw.mp_custom_themes_v1';
 const NOW = new Date(2026, 11, 19, 10, 0, 0); // the fixed clock of every scene that runs the app
 
@@ -571,8 +576,34 @@ const DIALOG_SCENES = [
       await expect(preview).toContainText('\n2. 10:00:00 TypeError: Cannot read properties of undefined');
       await preview.evaluate((el) => { el.scrollTop = el.scrollHeight; });
       for (const [what, shown] of [['the kind', dialog.getByRole('group', { name: 'Kind', exact: true })], ['the preview', preview],
-        ['Copy report', dialog.getByRole('button', { name: 'Copy report', exact: true })]]) await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
+        ['Copy report', dialog.getByRole('button', { name: 'Copy report', exact: true })], ['Send', dialog.getByRole('button', { name: 'Send', exact: true })]]) {
+        await expect(shown, `${what} is in the shot`).toBeInViewport({ ratio: 1 });
+      }
       await page.mouse.move(2, 2); // no tile or button is hovered
+    },
+  },
+  {
+    // v1.9.1: a report that wasn't delivered: the reason's line and the four buttons, no details. The route's answer is a 201 without an id (as for a report
+    // that is dropped), so the browser logs no failed load
+    name: 'feedback-failed',
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } });
+      await page.route(FEEDBACK_ROUTE, (route) => route.fulfill({ status: 201, contentType: 'application/json', body: '{"ok":true}' }));
+    },
+    finish: (page) => page.unroute(FEEDBACK_ROUTE),
+    reach: async (page) => {
+      await page.locator('#feedback-button').click();
+      const dialog = dialogNamed(page, 'Send feedback');
+      await dialog.getByRole('textbox', { name: 'What happened?', exact: true }).fill('The list jumps when I open a card.');
+      await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+      const line = dialog.getByRole('alert');
+      await expect(line).toHaveText(FEEDBACK_WORDS.notSent.undelivered);
+      await expect(dialog.getByRole('button', { name: 'Send', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(line).toBeInViewport({ ratio: 1 });
+      for (const name of ['Close', 'Download', 'Copy report', 'Send']) {
+        await expect(dialog.locator('.dlg-actions').getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });
+      }
+      await page.mouse.move(2, 2); // no button is hovered
     },
   },
   // last: its failing file puts are an init script of the page, so they would reach a later scene's seed
@@ -1294,7 +1325,8 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the dialog scenes @matrix`, async ({ page }, testInfo) => {
-    // four scenes of one load each (the New and Edit dialogs, the read-only one over the inline fixture under a failing file put, and the tile rows)
+    // six scenes of one load each (the New and Edit dialogs, the read-only one over the inline fixture under a failing file put, the tile rows, and the
+    // feedback form filled in and not delivered)
     test.setTimeout(140_000);
     await prepare(page);
     for (const scene of DIALOG_SCENES) await appScene(page, testInfo, id, scene);

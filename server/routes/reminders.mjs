@@ -26,6 +26,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { createAddr } from '../lib/addr.mjs';
+import { JSON_TYPE, answer, objectOf, readBody } from '../lib/body.mjs';
 import { MAX_DEVICES, TOPIC, createDevices } from '../lib/devices.mjs';
 import { matchKey, parseKeys } from '../lib/keys.mjs';
 import { createLimiter } from '../lib/limiter.mjs';
@@ -43,10 +44,7 @@ const globalFetch = (url, options) => globalThis.fetch(url, options);
 /** The most bytes a body may have: a schedule's, and any other route's. */
 const SCHEDULE_LIMIT = 262_144;
 const BODY_LIMIT = 4096;
-/** What a body's buffer starts with. It doubles as the body grows. */
-const FIRST_BUFFER = 1024;
 const BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/i;
-const JSON_TYPE = /^application\/json[ \t]*(?:;|$)/i;
 
 const MINUTE = 60_000;
 const UNLOCKS_PER_ADDRESS = { max: 10, windowMs: 10 * MINUTE };
@@ -71,80 +69,9 @@ function routeOf(target) {
   return null;
 }
 
-/**
- * The request's body: its bytes, 'too long' once it passes `limit`, or 'gone' when the connection ends first (the client
- * left, or the server's request timeout answered 408 and closed it). It never rejects.
- *
- * Each chunk is copied into one buffer, which doubles up to the limit, and none is kept: a device may have 60 bodies open,
- * and a body in chunks of one byte would otherwise cost an object of its own for every byte.
- */
-function readBody(req, limit) {
-  return new Promise((resolve) => {
-    // Destroyed already: no event would come.
-    if (req.destroyed) {
-      resolve('gone');
-      return;
-    }
-    let buffer = Buffer.allocUnsafe(Math.min(FIRST_BUFFER, limit));
-    let size = 0;
-    const end = (value) => {
-      req.off('data', onData);
-      // Let go of it: the listeners live as long as the request does.
-      buffer = null;
-      resolve(value);
-    };
-    const onData = (chunk) => {
-      const next = size + chunk.length;
-      // The rest still flows, to nobody.
-      if (next > limit) return end('too long');
-      if (next > buffer.length) {
-        const larger = Buffer.allocUnsafe(Math.min(limit, Math.max(next, buffer.length * 2)));
-        buffer.copy(larger, 0, 0, size);
-        buffer = larger;
-      }
-      chunk.copy(buffer, size);
-      size = next;
-    };
-    req.on('data', onData);
-    req.on('end', () => {
-      if (buffer !== null) end(buffer.subarray(0, size));
-    });
-    // Either comes when the connection goes before the body's end. After 'end' they change nothing.
-    req.on('error', () => end('gone'));
-    req.on('close', () => end('gone'));
-  });
-}
-
-/** The plain object a body holds as JSON, or null. Nothing is copied from it: each field is read by field(). */
-function objectOf(bytes) {
-  let value;
-  try {
-    value = JSON.parse(bytes.toString('utf8'));
-  } catch {
-    return null;
-  }
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
 /** The object's own string `name`, or null. */
 function field(object, name) {
   return object !== null && Object.hasOwn(object, name) && typeof object[name] === 'string' ? object[name] : null;
-}
-
-/** Does the request announce a body? Its headers say so, not req.complete, which is false for any request at first. */
-function announcesBody(req) {
-  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
-}
-
-/** Answer with `value` as JSON (undefined: no body). `bodyRead`: the request's body was read to its end. */
-function answer(req, res, status, value, { headers = {}, bodyRead = false } = {}) {
-  const payload = value === undefined ? undefined : Buffer.from(JSON.stringify(value), 'utf8');
-  res.writeHead(status, {
-    ...(payload ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': payload.length } : {}),
-    ...headers,
-    ...(!bodyRead && announcesBody(req) ? { Connection: 'close' } : {}),
-  });
-  res.end(payload);
 }
 
 /** The handler of a module that is not on. The hook never calls it: it answers 404 itself then. */

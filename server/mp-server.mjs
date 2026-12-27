@@ -19,11 +19,13 @@
 // when tools/stamp.mjs is beside this server's folder; the start lines then name the build.
 //
 // An optional module, server/routes/reminders.mjs (v1.8), is mounted before the server listens if the file exists, found
-// from this file's own location (lib/modules.mjs). SIGTERM and SIGINT shut down in order (lib/lifecycle.mjs) and print
+// from this file's own location (lib/modules.mjs). The feedback route (v1.9.1, lib/feedback-proxy.mjs) is part of the
+// server and mounted the same way, from the FEEDBACK_ settings; without its key it is off. SIGTERM and SIGINT shut down in order (lib/lifecycle.mjs) and print
 // "mp-server: stopped". --new-key hands the rest of the command line to server/lib/keys.mjs (v1.8) and starts no server.
 //
 // Logging: no access log. Start lines (mode, root, port, url, the dev features), the shutdown line, start-up errors, and
-// error lines made of a fixed message and at most an error's code or name (lib/log.mjs).
+// error lines made of a fixed message and at most an error's code or name (lib/log.mjs). lib/feedback-proxy.mjs prints its
+// own lines (a wrong setting, a report not delivered), none with a value of a setting or a request.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from './lib/cli.mjs';
 import { createMpServer } from './lib/create-server.mjs';
 import { isLoopbackAddress } from './lib/devguard.mjs';
+import { mountFeedback } from './lib/feedback-proxy.mjs';
 import { createLive } from './lib/live.mjs';
 import { installShutdown } from './lib/lifecycle.mjs';
 import { errorLabel } from './lib/log.mjs';
@@ -85,11 +88,14 @@ async function main() {
     return fail(message, code);
   };
 
+  // No file and no timer: there is nothing of it to close.
+  const feedback = mountFeedback(process.env);
+
   const live = opts.dev ? await createLive(root) : null;
 
   let mp;
   try {
-    mp = createMpServer({ root, dev: opts.dev, host: opts.host, cspMode: opts.cspMode, reminders: mounted, live });
+    mp = createMpServer({ root, dev: opts.dev, host: opts.host, cspMode: opts.cspMode, reminders: mounted, feedback, live });
   } catch (err) {
     return failAndClose(err.message);
   }

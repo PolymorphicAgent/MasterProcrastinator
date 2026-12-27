@@ -508,6 +508,24 @@ describe('each check on canned responses', () => {
     assert.equal(byId(await run(health('{}', { status: 500 })), 'health').ok, false);
   });
 
+  // v1.9.1: the server names feedback only while it isn't off, so there are three answers: none, on and misconfigured.
+  test('health: without "feedback" the detail is as before, "on" is named, "misconfigured" fails by name', async () => {
+    const health = (body) => world({ change: (req, res) => (req.path === '/api/health' ? { ...res, body: Buffer.from(body) } : res) });
+    const of = async (body) => byId(await run(health(body)), 'health');
+    assert.deepEqual(await of('{"ok":true,"reminders":"off"}'), { id: 'health', ok: true, detail: 'ok, reminders off' });
+    assert.equal((await of('{"ok":true,"reminders":"on","feedback":"on"}')).detail, 'ok, reminders on, feedback on');
+    assert.equal((await of('{"ok":true,"reminders":"off","feedback":"on"}')).detail, 'ok, reminders off, feedback on');
+    const mis = await of('{"ok":true,"reminders":"on","feedback":"misconfigured"}');
+    assert.equal(mis.ok, false);
+    assert.match(mis.detail, /^feedback: misconfigured/);
+    for (const odd of ['"off"', '"perhaps"', 'true', 'null']) {
+      const r = await of(`{"ok":true,"reminders":"off","feedback":${odd}}`);
+      assert.deepEqual([r.ok, r.detail], [false, 'feedback: unexpected value'], odd);
+    }
+    // Both wrong: the reminders line comes first.
+    assert.match((await of('{"ok":true,"reminders":"misconfigured","feedback":"misconfigured"}')).detail, /^reminders: misconfigured/);
+  });
+
   test('public mode: an IP literal is a warning, the checks still run', async () => {
     const r = await run(world(), 'public', 'https://203.0.113.9');
     assert.equal(r[0].id, 'public-host');

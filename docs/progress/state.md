@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-27 (v1.9.0's Finalize), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-27 (v1.9.1's Finalize), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM.
 
 ## Now
@@ -128,21 +128,29 @@ this file at the next Finalize.
 - **CP-3b is signed off** (2026-12-27, `docs/progress/checkpoints.md`): `main` at f72f2e4 is live at todo.polimorph.dev
   (stamp 1.8.3, build 2e02d6440bc9be5e); no tag. Its choices kept their defaults. Deferred from v1.8.3: the intermittent
   `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` on Windows, and U24-1.
-- **v1.9.0 (Feedback dialog) is done (merge pending):** "Send feedback" (footer, ⋯, About, and **Report this** on error
+- **v1.9.0 (Feedback dialog) is merged (d545bc5):** "Send feedback" (footer, ⋯, About, and **Report this** on error
   messages) makes a plain-text report that can be copied or downloaded; **nothing is sent or stored**. Uncaught errors are
   noted in memory, a message kept only in a known form. No storage key, data shape, migration or request. Stamp 1.9.0.
   Review: one major (the refusal line out of view on a phone) and eight minors or nits, all fixed in Finalize. Told and
   provisional points (CP-4's): `docs/decisions.md` and `docs/progress/v1.9.0.md`.
-- **Next step: v1.9.1 (Unify with Folio's feedback service, ★).** Its gate is answered (`docs/decisions.md`): Folio's
-  refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository. Folio's
-  compose file puts the review panel on 8384 and the public feedback API on 8383: **check which in v1.9.1** before the
-  proxy is written.
+- **v1.9.1 (Unify with Folio's feedback service, ★) is done (merge pending):** Send feedback has its **Send**: this site's
+  server checks the report (`POST /api/feedback`, off without `FEEDBACK_PROXY_KEY`) and hands it to Folio over the private
+  Docker network `mp-feedback`; the form, ABOUT and README carry the privacy promise for reminders and feedback. No
+  storage key, data shape or migration. Stamp 1.9.1. Review: no blocker or major; 13 minor or nit findings, all fixed in
+  Finalize. Told and provisional points (CP-4's): `docs/decisions.md` and `docs/progress/v1.9.1.md`.
+- **Folio's half waits for the owner:** branch `feat/mp-feedback` in the Folio repository (the checkout beside this one),
+  never pushed or merged by an agent. Its server and deploy suites passed; **its unit and browser suites were not run**
+  (their setup downloads), so the owner runs them where that setup exists before merging (or approves the downloads and
+  an agent runs them; source and size asked first).
+- **Next step: v2.0.0 (Final review, test, release, ★, CP-4).** What CP-4 checks of v1.9.1 is in
+  `docs/progress/v1.9.1.md` ("What this version leaves for CP-4" and "Untestable here").
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
-None.
+None here once v1.9.1 is merged. In the Folio repository, `feat/mp-feedback` (above) waits for the owner; its worktree is
+removed (a CP-4 fix adds it again).
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
@@ -194,6 +202,8 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.8.1 reminder schedules and the ntfy scheduler (★) | 724fafd | `server/lib/{schedules,statefile,scheduler,ntfy}.mjs` (new), `server/routes/reminders.mjs`, `server/lib/{devices,keys}.mjs`; `tests/server/reminders*`, `tests/helpers/mpserver.js` (`childEnv`); no client, deploy or vendor file, no stamp |
 | v1.8.2 reminders in the app (★) | the merge after its Finalize commit | `src/core/reminders.js`, `src/net/reminders.js`, `src/ui/{reminders-model,lead-picker}.js`, `src/ui/settings/notifications.js` (new); `schema.js`, `whatsnew.js`, `main.js`, `dialog-task.js`, `task-model.js`, `list.js`, `settings/{dialog,about}.js`, `settings.css`; `v1/{index.html,ABOUT.md,js/triggers.js,css/styles.css}`; `ABOUT.md`, `README.md`, `version-readmes/1.8.md`; the matrix at 43 scenes (1290 PNGs); stamp `1.8.2`; no server, deploy or vendor file |
 | v1.8.3 release 1.8 (CP-3b) | the merge after its Finalize commit | `deploy/{docker-compose.mp.yml,.env.example,README.md,Dockerfile}`, `tools/check-container.mjs` (`reminders`), `v1/css/readmeModal.css` (B40), `version-readmes/{1.7,1.8}.md`, `ABOUT.md`, `.gitignore`; `tests/server/deploy-reminders.test.js`, `deploy-parse.js`' `parseDotenv` and `interpolate`; stamp `1.8.3`; no `server/`, `src/`, `styles/` or vendor file |
+| v1.9.0 feedback dialog | d545bc5 | `src/net/feedback.js`, `src/ui/dialog-feedback.js` (new); `toasts.js`, `download.js`, the shell, About, `main.js`, `whatsnew.js`; `version-readmes/1.9.md`, `ABOUT.md`; stamp `1.9.0`; nothing sent or stored; no server, deploy, classic or vendor file |
+| v1.9.1 Unify with Folio's feedback service (★) | the merge after its Finalize commit | `server/lib/{feedback-proxy,report,body}.mjs`, `src/net/feedback-send.js` (new); `mp-server.mjs`, `create-server.mjs`, `routes/reminders.mjs` (the body helpers moved), `dialog-feedback.js`, `overlays.css`, `check-host.mjs`, `deploy/` (the network `mp-feedback`, two settings); `ABOUT.md`, `README.md`, `version-readmes/1.9.md`; `feedback-send.spec`, the matrix at 46 scenes (1380 PNGs); stamp `1.9.1`; Folio's branch `feat/mp-feedback`; no stored data, `v1/`, `sw.js` outside the stamp or vendor file |
 
 ## Merge order (roadmap §7)
 
@@ -257,6 +267,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.8.2's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.2 3bff8d9 | 7256 | 836 | 4988 passed, 453 skipped, 1 load failure (`[webkit] events-list` EL1); timing, run alone, 88 passed, 2 skipped | first pass 21.1 min, timing 18.6 min (another project's tests on the machine); matrix 1290 PNGs in 4.8 min at 7 workers |
 | New machine, v1.8.3's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.8.3 7d8b015 | 7295 | 848 | 4994 passed, 453 skipped, 1 load failure (`[webkit] events-list` EL1, 3 of 3 alone; 5448 listed); timing pass 88 passed, 2 skipped (run alone); `tests/e2e/sw/` 59 passed, 2 skipped; no matrix | first pass 24.7 min, timing 12.3 min (other work on the machine, load up to about 90) |
 | New machine, v1.9.0's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.9.0 b816d89 | 7418 | 849 | 5043 passed, 457 skipped, 1 load failure (`[webkit] events-list` EL1, 3 of 3 alone; 5501 listed); timing pass 88 passed, 2 skipped (run alone); `tests/e2e/sw/` 59 passed, 2 skipped; the matrix 300 passed, 1350 PNGs | first pass 21.0 min, timing 11.7 min (other work on the machine) |
+| New machine, v1.9.1's Finalize | 28 logical | about 62 GB | 10 (`MP_WORKERS`) | v1.9.1 ae7d787 | 7471 | 904 | 5058 passed, 477 skipped, 1 load failure (`[webkit] events-list` EL1, 3 of 3 alone; 5536 listed); timing pass 88 passed, 2 skipped (run alone); `tests/e2e/sw/` 59 passed, 2 skipped; the matrix 300 passed, 1380 PNGs | first pass 21.3 min, timing 11.9 min (other work on the machine, load up to about 60) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -391,6 +402,8 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   project's suite ran on the machine during Finalize (load averages up to about 200).
 - **v1.8.3 (integrate and Finalize), at 10 workers:** `[webkit] events-list` EL1 again in both (60 s test timeout with the load near 50 and near 90; 3 of 3 alone at 12 to 17 s); no test changed.
 - **v1.9.0 (build, integrate and Finalize), at 8 and 10 workers:** `[webkit] events-list` EL1 again (Integrate and Finalize; 60 s test timeout; 3 of 3 alone at 12 s), `data-notices` N9 (Parts 2 and 3; 3 of 3 alone) and, once in a run of the changed specs, `task-keys` K7 (received "typ"; 3 of 3 alone); no test changed.
+- **v1.9.1 (integrate and Finalize), at 10 workers:** `[webkit] events-list` EL1 in both, `pointer-drag` PD4 (Integrate; both 60 s test timeouts) and `bugs-b21` B21
+  (Integrate, "an octet-stream URL gives a download"; Finalize, "a read held across two dialogs", in a second run started by mistake and stopped), each 3 of 3 alone; no test changed.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

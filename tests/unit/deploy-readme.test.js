@@ -6,12 +6,14 @@
 //     would be resolved from deploy/ and Docker would create an empty folder there);
 //   - every check-host and check-container command parses with the tool's exported parseArgs;
 //   - the phrases the owner relies on are there, and the rollback section holds its own;
-//   - (v1.8.3) "Reminders (v1.8)" against the server: the settings, their defaults, the key command, every log line.
+//   - (v1.8.3) "Reminders (v1.8)" against the server: the settings, their defaults, the key command, every log line;
+//   - (v1.9.1) "Feedback (v1.9.1)" against the server, and the sentences and rows about Folio's network.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { DEFAULT_URL } from '../../server/lib/feedback-proxy.mjs';
 import { DEFAULT_SERVER } from '../../server/lib/ntfy.mjs';
 import { parseBudgets } from '../../server/lib/scheduler.mjs';
 import { checkReminders, parseArgs as parseCheckContainer } from '../../tools/check-container.mjs';
@@ -307,19 +309,28 @@ function linesPrinted(rel, only = () => true) {
     .join('\n');
   return [...code.matchAll(/[`'"]mp-server: ((?:\$\{[^}]*\}|[^`'"])*)/g)]
     .map((m) => m[1].replace(/\\n$/, '').replace(/\$\{[^}]*\}/g, '<>'))
+    .flatMap((line) => expandHandler(code, line))
     .filter(only);
+}
+
+/** create-server.mjs prints one line for every handler it serves, named by the call: "reminders handler failed (<>)". */
+function expandHandler(code, line) {
+  if (!line.startsWith('<> handler failed')) return [line];
+  const names = [...code.matchAll(/callModule\(req, res, [\w.]+, '(\w+)'\)/g)].map((m) => m[1]);
+  assert.ok(names.length >= 2, `the calls name ${names.length} handlers`);
+  return names.map((name) => line.replace('<>', name));
 }
 
 describe('the README\'s "Reminders (v1.8)"', () => {
   const reminders = section('Reminders \\(v1\\.8\\)');
   const flat = flatten(reminders);
 
-  test('it stands between "The service worker" and "Rollback"', () => {
+  test('it stands between "The service worker" and "Feedback"', () => {
     const headings = [...README.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     const at = headings.indexOf('Reminders (v1.8)');
     assert.ok(at > 0, 'there is a Reminders heading');
     assert.equal(headings[at - 1], 'The service worker (v1.7.1)');
-    assert.equal(headings[at + 1], 'Rollback');
+    assert.equal(headings[at + 1], 'Feedback (v1.9.1)');
   });
 
   test('it names the nine settings and the phrases the owner relies on', () => {
@@ -417,5 +428,114 @@ describe('the README\'s "Reminders (v1.8)"', () => {
       assert.ok(trouble.includes(row), row);
     }
     assert.match(trouble, /\| `reminders: misconfigured` in .*"Reminders \(v1\.8\)"/);
+  });
+});
+
+// v1.9.1 (brief item 3): the feedback runbook, checked against the server files it describes.
+describe('the README\'s "Feedback (v1.9.1)"', () => {
+  const feedback = section('Feedback \\(v1\\.9\\.1\\)');
+  const flat = flatten(feedback);
+
+  test('it stands between "Reminders" and "Rollback", and has its content', () => {
+    const headings = [...README.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+    const at = headings.indexOf('Feedback (v1.9.1)');
+    assert.ok(at > 0, 'there is a Feedback heading');
+    assert.equal(headings[at - 1], 'Reminders (v1.8)');
+    assert.equal(headings[at + 1], 'Rollback');
+    assert.ok(feedback.length > 2000, 'the section has content');
+  });
+
+  test('the key, the order, recreate, TRUSTED_PROXY_CIDRS, the health line, a test report, the key change and turning off', () => {
+    assert.ok(commands.includes('openssl rand -hex 32'), 'the key command');
+    for (const phrase of [
+      'never committed',
+      'Deploy this site first',
+      'Never make it by hand',
+      'uncomment its two `mp-feedback` places',
+      '`PANEL_KEY` must be set there: this site\'s container can reach the panel\'s port over the network',
+      '**Needed even with reminders off**, else all visitors share one report limit. It **never** holds the `mp-feedback` network',
+      '**Not `docker compose restart`**: it keeps the old settings',
+      'its `health` line must end in `feedback on`',
+      '**One test report.**',
+      'press **Send**',
+      'A new key** goes into both `.env` files, then both containers are recreated',
+      '**Off:** remove `FEEDBACK_PROXY_KEY` from `deploy/.env` and recreate',
+      '`docker inspect mp` and `docker compose config` show the key',
+    ]) assert.ok(flat.includes(phrase), `the section says: ${phrase}`);
+    // The order: the network first, then Folio's lines and key, then the key here.
+    const order = ['**Deploy this site first**', '**Folio**, following its README', '**The lines in `deploy/.env`**'].map((t) => flat.indexOf(t));
+    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), `the steps in order: ${order}`);
+  });
+
+  test('once Folio has joined it needs the network: stop and up -d, not down, and the way out', () => {
+    assert.match(flat, /\*\*Once Folio has joined, it needs `mp-feedback` to start\.\*\* Here use `stop` and `up -d`, not `down`/);
+    assert.match(flat, /with Folio running, `down` can't remove `mp-feedback` and says so \(harmless\); with Folio stopped it does, as a network prune does, and Folio's next `up` fails/);
+    assert.match(flat, /The way out: `up -d` here first, which makes it again, then `up -d` for Folio \(add `--force-recreate` if it still says so\); or comment Folio's two places out again, the only way after a rollback of this site to before v1\.9\.1\. Never make the network by hand/);
+    assert.match(flatten(section('Rollback')), /To a commit before v1\.9\.1 Send is gone, and its compose file makes no `mp-feedback`.*comment Folio's two places out again/);
+  });
+
+  test('the settings table gives the server\'s default address and says that it must end in /api/feedback/mp', () => {
+    const rows = new Map(feedback.split('\n').filter((l) => /^\| `[A-Z_]+` \|/.test(l)).map((l) => {
+      const cells = l.split('|').map((c) => c.trim());
+      return [cells[1].replace(/`/g, ''), cells];
+    }));
+    assert.deepEqual([...rows.keys()].sort(), ['FEEDBACK_PROXY_KEY', 'FEEDBACK_URL']);
+    assert.equal(rows.get('FEEDBACK_URL')[3], `\`${DEFAULT_URL}\``);
+    assert.match(rows.get('FEEDBACK_URL')[2], /must end in `\/api\/feedback\/mp`/);
+    assert.match(flat, /\*\*never an `http:` address outside the shared network\*\*: the key, the reports and the visitors' addresses would be readable on the way/);
+    assert.match(flat, /\*\*Leave `FEEDBACK_URL` unset on one host\.\*\*/);
+  });
+
+  const PRINTED = [
+    ['server/lib/feedback-proxy.mjs', 2],
+    ['server/lib/addr.mjs', 1],
+    ['server/lib/create-server.mjs', 1, (l) => l.includes('feedback')],
+  ];
+  const holes = (text) => text.replace(/<[^<>\n]+>/g, '<>');
+
+  test('every line of the log table is one that those files print', () => {
+    const table = feedback.split('### What the log says')[1] ?? '';
+    const rows = table.split('\n').filter((l) => l.startsWith('| `')).map((l) => holes(l.split('`')[1]));
+    assert.equal(rows.length, 4, `the table has ${rows.length} lines`);
+    const printed = PRINTED.flatMap(([file, , only]) => linesPrinted(file, only));
+    for (const row of rows) assert.ok(printed.includes(row), `no server file prints: ${row}`);
+  });
+
+  test('every log line the feedback files print is in the section, word for word', () => {
+    const said = holes(feedback);
+    for (const [file, least, only] of PRINTED) {
+      const lines = linesPrinted(file, only);
+      assert.ok(lines.length >= least, `${file}: ${lines.length} lines found, at least ${least} expected`);
+      for (const line of lines) assert.ok(said.includes(`\`${line}\``), `the section lacks ${file}'s line: ${line}`);
+    }
+  });
+
+  test('the Troubleshooting rows: misconfigured, health not naming it, and "not delivered" by its last value', () => {
+    const trouble = section('Troubleshooting');
+    for (const row of [
+      "| `feedback: misconfigured` in `check-host`'s `health` (from v1.9.1) |",
+      "| `check-host`'s `health` doesn't name feedback after you turned it on |",
+      '| `feedback not delivered` with `(last: 403)` | The two keys differ |',
+      '| `feedback not delivered` with `(last: 404)` | Folio is older than its route for these reports, or has no valid key |',
+      "| `feedback not delivered` with `(last: ENOTFOUND)`, `(last: EAI_AGAIN)`, `(last: ECONNREFUSED)` or `(last: EHOSTUNREACH)` | Folio isn't on the `mp-feedback` network, or isn't running |",
+      "| Folio's `up` says that the network `mp-feedback` (or a network id) was not found (from v1.9.1) | This site's `down` or a network prune removed it | `up -d` here first, then `up -d` Folio (add `--force-recreate` if it still says so), or comment Folio's two places out |",
+      '| `feedback not delivered` with `(last: timeout)` |',
+      '| `feedback not delivered` with `(last: no id)` |',
+    ]) assert.ok(trouble.includes(row), row);
+  });
+
+  test('the log table says what the sender was told, and the last row what Folio\'s statuses mean', () => {
+    assert.match(flat, /The sender was told that it couldn't be delivered or that it isn't certain it arrived; when Folio itself refused it, that the server didn't accept it \(`400`, `413`\) or that there were too many reports \(`429`\)/);
+    const trouble = section('Troubleshooting');
+    assert.ok(trouble.includes("| Folio refused the report (`400`, `413`; `429` for one network's limit; `503` for its hourly limit or a full store), couldn't write it (`500`: check Folio's disk and data folder; its log says `a report couldn't be kept`), or the connection broke (`ECONNRESET`, `closed`) |"));
+  });
+
+  test('the rest of the README follows: the pre-check, Cloudflare\'s addresses and the shared limit of the log table', () => {
+    const cloudflare = flatten(section('Cloudflare settings for this hostname'));
+    assert.match(cloudflare, /With reminders or feedback on, the unlock limit and the report limit are counted per address and need `CF-Connecting-IP`/);
+    const reminders = flatten(section('Reminders \\(v1\\.8\\)'));
+    assert.match(reminders, /everybody shares one limit, for unlocking and for reports\. Requests about reminders and feedback reports can cause it/);
+    assert.match(reminders, /there is no line and everybody shares one limit, for unlocking and for reports\./);
+    assert.ok(!README.includes('Only requests about reminders can cause it'), 'the old sentence is gone');
   });
 });

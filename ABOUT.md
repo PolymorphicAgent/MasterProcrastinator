@@ -1,5 +1,5 @@
 # Master Procrastinator
-A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders.
+A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders or send feedback.
 
 ## The new version
 This is the new version of Master Procrastinator. It is still being built, so some things you know from the classic version arrive over the next updates. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other.
@@ -11,11 +11,12 @@ To keep opening the classic version in this browser, turn on **Always open class
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
 ## Privacy
-Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. One feature is off until you turn it on, and sends data only while it is on:
+Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app's own files, so it opens without a connection, and downloads a new copy when there is a new version. Two features send something of yours, each only when you choose it:
 
-- **Reminders:** due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, where anyone who knows the topic can read them. Turning reminders off deletes this device's data from the reminder server.
+- **Reminders,** while they are on: due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, where anyone who knows the topic can read them. Turning reminders off deletes this device's data from the reminder server.
+- **Feedback,** when you press Send: exactly what its preview shows, and how many seconds the form was open, which is checked and not kept. A report is kept on the owner's server for up to a year (30 days once handled), and the owner's alert names only its kind.
 
-Reminders see your network address, used only in memory to limit abuse and never stored. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
+Both see your network address, used only in memory to limit abuse and never stored. The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.
 
 ## Your tasks
 - Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder, or use **↑ Move to top**, **⇄ Swap with…** and the ⋯ menu; **＋ New task here** under a card adds a task right after it (all in Manual order, with Undo). **Move to date…**, in the ⋯ menu of an active card, gives it another date (with Undo), under any search or sort.
@@ -89,6 +90,6 @@ Some preset colors were adjusted a little so text reaches a contrast of 4.5:1 (W
 - The color of delete and other destructive actions is lighter in Solar Warm and High Contrast: `#f87171` → `#fca5a5`.
 
 ## Found a bug or have an idea?
-**Send feedback**, at the bottom of the page, at the end of the **⋯** menu and in **Settings ⚙️ › About**, makes a report of a problem or an idea that you write, with your email and technical details only if you add them. Copy it or download it and pass it on yourself: Send feedback sends nothing. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report first. An error message that pops up without a button of its own has **Report this**, which starts a report with it.
+**Send feedback**, at the bottom of the page, at the end of the **⋯** menu and in **Settings ⚙️ › About**, makes a report of a problem or an idea that you write, with your email and technical details only if you add them. **Send** passes it to the site's owner, exactly as **Show the report** shows it (see **Privacy**). **Copy report** and **Download** give it to you to pass on yourself, and they work when it can't be sent. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report before you send it or pass it on. An error message that pops up without a button of its own has **Report this**, which starts a report with it.
 
 [Open an issue on GitHub](https://github.com/PolymorphicAgent/MasterProcrastinator/issues) and tag it `bug` or `feature-request`.

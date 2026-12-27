@@ -393,7 +393,7 @@ src/
           raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
   theme/  presets engine draft library color forcedark usercolor
   fx/     particles
-  net/    updates worker reminders (v1.8.2) feedback
+  net/    updates worker reminders (v1.8.2) feedback feedback-send (v1.9.1)
 styles/   tokens.css base.css layout.css + one file per component group
 vendor/   three/0.149.0/{three.min.js,three.module.js} · marked/15.0.12/{marked.min.js,marked.esm.js}
           fonts/{share-tech-mono,inter}/5.3.0/ (woff2 + OFL) · MANIFEST.json
@@ -402,7 +402,7 @@ v1/       classic 1.1, the only copy since the switch-over, self-contained (inde
           version-readmes/); the root js/ and css/ are gone
 sw.js · manifest.webmanifest · version.json
 server/   mp-server.mjs + lib/ (headers allowlist paths mime static tombstone log addr limiter keys devices
-          schedules scheduler ntfy feedback-proxy) + routes/reminders.mjs — Node, no dependencies
+          schedules scheduler ntfy feedback-proxy report body) + routes/reminders.mjs — Node, no dependencies
 deploy/   Dockerfile · docker-compose.mp.yml · .env.example · README.md   (.dockerignore sits at the repo root)
 tests/    unit/ server/ e2e/ fixtures/ helpers/ harness/ (dev-only pages)
 tools/    stamp.mjs · check-host.mjs · check-container.mjs
@@ -1261,6 +1261,10 @@ item's types, v1.2.5). File references follow §4.12.
   only), optional email, and technical details only when ticked.
   - It uses Folio's report shape: the fields and limits of Folio's `validate()`. Its honeypot `website`, `elapsed` and a
     30-second cooldown come with Send (v1.9.1).
+  - **What a send adds** (v1.9.1) to the report the preview shows is `v: 1`, `website` and `elapsed` (the seconds since
+    the form opened; checked, not kept). The hidden field's own text never leaves the page: `website` is `''` when it is
+    blank, else the fixed word `filled`. A report with a filled-in hidden field, or sent in under 3 seconds, is dropped:
+    nothing is kept or forwarded, and the answer has no `id`, so the form doesn't say that it was sent.
   - The technical details are the build, browser, OS, viewport and the last 5 errors. Of an error's message only a known
     form is kept; any other message becomes `message left out`. Each message is capped at 500 characters.
   - Task data is never included, but one word of it can turn up in an error's message, which the preview shows.
@@ -1271,20 +1275,22 @@ item's types, v1.2.5). File references follow §4.12.
 - **Privacy promise (SEC-9).** From v1.7.0, ABOUT, README and the About tab carry this text
   (each version adjusts it as features arrive; v1.7.0 carries it without the two features, and v1.8.2 and v1.9.1 add
   their bullets; its exact words are in `docs/progress/v1.7.0.md`, item 9). v1.8.2 carries it with one feature: "One
-  feature is off until you turn it on, and sends data only while it is on:", the Reminders bullet below, and "Reminders
+  feature is off until you turn it on, and sends data only while it is on:", the Reminders bullet, and "Reminders
   see your network address, used only in memory to limit abuse and never stored." before the Cloudflare sentence
-  (`docs/progress/v1.8.2.md`, item 8):
+  (`docs/progress/v1.8.2.md`, item 8). v1.9.1 carries it with both, in the words below
+  (`docs/progress/v1.9.1.md`, item 6):
 
-  > Your tasks stay in this browser. The app checks this site for updates. Two features are off until you turn them on,
-  > and send data only when you use them:
-  > - **Reminders:** due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server
-  >   and delivered through ntfy.sh, where anyone who knows the topic can read them. Turning reminders off deletes this
-  >   device's data from the reminder server.
-  > - **Feedback:** exactly what its preview shows. A report is kept on the owner's server for up to a year (30 days once
-  >   handled), and the owner's alert names only its kind.
+  > Your tasks stay in this browser. The app checks this site for updates. Two features send something of yours, each
+  > only when you choose it:
+  > - **Reminders,** while they are on: due times, titles only if you choose, and your ntfy topic. They are stored on the
+  >   reminder server and delivered through ntfy.sh, where anyone who knows the topic can read them. Turning reminders off
+  >   deletes this device's data from the reminder server.
+  > - **Feedback,** when you press Send: exactly what its preview shows, and how many seconds the form was open, which is
+  >   checked and not kept. A report is kept on the owner's server for up to a year (30 days once handled), and the
+  >   owner's alert names only its kind.
   >
-  > Both features see your network address, used only in memory to limit abuse and never stored. The site is served
-  > through Cloudflare, which carries this traffic. The server keeps no access logs.
+  > Both see your network address, used only in memory to limit abuse and never stored. The site is served through
+  > Cloudflare, which carries this traffic. The server keeps no access logs.
 
 ## 6. Testing strategy
 
@@ -1297,7 +1303,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 45 scenes x 3 widths of PNGs (1350; v1.9.0 adds `feedback` and `feedback-toast`; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 46 scenes x 3 widths of PNGs (1380; v1.9.1 adds `feedback-failed`; v1.9.0 adds `feedback` and `feedback-toast`; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -3241,11 +3247,16 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     shows). The sending and retention wording arrives with v1.9.1.
   - Tests: unit tests for the builder and scrubber, with Folio's `validate()` test vectors; e2e that each entry point
     and "Report this" open the dialog, and that using it makes no request.
-- [ ] **v1.9.1 — Unify with Folio's feedback service** ★ (A2)
-  - **Status (2026-12-27 20:25 UTC):** reviewed (six reviewers, both branches: no blocker or major; 13 minor or nit findings confirmed); finalizing (the fixes, docs, Folio's progress note, stamp 1.9.1, full run, matrix).
+- [x] **v1.9.1 — Unify with Folio's feedback service** ★ (A2)
   - **Gate:** the questions go out in the CP-3b message: is Folio's refactor done, where does its feedback service live
     now, and may agents branch the Folio repo? So the answer is in hand when v1.9.1 starts.
   - **If Folio is ready**, the MP server proxies `POST /api/feedback` to Folio's service over a named Docker network that both join.
+    - **The path at Folio** is its own, `POST /api/feedback/mp`, so an older Folio answers 404 and nothing is misfiled;
+      `app` comes from the route, never from a body.
+    - **The network** is `mp-feedback`, internal. This app's compose file makes it; Folio joins it by uncommenting two
+      places in its own, so neither site needs the other to start (until Folio has joined; then it needs the network).
+    - **Pinned in Folio's code for this app's reports**, whatever its settings say: the alert names only the kind, they
+      are kept 365 days, 30 once done, and they are counted by 3 seconds.
     - **What it sends:** it runs Folio's `validate()` (shared test vectors), and forwards only the re-serialized allowed
       fields, plus `app: "mp"` and the client address from `who()` in its own header.
     - **Authentication:** it authenticates to Folio with a shared secret, `FEEDBACK_PROXY_KEY`, sent as `X-MP-Proxy-Key`.
@@ -3262,7 +3273,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     days, and 30 days once handled, ported from Folio's `retain()`) and its kind-only alert are hard-coded, with no
     environment override, so the promise is true by construction. Unit tests pin both.
   - **On Folio's side** (the proxy route), the per-app rule for `app: "mp"` also pins retention for `mp` reports at
-    365 and 30 days, or Folio's startup log line reports its effective `KEEP_DAYS`, `KEEP_DONE_DAYS` and alert mode.
+    365 and 30 days (decided in v1.9.1's planning; the other choice, a startup log line to read, falls away).
   - **In the app:** the dialog gains Send (Copy and Download stay as fallbacks), and its wording and the privacy
     promise (§5) gain the Feedback line: only what the preview shows is sent, plus the network address; a report is
     kept for up to a year (30 days once handled); the owner's alert names only its kind.
@@ -3530,13 +3541,30 @@ page that didn't start. Tell us if a browser stays on the new version.
 1. Deploy the rc and run `check-host --public`. (The real update through Cloudflare was checked at CP-3b. Only if
    v1.9.x or v2.0.0 changed `net/updates.js`, `sw.js` outside its generated block, or `tools/stamp.mjs` does the
    message ask you to keep the CP-3b build open in a tab and watch for the update toast.)
-2. Feedback from Master Procrastinator arrives in Folio's panel labelled as MP, or in MP's own store, per the v1.9.1
-   decision. Send a test problem report whose first line is `CANARY`: the ntfy alert shows only its kind, never
-   `CANARY` or your email.
-3. Only if v1.9.1 chose Folio's log-line option instead of pinning retention for `mp` reports in code: check that
-   Folio's startup log line shows `KEEP_DAYS` 365, `KEEP_DONE_DAYS` 30 and the kind-only alert, or tell us the values
-   so the promise can match (agents never read `.env` files). With the pin, or with MP's own store, this step is
-   dropped.
+2. **Feedback** (v1.9.1; its step 1 is the deploy above, which makes the network `mp-feedback`; feedback is still off
+   and `check-host` says `ok, reminders on`).
+   - **Folio:** look at the branch (`git diff main...feat/mp-feedback` in Folio's checkout), then on `main`
+     `git merge --no-ff feat/mp-feedback`, and push. Its server and deploy suites passed and the panel was looked at;
+     its unit and browser suites were not run, so settle provisional point 4 (step 3) before the merge. On the homelab
+     run `update.sh`, uncomment the two `mp-feedback` places in its compose file, make the key and put it into Folio's
+     `.env`, and run `update.sh` again (`--applied` if it stopped). Its log says `Master Procrastinator's reports on`.
+     From now on that compose copy counts as edited: when its template changes, `update.sh` shows the change and waits
+     for `--applied`.
+   - **The same key** in this site's `deploy/.env`, recreate; `check-host` says `feedback on`.
+   - **From a phone off Wi-Fi**, send a problem whose first line is `CANARY`, with an email. The panel shows it under
+     Master Procrastinator; the alert says only `Master Procrastinator: a problem`. Mark it done, then delete it.
+   - **What only the real Docker can show:** after that, this site's log has no `forwarding header ignored` and no
+     `not delivered` line; reminders still arrive; Folio's README checks 10 and 15 (the visitor's address, the LAN
+     machine) still pass with the second network.
+   - **If something fails.** Folio doesn't start: comment its two `mp-feedback` places out again and run
+     `docker compose up -d folio` in its folder (with `-f docker-compose.folio.yml` for its own file). Feedback
+     misbehaves: remove `FEEDBACK_PROXY_KEY` from this site's `deploy/.env` and recreate; Send then says that the site
+     doesn't take reports, and Copy and Download work. Neither touches a stored report.
+3. The provisional points of v1.9.1 and v1.9.0, to confirm or change (`docs/decisions.md`). v1.9.1's: (1) the words (the
+   form's hints, its "not sent" lines, the privacy promise); (2) after a sent report the form closes, after a failed one
+   it stays, and it doesn't say beforehand whether the site takes reports; (3) this app's compose file makes the network
+   and Folio joins by uncommenting lines; (4) Folio's branch is yours to merge and push, without a Folio release, after
+   its unit and browser suites are run where its test setup exists (or approve the downloads and an agent runs them).
 4. Everything new on the untestable lists from v1.9–v2.0.
 5. Final sign-off on the feel. Then the closing steps of v2.0.0: the rc's last Finalize and, if any CP-4 fix shipped,
    a re-check of only the items those fixes touched; then the merge and the tag `v2.0`.
@@ -3558,7 +3586,7 @@ the build").
 | D6 | "Autosave attachments" becomes "Include attachments in exports". Classic's dead checkbox is removed. | The old setting did nothing, while export size is a real choice. |
 | D7 | Interpretation of "tag major commits only": tags only on the public releases that change the hosting or the app generation (`v1.1`, `v1.3`, `v2.0`), in the existing `vX.Y` format. | Fewer tags than releases; each one is a rollback anchor. |
 | D8 | Search and sort live in ⋯, with the toolbar Search button off by default. | The owner never uses them, but they stay reachable. |
-| D9 | Feedback reaches Folio's service through a same-origin proxy on the MP server, authenticated with a shared key, confirmed at the v1.9.1 gate. | Strict CSP, no CORS, one panel for both apps, and no trust in container IPs. |
+| D9 | Feedback reaches Folio's service through a same-origin proxy on the MP server, authenticated with a shared key, confirmed at the v1.9.1 gate (answered at CP-3b: Folio's refactor is done and agents may branch it). | Strict CSP, no CORS, one panel for both apps, and no trust in container IPs. |
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |

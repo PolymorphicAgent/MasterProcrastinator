@@ -1,7 +1,8 @@
 // deploy/docker-compose.mp.yml and deploy/.env.example (v1.1.6, brief items 3 and 4). The compose file has exactly the keys
 // the brief lists, so an added `privileged`, `network_mode`, `group_add`, `cap_add`, `command` ... fails by name; the port is
 // published on loopback only (cloudflared runs on the host network, 2026-12-13); the container is unprivileged and read-only with the data folder as
-// its only writable mount; HOST and PORT are literals. No Docker here: tests/helpers/deploy-parse.js reads the file and
+// its only writable mount; HOST and PORT are literals. From v1.9.1 the file makes the internal network mp-feedback for Folio's
+// feedback service, and the service is on it and on the default network. No Docker here: tests/helpers/deploy-parse.js reads the file and
 // refuses any YAML construct it does not know.
 
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ import { REPO_ROOT } from '../helpers/paths.js';
 // Item 3's set, in the owner's key order.
 const SERVICE_KEYS = [
   'build', 'image', 'pull_policy', 'container_name', 'user', 'restart', 'environment', 'read_only', 'tmpfs', 'cap_drop',
-  'volumes', 'ports', 'stop_grace_period', 'healthcheck', 'logging',
+  'volumes', 'ports', 'networks', 'stop_grace_period', 'healthcheck', 'logging',
 ];
 
 const service = () => {
@@ -37,18 +38,19 @@ function strings(value, trail = []) {
 }
 
 // The reminder settings (v1.8.3): each is interpolated in the compose file and shown, commented out, in .env.example.
+// Reminders' nine and (v1.9.1) feedback's two.
 const SETTINGS = [
   'MP_KEYS', 'CLIENT_IP_HEADER', 'TRUSTED_PROXY_CIDRS', 'NTFY_SERVER', 'NTFY_TOKEN', 'NTFY_DAILY_BUDGET', 'KEY_DAILY_BUDGET',
-  'DEVICE_DAILY_BUDGET', 'PUBLIC_URL',
+  'DEVICE_DAILY_BUDGET', 'PUBLIC_URL', 'FEEDBACK_PROXY_KEY', 'FEEDBACK_URL',
 ];
-// The names of the compose file's environment that the reminder server does not read.
-const NOT_REMINDERS = ['HOST', 'PORT', 'CSP_MODE'];
+// The names of the compose file's environment that the server's settings scan does not read.
+const NOT_SETTINGS = ['HOST', 'PORT', 'CSP_MODE'];
 
-/** The names the reminder server reads from its environment: `env.NAME` in its files, and the scheduler's three budgets. */
+/** The names the server reads from its environment: `env.NAME` in its files, and the scheduler's three budgets. */
 function namesTheServerReads() {
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
   const names = new Set();
-  for (const rel of ['server/routes/reminders.mjs', 'server/lib/addr.mjs', 'server/lib/ntfy.mjs', 'server/lib/scheduler.mjs']) {
+  for (const rel of ['server/routes/reminders.mjs', 'server/lib/addr.mjs', 'server/lib/ntfy.mjs', 'server/lib/scheduler.mjs', 'server/lib/feedback-proxy.mjs']) {
     for (const m of read(rel).matchAll(/\benv(?:\??\.|\[['"])([A-Z][A-Z0-9_]*)/g)) names.add(m[1]);
   }
   // scheduler.mjs reads its budgets as env[setting], from its table of [name, setting, default].
@@ -76,9 +78,9 @@ describe('the top level and the service', () => {
     assert.ok(Object.keys(doc.services).length >= 1);
   });
 
-  test('the top level is exactly name and services, and the name is mp', () => {
+  test('the top level is exactly name, services and networks, and the name is mp', () => {
     const { doc } = readCompose();
-    assert.deepEqual(Object.keys(doc).sort(), ['name', 'services']);
+    assert.deepEqual(Object.keys(doc).sort(), ['name', 'networks', 'services']);
     assert.equal(doc.name, 'mp');
   });
 
@@ -185,15 +187,33 @@ describe('the published port: loopback only', () => {
     assert.equal(containerPort, dockerfilePort(), "the container side is the Dockerfile's PORT");
   });
 
-  test('no networks, expose or network_mode anywhere (the default network; cloudflared reaches the loopback port)', () => {
+  test('no expose or network_mode (cloudflared reaches the loopback port)', () => {
     const s = service();
-    for (const k of ['networks', 'expose', 'network_mode']) assert.ok(!(k in s), `${k} is set on the service`);
-    assert.ok(!('networks' in readCompose().doc), 'a top-level networks entry');
+    for (const k of ['expose', 'network_mode']) assert.ok(!(k in s), `${k} is set on the service`);
+  });
+});
+
+// v1.9.1: Folio's feedback service is reached over a network of its own, which this file makes and Folio joins.
+describe('the networks', () => {
+  test('the service is on the default network and on feedback: without default it would lose the port and ntfy', () => {
+    assert.deepEqual(service().networks, ['default', 'feedback']);
+  });
+
+  test('the top level declares only feedback, as mp-feedback and internal (no gateway), and never external', () => {
+    const { networks } = readCompose().doc;
+    assert.deepEqual(Object.keys(networks), ['feedback']);
+    assert.deepEqual(networks.feedback, { name: 'mp-feedback', internal: true });
+  });
+
+  test('a comment beside the port says that Folio reaches the server over it too', () => {
+    const { text } = readCompose();
+    const at = text.indexOf('\n    ports:');
+    assert.match(text.slice(at - 600, at), /mp-feedback.*\n?.*no other service may join/s);
   });
 });
 
 describe('the environment, the shutdown and the healthcheck', () => {
-  test('the environment is exactly the thirteen names: HOST, PORT, DATA_DIR, CSP_MODE and the nine reminder settings', () => {
+  test('the environment is exactly the fifteen names: HOST, PORT, DATA_DIR, CSP_MODE, nine reminder and two feedback settings', () => {
     assert.deepEqual(Object.keys(service().environment).sort(), ['CSP_MODE', 'DATA_DIR', 'HOST', 'PORT', ...SETTINGS].sort());
   });
 
@@ -212,9 +232,9 @@ describe('the environment, the shutdown and the healthcheck', () => {
     }
   });
 
-  test('the names the reminder server reads are the compose file\'s, and childEnv strips every name of the compose file from a test server', () => {
+  test('the names the server reads are the compose file\'s, and childEnv strips every name of the compose file from a test server', () => {
     const names = Object.keys(service().environment);
-    assert.deepEqual(namesTheServerReads(), names.filter((n) => !NOT_REMINDERS.includes(n)).sort());
+    assert.deepEqual(namesTheServerReads(), names.filter((n) => !NOT_SETTINGS.includes(n)).sort());
 
     const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
     let kept;
@@ -261,13 +281,13 @@ describe('deploy/.env.example and .gitignore', () => {
     for (const v of vars) assert.ok(new RegExp(`\\b${v}\\b`).test(text), `${v} is not in deploy/.env.example`);
   });
 
-  test('.env.example assigns MP_DATA_DIR only, as an absolute path, so a copied example is a deploy with reminders off', () => {
+  test('.env.example assigns MP_DATA_DIR only, as an absolute path, so a copied example is a deploy with reminders and feedback off', () => {
     const { assigned } = envFile();
     assert.deepEqual(Object.keys(assigned), ['MP_DATA_DIR']);
     assert.ok(path.posix.isAbsolute(assigned.MP_DATA_DIR), `MP_DATA_DIR is ${assigned.MP_DATA_DIR}`);
   });
 
-  test('.env.example shows each of the nine settings in one commented line, and every placeholder has a space in it', () => {
+  test('.env.example shows each of the eleven settings in one commented line, and every placeholder has a space in it', () => {
     const lines = envFile().text.split('\n');
     const commented = lines.filter((l) => /^# [A-Z][A-Z0-9_]*=/.test(l));
     assert.deepEqual(commented.map((l) => l.slice(2, l.indexOf('='))).sort(), ['CSP_MODE', ...SETTINGS].sort());
@@ -279,6 +299,18 @@ describe('deploy/.env.example and .gitignore', () => {
       // The space is what makes the server refuse a placeholder that was left in place.
       for (const p of placeholders) assert.ok(p.includes(' '), `${name}: the placeholder ${p} has no space`);
     }
+  });
+
+  test('the comment above FEEDBACK_URL names the path it must end in and warns of http: outside the network', () => {
+    const lines = envFile().text.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('# FEEDBACK_URL='));
+    assert.ok(at > 0, 'no FEEDBACK_URL line');
+    let from = at;
+    while (from > 0 && lines[from - 1].startsWith('#') && !/^# [A-Z][A-Z0-9_]*=/.test(lines[from - 1])) from -= 1;
+    const comment = lines.slice(from, at).join('\n');
+    assert.match(comment, /\/api\/feedback\/mp/);
+    assert.match(comment, /Never an http: address outside that network/);
+    assert.match(comment, /Leave this unset when both run on one host/);
   });
 
   test('the comment above NTFY_TOKEN says where the token goes: it names NTFY_SERVER and warns of http:', () => {

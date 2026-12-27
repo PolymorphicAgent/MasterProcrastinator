@@ -258,6 +258,18 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     assert.match(detail(r, 'health'), /^reminders: misconfigured/);
   });
 
+  test('a server with a feedback key: health says so and everything passes', async () => {
+    const r = await check({ dev: false, env: { FEEDBACK_PROXY_KEY: 'k'.repeat(40) } });
+    assert.deepEqual(failing(r), []);
+    assert.equal(detail(r, 'health'), 'ok, reminders off, feedback on');
+  });
+
+  test('a server with a feedback key that the rule refuses: only health, by name', async () => {
+    const r = await check({ dev: false, env: { FEEDBACK_PROXY_KEY: 'short' } });
+    assert.deepEqual(failing(r), ['health']);
+    assert.match(detail(r, 'health'), /^feedback: misconfigured/);
+  });
+
   test('a clean run on a copy is still ok: the negative cases differ by their one change only', async () => {
     const { script } = makeCopy();
     assert.deepEqual(failing(await check({ dev: false, script })), []);

@@ -3,7 +3,8 @@
 This folder puts `server/mp-server.mjs` (v1.1.5) in a container on the homelab, behind the Cloudflare tunnel, serving
 `todo.polimorph.dev`. The image holds Node and the allowlisted site files and nothing else (`deploy/Dockerfile`), runs as
 user 1000:1000 with a read-only root and no capabilities, and mounts one writable folder, the data folder. Only the
-reminders (v1.8) keep anything in it, their one file `reminders.json`; it is mounted even while they are off.
+reminders (v1.8) keep anything in it, their one file `reminders.json`; it is mounted even while they are off. From v1.9.1
+the server can also hand feedback reports to Folio's service on the same host ("Feedback (v1.9.1)"); it keeps none of them.
 
 Every command below is run **from the repository root** (the checkout), as `docker compose -f deploy/docker-compose.mp.yml
 ...`: the compose file reads `deploy/.env` and resolves its relative paths from `deploy/`. Every `-v` host path below is
@@ -26,6 +27,7 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
 - Root rights (sudo) for creating the data folder and giving it to 1000:1000, the container's user.
 - For reminders (v1.8) only: outbound HTTPS from the container to the ntfy server (`https://ntfy.sh` unless `NTFY_SERVER`
   names another).
+- For feedback (v1.9.1) only: Folio's feedback service, on the same host, joined to the network this compose file makes.
 
 ## Setup
 
@@ -37,7 +39,7 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    git checkout <the commit the parent names>
    ```
 
-2. **Settings.** Copy the example and leave it as it is unless you changed the data folder. Reminders stay off:
+2. **Settings.** Copy the example and leave it as it is unless you changed the data folder. Reminders and feedback stay off:
 
    ```sh
    cp deploy/.env.example deploy/.env
@@ -209,7 +211,8 @@ added the header.
   `max-age=31536000` header. `check-host --public` passes the delivered header when it is the server's own value or has a
   max-age of at least 15552000 (`includeSubDomains` and `preload` allowed) and says which; origin mode stays exact.
 - **Visitor addresses:** keep any setting that removes visitor addresses from requests off for this hostname. With
-  reminders on, the unlock limit is counted per address and needs `CF-Connecting-IP`; without it everybody shares one.
+  reminders or feedback on, the unlock limit and the report limit are counted per address and need `CF-Connecting-IP`;
+  without it everybody shares one.
 - **Cache Rules, scoped to the hostname, two of them:**
   - one that **bypasses the edge cache** for HTML, `sw.js`, `version.json` and `/api/*` (`check-host --public`'s `edge-cache`
     check verifies it for `/sw.js`, `/version.json` and `/`);
@@ -413,14 +416,103 @@ Each line starts with `mp-server: `. None holds a key, topic, title or address.
 | `reminders misconfigured: <reason>` | A setting or the file is wrong. `/api/health` says `misconfigured`, every reminder route is a 404, the site itself runs | The reason names the first thing wrong (an `MP_KEYS` entry by its number): fix it and recreate. For the file, see "`reminders.json`" above |
 | `reminders module failed to load (<code or name>)` | The server couldn't load its reminder code, or it didn't start within 5 s (`ETIMEDOUT`: look at the data folder's disk) | Check the disk, deploy the commit again; if it stays, report the line |
 | `reminders handler failed (<code or name>)` | One request about reminders got a 500; everything else goes on | Report the line |
-| `forwarding header ignored <N> times: check TRUSTED_PROXY_CIDRS` | A request's address header came from outside those networks (or none are set), so everybody shares one unlock limit. Only requests about reminders can cause it | Read the subnet again (step 3 above), recreate |
+| `forwarding header ignored <N> times: check TRUSTED_PROXY_CIDRS` | A request's address header came from outside those networks (or none are set), so everybody shares one limit, for unlocking and for reports. Requests about reminders and feedback reports can cause it | Read the subnet again (step 3 above), recreate |
 | `reminders state not written (<code or name>)` | The file couldn't be written; no reminder is sent while that lasts | Check the free space and that the data folder belongs to 1000:1000 (`check-container`'s `data`) |
 | `ntfy failed <N> times (last: <status or reason>)` | ntfy didn't take messages (at most one line an hour) | `401` or `403`: the token or the server; `429`: ntfy's limit, lower `NTFY_DAILY_BUDGET`; `5xx`: the ntfy server is failing, the message is tried again; a `3xx`: give the address it redirects to; `network`: no answer, check the outbound connection and `NTFY_SERVER` |
 | `reminders beat failed (<code or name>)` | A step of the sending timer failed; the next one is tried | If it repeats, report the line |
 | `module close failed (<code or name>)` | At shutdown the last write failed: the last changes may be lost | Check the data folder, as for `state not written` |
 
 **No `forwarding header ignored` line means that no header was ignored, not that the header arrives.** If something in front
-of the server removes it, or it holds no address, there is no line and everybody shares one unlock limit.
+of the server removes it, or it holds no address, there is no line and everybody shares one limit, for unlocking and for
+reports.
+
+## Feedback (v1.9.1)
+
+The app's **Send feedback** has a **Send** button. A report reaches this server, which checks it and hands it to Folio's
+feedback service, another app on the same host, over a private Docker network called `mp-feedback`, with a key that both
+`.env` files hold. Folio keeps it and shows it in its review panel, named Master Procrastinator; its `deploy/README.md`,
+"Master Procrastinator's reports", says how long it is kept and what the alert says. This server keeps nothing. Feedback is
+off while `FEEDBACK_PROXY_KEY` is unset: Send then says that the site doesn't take reports, and Copy and Download work.
+Every command here runs from the repository root. **Recreate** means what it means under "Reminders (v1.8)": stop, read the
+shutdown line, then `docker compose -f deploy/docker-compose.mp.yml up -d`. **Not `docker compose restart`**: it keeps the
+old settings.
+
+### Turning it on
+
+The order matters: this site's `up` makes the network, and Folio's `up` fails while the network doesn't exist.
+
+1. **Deploy this site first** (as in "Redeploying"). It makes `mp-feedback`, which `docker network ls` then lists. Never
+   make it by hand.
+2. **A key**, one text for both `.env` files, never committed:
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+3. **Folio**, following its README, "Master Procrastinator's reports": uncomment its two `mp-feedback` places, put the key
+   into its `.env` as `FEEDBACK_PROXY_KEY=<the key>`, without quotes, and update it. `PANEL_KEY` must be set there: this
+   site's container can reach the panel's port over the network.
+4. **The lines in `deploy/.env`** (add them to the file you have; never copy the example over it):
+
+   1. `TRUSTED_PROXY_CIDRS=<the subnet of mp_default>`, the one "Reminders (v1.8)" prints in its step 3. **Needed even
+      with reminders off**, else all visitors share one report limit. It **never** holds the `mp-feedback` network: whatever
+      is on it would then be believed about a visitor's address.
+   2. `FEEDBACK_PROXY_KEY=<the same key>`, without quotes.
+
+   Then `chmod 600 deploy/.env` and recreate. Leave `FEEDBACK_URL` unset on one host.
+5. **Check.** Run `check-host` (the first pre-check): its `health` line must end in `feedback on`, as in
+   `ok, reminders on, feedback on`. A line without it means that the key didn't reach the container ("Troubleshooting").
+6. **One test report.** In the app, open **Send feedback**, write a short idea and press **Send**. It shows in Folio's panel
+   under Master Procrastinator.
+
+### The settings
+
+Both go into `deploy/.env`; an empty value counts as unset. A variable of the same name exported in the shell you run Compose
+in wins over `deploy/.env`.
+
+| Setting | What it is | When unset |
+|---|---|---|
+| `FEEDBACK_PROXY_KEY` | The key both servers hold: 32 to 256 letters, digits, `-` or `_` | none: feedback is off |
+| `FEEDBACK_URL` | Folio's route for these reports. It must end in `/api/feedback/mp` | `http://folio:8080/api/feedback/mp` |
+
+**Leave `FEEDBACK_URL` unset on one host.** An address is only for a Folio somewhere else, and **never an `http:` address
+outside the shared network**: the key, the reports and the visitors' addresses would be readable on the way. Folio's own
+`/api/feedback` is refused (the setting is `misconfigured`): it would take a report as Folio's and could send its first
+line in the alert.
+
+From one network at most 5 reports in 10 minutes and 20 a day are taken, and 100 an hour from everyone. Folio counts them
+again, apart from its own reports.
+
+### What the log says
+
+```sh
+docker compose -f deploy/docker-compose.mp.yml logs mp
+```
+
+Each line starts with `mp-server: `. None holds the key, the address set, a visitor's address or a word of a report.
+
+| Line | Cause | Way out |
+|---|---|---|
+| `feedback misconfigured: <reason>` | A setting is wrong. `/api/health` says `"feedback":"misconfigured"`, Send says that the site doesn't take reports, the site itself runs | The reason names the first wrong setting: fix it and recreate |
+| `feedback not delivered <N> times (last: <status, code, timeout or no id>)` | Folio didn't confirm a report. The first is logged at once, then at most one line an hour, with the count. The sender was told that it couldn't be delivered or that it isn't certain it arrived; when Folio itself refused it, that the server didn't accept it (`400`, `413`) or that there were too many reports (`429`) | Find the last value in "Troubleshooting" |
+| `feedback handler failed (<code or name>)` | One report got a 500; everything else goes on | Report the line |
+| `forwarding header ignored <N> times: check TRUSTED_PROXY_CIDRS` | A request's address header came from outside those networks (or none are set), so everybody shares one report limit | Set `TRUSTED_PROXY_CIDRS` (step 4 above), recreate |
+
+### Changing the key, turning it off
+
+- **A new key** goes into both `.env` files, then both containers are recreated. In between, Send says that the report
+  couldn't be delivered.
+- **Off:** remove `FEEDBACK_PROXY_KEY` from `deploy/.env` and recreate. `check-host` no longer names feedback, and Send says
+  that the site doesn't take reports. The reports Folio keeps stay there.
+- `docker inspect mp` and `docker compose config` show the key: whoever can run Docker on the host can read it.
+
+### The network
+
+**Once Folio has joined, it needs `mp-feedback` to start.** Here use `stop` and `up -d`, not `down`: with Folio running,
+`down` can't remove `mp-feedback` and says so (harmless); with Folio stopped it does, as a network prune does, and Folio's
+next `up` fails because the network isn't found. The way out: `up -d` here first, which makes it again, then `up -d` for
+Folio (add `--force-recreate` if it still says so); or comment Folio's two places out again, the only way after a rollback
+of this site to before v1.9.1. Never make the network by hand, and let no other service join it.
 
 ## Rollback
 
@@ -450,6 +542,9 @@ nobody can delete their data from the app meanwhile. Deploying forward again res
 until a device has opened the new version, it can get reminders for tasks finished, moved or deleted during the rollback. If
 the rollback is to last, or you don't want that, move the file to a private folder or delete it before deploying forward;
 then everyone unlocks again.
+
+**Feedback.** To a commit before v1.9.1 Send is gone, and its compose file makes no `mp-feedback`. If Folio has joined it,
+comment Folio's two places out again (and `up -d` Folio) before a `down` or a network prune here removes the network.
 
 **Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of
 the site first. That host has no `version.json`, so no open tab learns of the rollback or stops its background work:
@@ -553,3 +648,12 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `check-host`'s `health` says `ok, reminders off` after you turned them on | `MP_KEYS` didn't reach the container | Uncomment or add the line in `deploy/.env`, unset an exported `MP_KEYS`, recreate |
 | `check-container` fails `reminders` | `reminders.json` is damaged, can't be read by uid 1000, or others can read it | Do what the line says (`chown` and `chmod` take the file's name, never the folder's alone), then recreate and read `check-host`'s `health` (the server reads the file only when it starts); for "not valid" see "`reminders.json`" under "Reminders (v1.8)" |
 | `check-container`'s `reminders` says `no reminders.json yet` after an unlock | The file isn't where the check looks, or wasn't written yet | Look for `reminders state not written` in the log; recreate if `MP_DATA_DIR` changed; wait a few seconds and run it again |
+| `feedback: misconfigured` in `check-host`'s `health` (from v1.9.1) | A feedback setting is wrong | Read the container's log for `feedback misconfigured: <reason>` ("What the log says" under "Feedback (v1.9.1)") |
+| `check-host`'s `health` doesn't name feedback after you turned it on | `FEEDBACK_PROXY_KEY` didn't reach the container | Uncomment or add the line in `deploy/.env`, unset an exported `FEEDBACK_PROXY_KEY`, recreate |
+| Folio's `up` says that the network `mp-feedback` (or a network id) was not found (from v1.9.1) | This site's `down` or a network prune removed it | `up -d` here first, then `up -d` Folio (add `--force-recreate` if it still says so), or comment Folio's two places out |
+| `feedback not delivered` with `(last: 403)` | The two keys differ | Put the same key into both `.env` files and recreate both containers |
+| `feedback not delivered` with `(last: 404)` | Folio is older than its route for these reports, or has no valid key | Update Folio; check its `FEEDBACK_PROXY_KEY` and its log |
+| `feedback not delivered` with `(last: ENOTFOUND)`, `(last: EAI_AGAIN)`, `(last: ECONNREFUSED)` or `(last: EHOSTUNREACH)` | Folio isn't on the `mp-feedback` network, or isn't running | Uncomment Folio's two `mp-feedback` places and `up -d` Folio; `docker compose ps` there shows whether it runs |
+| `feedback not delivered` with `(last: timeout)` | Folio didn't answer within 8 s; the report may have arrived | Look at Folio's log, and at its disk; the sender was told that it isn't certain |
+| `feedback not delivered` with `(last: no id)` | The answer had no report id: something other than Folio's route answered, or Folio dropped the report | Check `FEEDBACK_URL` (unset it on one host) and that Folio is up to date |
+| `feedback not delivered` with another last value | Folio refused the report (`400`, `413`; `429` for one network's limit; `503` for its hourly limit or a full store), couldn't write it (`500`: check Folio's disk and data folder; its log says `a report couldn't be kept`), or the connection broke (`ECONNRESET`, `closed`) | Look at Folio's log; update both to their newest versions |

@@ -90,7 +90,9 @@ export default defineConfig({
     // Playwright merges this over the runner's environment, so a CSP_MODE in the shell (the emergency switch, report-only)
     // can't change the policy the whole run is checked under. HOST and PORT are pinned by --host and --port above.
     // MP_KEYS empty (v1.8.2): the shared server has reminders off whatever the shell holds, so /api/reminders answers 404 there.
-    env: { CSP_MODE: 'enforce', MP_KEYS: '' },
+    // The two FEEDBACK_ settings empty (v1.9.1): feedback is off there too, so /api/feedback answers 404 and no test can
+    // send a report to a real service.
+    env: { CSP_MODE: 'enforce', MP_KEYS: '', FEEDBACK_PROXY_KEY: '', FEEDBACK_URL: '' },
     url: `${BASE_URL}/`,
     reuseExistingServer: false,
     timeout: 30_000,

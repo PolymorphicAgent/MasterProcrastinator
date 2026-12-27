@@ -191,11 +191,13 @@ describe('the project\'s own files', () => {
   // rewrap is no change. v1.8.2 and v1.9.1 change it on purpose.
   const PROMISE = 'Your tasks stay in this browser. The app checks this site for updates: when you open it, when you come back to it, and every 20 minutes. '
     + 'A check asks for one small file and sends nothing of yours. Your browser keeps a copy of the app\'s own files, so it opens without a connection, and downloads a new copy when there is a new version. '
-    // Changes on purpose in v1.8.2: reminders, the one opt-in feature, with roadmap section 5's bullet word for word
-    + 'One feature is off until you turn it on, and sends data only while it is on: '
-    + '- **Reminders:** due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, '
+    // Changes on purpose in v1.9.1 (v1.8.2 had one feature): reminders and feedback, in roadmap section 5's words
+    + 'Two features send something of yours, each only when you choose it: '
+    + '- **Reminders,** while they are on: due times, titles only if you choose, and your ntfy topic. They are stored on the reminder server and delivered through ntfy.sh, '
     + 'where anyone who knows the topic can read them. Turning reminders off deletes this device\'s data from the reminder server. '
-    + 'Reminders see your network address, used only in memory to limit abuse and never stored. '
+    + '- **Feedback,** when you press Send: exactly what its preview shows, and how many seconds the form was open, which is checked and not kept. '
+    + 'A report is kept on the owner\'s server for up to a year (30 days once handled), and the owner\'s alert names only its kind. '
+    + 'Both see your network address, used only in memory to limit abuse and never stored. '
     + 'The site is served through Cloudflare, which carries this traffic. The server keeps no access logs.';
   const folded = (text) => text.replace(/\s+/g, ' ');
 
@@ -222,16 +224,17 @@ describe('the project\'s own files', () => {
     const readme = folded(read('README.md'));
     assert.doesNotMatch(readme, /sends nothing anywhere/);
     assert.doesNotMatch(readme, /The live site serves 1\.1/);
-    // Changes on purpose in v1.8.2: reminders send data once turned on, and the last privacy sentence speaks of feedback only
-    assert.match(readme, /so nothing of yours leaves your device unless you turn on reminders\./);
-    assert.match(readme, /Feedback in 2\.0 is opt-in, and the app says what it sends before anything goes out\./);
+    // Changes on purpose in v1.9.1 (v1.8.2's named reminders only): feedback leaves the device too, on a press of Send
+    assert.match(readme, /so nothing of yours leaves your device unless you turn on reminders or send feedback\./);
+    assert.match(readme, /Feedback is sent only when you press Send, and its preview shows what goes out\./);
+    assert.doesNotMatch(readme, /Feedback in 2\.0/);
     assert.doesNotMatch(readme, /Reminders and feedback in 2\.0/);
     assert.match(readme, /Content Security Policy blocks it, so it never loads and nothing is sent\./);
   });
 
-  test('ABOUT says nothing is sent unless reminders are on, has a Reminders section with its two warnings, and no longer says sending starts in 1.8 (v1.8.2)', () => {
+  test('ABOUT says nothing is sent unless reminders are on or feedback is sent, has a Reminders section with its two warnings, and no longer says sending starts in 1.8 (v1.8.2)', () => {
     const about = read('ABOUT.md');
-    assert.equal(about.split('\n')[1], 'A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders.');
+    assert.equal(about.split('\n')[1], 'A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders or send feedback.');
     assert.doesNotMatch(about, /starts in version 1\.8/);
     const section = about.split('\n## Reminders\n')[1]?.split('\n## ')[0] ?? '';
     for (const line of [
@@ -240,6 +243,26 @@ describe('the project\'s own files', () => {
       'If you turn them off while you\'re offline, open this version once more when you\'re connected: the data is deleted then.',
     ]) assert.ok(section.includes(`\n- ${line}\n`), line);
     for (const word of ['**Settings ⚙️ › Notifications**', 'ntfy topic', 'Unlock', '**Pause**', '**Turn reminders off**', 'until your next visit']) assert.ok(section.includes(word), word);
+  });
+
+  // v1.9.1: the form has a Send, and no text of the site says that it sends nothing.
+  test('ABOUT and the 1.9 notes describe Send, and neither still says that Send feedback sends nothing (v1.9.1)', () => {
+    const found = read('ABOUT.md').split('\n## Found a bug or have an idea?\n')[1]?.split('\n## ')[0] ?? '';
+    for (const words of [
+      '**Send** passes it to the site\'s owner, exactly as **Show the report** shows it (see **Privacy**).',
+      '**Copy report** and **Download** give it to you to pass on yourself, and they work when it can\'t be sent.',
+      'so read the report before you send it or pass it on.',
+    ]) assert.ok(found.includes(words), words);
+    const notes19 = read('version-readmes', '1.9.md');
+    for (const words of [
+      'Nothing is sent until you press **Send**.',
+      'what **Show the report** shows, and how many seconds the form was open, which is checked and not kept.',
+      'The report is kept on the owner\'s server for up to a year (30 days once handled).',
+      'If a report can\'t be sent, the form says why and keeps what you typed.',
+      'so read the report before you send it or pass it on.',
+      'If you close the form before you send, copy or download it,',
+    ]) assert.ok(notes19.includes(words), words);
+    for (const name of [['ABOUT.md'], ['README.md'], ['version-readmes', '1.9.md']]) assert.doesNotMatch(read(...name), /feedback sends nothing/i, name.join('/'));
   });
 
   test('ABOUT says an app installed from Safari starts empty, in the words of the Data tab (v1.7.0)', () => {
