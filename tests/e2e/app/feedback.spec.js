@@ -105,7 +105,11 @@ test('FB1. the footer\'s button, a problem, Copy: the toast, and the clipboard h
   await press(dialog, 'Copy report');
   await expect(page.locator('.toast-text')).toHaveText('Report copied.');
   await expect(dialog).toBeVisible();
-  if (chromium) expect(await readClipboard(page)).toBe(text);
+  if (chromium) {
+    const got = await readClipboard(page);
+    if (got !== text) console.log(`FB1 probe\npreview:   ${JSON.stringify(text)}\nclipboard: ${JSON.stringify(got)}`);
+    expect(got).toBe(text);
+  }
 });
 
 test('FB2. each entry point by mouse and by keyboard, and the focus is back where it was', async ({ page }) => {
