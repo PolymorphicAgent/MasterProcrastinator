@@ -16,6 +16,25 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 
 ## Before CP-4
 
+### The CP-4 candidate (roadmap §8)
+
+- **The candidate:** `v2.0.0-rc` at 889b135 (stamp 2.0.0, build 9bea34cec53bd837). The rollback is f72f2e4 (CP-3b's deploy).
+  The review: three rounds (`docs/progress/v2.0.0.findings.md`): round 1's fourteen reviewers found one major (R1-7-1, an
+  invalid or half-typed date saved as empty), fixed with eleven minors; round 2 found a regression of a round-1 fix (R2-13-1),
+  fixed; round 3 found no blocker or major. No blocker or major is open; nine minors are deferred to this checkpoint. No
+  Folio branch. `docs/progress/v2.0.0.traceability.md`: every row of §10 met or exempt.
+- **Runs on rc2 (d3b3f4c, the same shipped files):** `npm test` in WSL (unit 7484, server 912, e2e 5102 passed and two
+  load failures that pass alone, timing 89), `check:stamp`, `test:sw-prod`, the matrix (1530 PNGs, every changed scene
+  looked at), the soak's 400 days, 500 items drawn in a median of about 85 ms. Since rc2 only tests changed: MS11 and
+  MS12 wait for their own scroll, and FB1 reads Windows' CRLF clipboard as LF.
+- **Windows (criterion 8):** Git for Windows and Node 24 for Windows, PowerShell, `MP_WORKERS=10`. On 5a3e2b4, FB1 failed
+  in every project (the CRLF clipboard; fixed in the test, so the candidate moved to 889b135). On 889b135: unit 7468
+  passed and 4 skipped, server 886 and 10 skipped; e2e 5099 passed and 5 failed (40.1 min) and, on a second run, 5096
+  and 8 failed (41.1 min). Every failure was a timeout under load and passed 3 of 3 alone on Windows (N9, shell 11,
+  queue-processor's boundary, D12, T1, C5, MI3); the set changes from run to run. Timing pass alone: 89 passed, 4
+  skipped (15.4 min). One server run stopped on `ENOBUFS` (about 34,000 sockets of the earlier runs in TIME_WAIT); it
+  passed after they drained.
+
 - 2026-12-27: the owner ran Folio's four suites on the Windows machine on `feat/mp-feedback` at cb485ef: unit 1355
   passed, server 106, deploy 117, browser 2455 (Chromium, PDF.js mode 3), 0 failed in each; the owner: "passed with no
   changes, so you may move on". The parent merged the branch into Folio's `main` (`--no-ff`, no Folio release or page
