@@ -774,9 +774,12 @@ p.notify-warn {
     flex-direction: column;
   }
 
+  /* Six tabs in two rows from 360 px wide: tighter padding and gaps than the side column's. */
   .stabs {
     flex-direction: row;
     flex-wrap: wrap;
+    gap: 2px;
+    padding: 6px 8px;
     width: auto;
     border-right: 0;
     border-bottom: 1px solid var(--border);
@@ -785,6 +788,7 @@ p.notify-warn {
   .stabs [role="tab"] {
     border-left: 0;
     border-bottom: 2px solid transparent;
+    padding: 6px;
   }
 
   .stabs [role="tab"][aria-selected="true"] {
@@ -793,6 +797,18 @@ p.notify-warn {
 
   .spanel {
     padding: 14px 16px 18px;
+  }
+}
+
+/* A phone held sideways (wide but short): the side column's six tabs fit its height. */
+@media (min-width: 641px) and (max-height: 500px) {
+  .stabs {
+    gap: 2px;
+    padding: 4px 12px;
+  }
+
+  .stabs [role="tab"] {
+    padding: 5px 12px;
   }
 }
 
