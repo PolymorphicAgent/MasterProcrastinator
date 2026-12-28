@@ -21,7 +21,7 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 - **The candidate:** `v2.0.0-rc` at 889b135 (stamp 2.0.0, build 9bea34cec53bd837). The rollback is f72f2e4 (CP-3b's deploy).
   The review: three rounds (`docs/progress/v2.0.0.findings.md`): round 1's fourteen reviewers found one major (R1-7-1, an
   invalid or half-typed date saved as empty), fixed with eleven minors; round 2 found a regression of a round-1 fix (R2-13-1),
-  fixed; round 3 found no blocker or major. No blocker or major is open; nine minors are deferred to this checkpoint. No
+  fixed; round 3 found no blocker or major. No blocker or major is open; eight minors are deferred to this checkpoint. No
   Folio branch. `docs/progress/v2.0.0.traceability.md`: every row of §10 met or exempt.
 - **Runs on rc2 (d3b3f4c, the same shipped files):** `npm test` in WSL (unit 7484, server 912, e2e 5102 passed and two
   load failures that pass alone, timing 89), `check:stamp`, `test:sw-prod`, the matrix (1530 PNGs, every changed scene
