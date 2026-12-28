@@ -56,7 +56,7 @@ themeSystem, shadowPicker, triggers, app`); the paths below are under `v1/`:
 - `js/triggers.js`: button wiring, import, settings toggles, the `storage` listener.
 - `js/themeSystem.js`, `js/particles.js`, `js/slider.js`, `js/shadowPicker.js`: themes and editor, the three.js background, widgets.
 - `css/*.css`: one file per concern. `v1/` holds its own `img/`, `vendor/`, `ABOUT.md` and `version-readmes/1.1.md`.
-- Root `ABOUT.md` and `version-readmes/<major>.<minor>.md` (from 1.3): the new app's About text and "What's new" notes.
+- Root `ABOUT.md` and `version-readmes/<major>.<minor>.md` (from 1.3): the new app's About text and "What's new" notes. Every minor with notes is named in `NOTES_MINORS` (`src/core/whatsnew.js`); 2.0's are a short tour of 2.0.
 
 The new app (ES modules, no DOM in `src/core/`):
 
@@ -99,7 +99,7 @@ Server, tools and tests:
 - `tools/`: `look.mjs` (the look check), `check-host.mjs`, `check-container.mjs`, `doctor.mjs`, `stamp.mjs` (Finalize only).
 - `deploy/`, `.dockerignore`: the production image and compose files. `package.json`, `playwright.config.js`: dev tooling only.
 - `tests/`: `unit/`, `server/`, `e2e/` (classic, core, app, infra, sw, helpers), `helpers/` (its README is the guide), `harness/`, `fixtures/`.
-- `docs/`: `decisions.md`, `roadmap.md` (its §2 is the process, §4 the storage contract), `progress/`, `agents/`. `proposals/`: mockups.
+- `docs/`: `decisions.md`, `roadmap.md` (its §2 is the process, §4 the storage contract), `progress/` (with `v2.0.0.traceability.md`, every row of roadmap §10 and its tests: a record of 2.0.0, not kept up), `agents/`. `proposals/`: mockups.
 
 Detail: docs/codebase.md, Layout.
 
@@ -200,7 +200,7 @@ The new app:
 - **Updates (v1.7.0):** only a well-formed `version.json` with another `build` makes a tab outdated (`store.markOutdated()`, for good, in memory), through the prompt's `outdated()` or `taken()` (an `mp-retire` marks first, in `main.js`' `onRetire`); an outdated tab deletes no stored record but the shadow it replaces, what the user deletes and what nothing ever referenced, never shrinks `mp.protectedFiles` and takes no `daily`, `prerelease` or roll-off (read `isOutdated(env)` at the use, never before an `await`); the tick checks first, then maintains; `version.json`'s `version` and `build` never change shape; the prompt is its own element, never a toast. Spec: `tests/e2e/app/updates`.
 - **Feedback (v1.9.0):** the report's text is one string for the preview, Copy and Download; `net/feedback.js` imports nothing and reads no storage; an error's message is kept only in a known form, else `message left out` (a new form needs literals per engine that show it can't carry a value); frames are rebuilt from own addresses, never from a line of the message; nothing typed is stored, and nothing is sent without a press of Send; `setErrorAction` is the one source of Report this; a test reads an error toast by `.toast-text`. Spec: `tests/e2e/app/feedback`.
 - **Send (v1.9.1):** what goes out is `current().report` and the envelope (the hidden field only as `''` or `filled`), only on a press; `net/feedback-send.js` is the one caller of `/api/feedback`; sent means a 201 with an `id`; the route builds its request from `validate()`'s result and no visitor header; off without `FEEDBACK_PROXY_KEY`; no log line holds the key, an address or report text; retention, the alert and the panel are Folio's code (`POST /api/feedback/mp`), so a sentence about them is checked in both repositories; `report-vectors.json` is the same file in both. Specs: `tests/e2e/app/feedback-send`, `tests/server/feedback-proxy`, `deploy-feedback`.
-- **The task dialog:** every save is one `saveTask` (changed fields only, attachment changes by id on the fresh item), guarded by one in-flight flag and `setBusy`; an item that can't change opens read-only; staged file changes happen only on Save (+ Save current alone stores a tile at once); no file opens in a tab and the dialog holds no URL string; `TASK_WORDS` holds its sentences.
+- **The task dialog:** every save is one `saveTask` (changed fields only, attachment changes by id on the fresh item), guarded by one in-flight flag and `setBusy`; an item that can't change opens read-only; staged file changes happen only on Save (+ Save current alone stores a tile at once); no file opens in a tab and the dialog holds no URL string; `TASK_WORDS` holds its sentences; Edit and View end the fields with `Created …` (v2.0.0, O16; read-only, nothing written).
 - **Events (v1.4.0):** "past" is derived at the draw by `isPastEvent(view, now)` and never written (no `past`/`over` field); an event is an item whose **view** says `kind === 'event'`; the list's clock reads and writes no storage; Dismiss and Restore are `updateItem(target, { completed })` with an Undo, `clearPastEvents` is the one removal by the past rule (`clearCompleted` stays tasks only); `filterType` is written only on the user's change; an event card has no checkbox. Four specs cover it: `tests/e2e/app/events-list`, `events-over`, `events-dialog` and `events-tabs`.
 - **Task dates (v1.4.1):** a task with a date and a `dueTime` is overdue from that minute (derived at the draw, never written); `reminders` are written only when changed, as a valid ascending list (`''`/`[]` clear); the check-off hold (`COMPLETE_HOLD_MS`) delays only the card's move, never the write; `mp.settings.showCreated` is written only on a user's change through `createCreatedControl`. Three specs cover it: `tests/e2e/app/dates-list`, `dates-dialog` and `dates-tabs`.
 - **The Data tab:** every export is the page's one `createExporter` and every download goes through `download.js` (the only Blob and object URL there; `core-greps`' data rule); every sentence is in `DATA_WORDS`; notices are drawn from `state().notices` and `groups`; a control that can't work is `aria-disabled` with its reason; Ctrl+S exports from anywhere; an import over `IMPORT_MAX_BYTES` is refused before it is read; the preview copy's lifecycle (`previewcopy.js`) is real mode only.
@@ -243,7 +243,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: no browser, no server; guards, pure libs, core modules, repository hygiene |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker; `@matrix` is in neither |
-| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 46 scenes x 3 projects, 1380 PNGs; Finalize of a UI version only |
+| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 51 scenes x 3 projects, 1530 PNGs; Finalize of a UI version only |
 | `npx playwright test <files> --project=desktop --output=<dir>` | one spec in one project |
 | `npm run doctor` | machine report and the suggested `MP_WORKERS`; `-- --watch -- npm test` also reports free RAM and load failures |
 | `npm run stamp -- <X.Y.Z>`, `npm run check:stamp` | Finalize only |
@@ -266,6 +266,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 - **Readiness.** Classic specs wait for the first render and `state.loaded` (`waitForApp`, `waitForLoaded`, `gotoClassic`). Classic's store, sync and rest specs use `noWebGL`.
 - Tests that copy or read the site's files iterate `SITE` or `listSiteFiles`. Service workers are allowed only in the `sw` project and `tests/e2e/sw/`; every other spec blocks them, so it says nothing about `worker.js`.
 - The look and feel, real phones and real user data are checked by the owner at checkpoints. A UI change is also checked by hand in a browser, WebGL on and off.
+- **The soak and the render target (v2.0.0):** `tests/server/reminders-soak.test.js` runs in every `npm test` (45 days a seed; `MP_SOAK_DAYS=400` is the long run); `tests/e2e/app/perf.spec.js` (`@timing`) fails when the fastest of five draws of 500 items takes 200 ms or more, and the median on a quiet machine is the target's number.
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.
 
 Detail: docs/codebase.md, Testing.
