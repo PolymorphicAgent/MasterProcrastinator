@@ -308,6 +308,14 @@ describe('cleanImportedTheme', () => {
     assert.equal(out.zzz, 1);
   });
 
+  test('a description that is not a string is left out, since classic makes it a tile\'s title and throws on some (B39, v2.0.0)', () => {
+    for (const description of [{ toString: 1, valueOf: 1 }, ['a'], 5, true, null]) {
+      const out = cleanImportedTheme({ ...good(), description });
+      assert.equal(Object.hasOwn(out, 'description'), false, JSON.stringify(description));
+    }
+    assert.equal(cleanImportedTheme({ ...good(), description: '' }).description, '', 'a string is kept as it is');
+  });
+
   test('returns a new object and does not change the source', () => {
     const raw = good();
     const before = JSON.stringify(raw);
