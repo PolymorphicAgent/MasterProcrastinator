@@ -588,9 +588,21 @@ test('MS11. ⋯ › Swap with… with ⋯ just under the header, or partly behin
   await seedList(page, Array.from({ length: 30 }, (_, i) => item(`t_${i}`, `Task ${i}`)));
   await openList(page);
   const more = moreOf(page, 'Task 12');
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   // how far ⋯'s top lies above the header's bottom edge: fully shown inside the header's room, and partly covered
   for (const under of [-4, 10]) {
-    await more.evaluate((el, by) => window.scrollBy(0, el.getBoundingClientRect().top - (document.querySelector('.app-header').getBoundingClientRect().bottom - by)), under);
+    // the event of this scroll must have come before the menu opens, or it would close it: under load it can come later than two frames, so it is awaited itself
+    await more.evaluate(
+      (el, by) =>
+        new Promise((done) => {
+          const from = window.scrollY;
+          document.addEventListener('scroll', () => done(), { once: true });
+          window.scrollBy(0, el.getBoundingClientRect().top - (document.querySelector('.app-header').getBoundingClientRect().bottom - by));
+          if (window.scrollY === from) done(); // nothing moved: no event will come
+        }),
+      under
+    );
+    await frames();
     const box = await more.boundingBox();
     // the mouse at a point, never the locator's click: that one scrolls the button clear first
     await page.mouse.click(box.x + box.width / 2, box.y + box.height - 3);
@@ -600,7 +612,7 @@ test('MS11. ⋯ › Swap with… with ⋯ just under the header, or partly behin
     const point = await swap.boundingBox();
     await page.mouse.click(point.x + 20, point.y + point.height / 2);
     // two frames: the scroll event of a focus() would have come by then
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await frames();
     await expect(page.getByRole('menu', { name: 'Swap “Task 12” with…', exact: true }), `under ${under}`).toBeVisible();
     expect(await page.evaluate(() => window.scrollY), `under ${under}: the page stays`).toBe(at);
     await page.keyboard.press('Escape');
