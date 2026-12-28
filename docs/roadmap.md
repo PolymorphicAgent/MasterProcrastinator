@@ -3542,10 +3542,12 @@ page that didn't start. Tell us if a browser stays on the new version.
 6. Answer the v1.9.1 gate questions: is Folio's refactor done, where does its feedback service live now, and may agents
    create a branch in the Folio repo?
 
-**CP-4 (v2.0.0-rc): final.**
-1. Deploy the rc and run `check-host --public`. (The real update through Cloudflare was checked at CP-3b. Only if
-   v1.9.x or v2.0.0 changed `net/updates.js`, `sw.js` outside its generated block, or `tools/stamp.mjs` does the
-   message ask you to keep the CP-3b build open in a tab and watch for the update toast.)
+**CP-4 (v2.0.0-rc): final.** The message names the candidate commit, its `build` and the rollback commit (f72f2e4), and,
+before step 1, any major left open (never a blocker) and any Folio branch a round made (none at this candidate).
+1. Export a backup from the live site, deploy the rc and run `check-host --public`: `ok, reminders on`. (The real update
+   through Cloudflare was checked at CP-3b. Only if v1.9.x or v2.0.0 changed `net/updates.js`, `sw.js` outside its
+   generated block, or `tools/stamp.mjs` does the message ask you to keep the CP-3b build open in a tab and watch for the
+   update toast.) With step 2: Folio's data folder is left out of your backups, or the promise of a year doesn't hold.
 2. **Feedback** (v1.9.1; its step 1 is the deploy above, which makes the network `mp-feedback`; feedback is still off
    and `check-host` says `ok, reminders on`).
    - **Folio:** `feat/mp-feedback` is merged into Folio's `main` (2026-12-27, after the owner's run of its four suites on
@@ -3564,14 +3566,27 @@ page that didn't start. Tell us if a browser stays on the new version.
      `docker compose up -d folio` in its folder (with `-f docker-compose.folio.yml` for its own file). Feedback
      misbehaves: remove `FEEDBACK_PROXY_KEY` from this site's `deploy/.env` and recreate; Send then says that the site
      doesn't take reports, and Copy and Download work. Neither touches a stored report.
-3. The provisional points of v1.9.1 and v1.9.0, to confirm or change (`docs/decisions.md`). v1.9.1's: (1) the words (the
-   form's hints, its "not sent" lines, the privacy promise); (2) after a sent report the form closes, after a failed one
-   it stays, and it doesn't say beforehand whether the site takes reports; (3) this app's compose file makes the network
-   and Folio joins by uncommenting lines; (4) Folio's branch is yours to merge and push, without a Folio release, after
-   its unit and browser suites are run where its test setup exists (or approve the downloads and an agent runs them).
-4. Everything new on the untestable lists from v1.9–v2.0.
-5. Final sign-off on the feel. Then the closing steps of v2.0.0: the rc's last Finalize and, if any CP-4 fix shipped,
-   a re-check of only the items those fixes touched; then the merge and the tag `v2.0`.
+3. To confirm or change (`docs/decisions.md`; each stays as built if you say nothing):
+   - v1.9.0: (a) the form's words, and that it stays open after Copy and Download; (b) an unfinished report is kept only
+     until the page closes or reloads; (c) "Report this" on every error message that pops up, none for errors shown
+     inside a dialog or for uncaught ones.
+   - v1.9.1: (1) the hints, the six "not sent" lines and the privacy promise; (2) the form closes after a sent report,
+     stays after a failed one, and doesn't say beforehand whether the site takes reports; (3) this site's compose file
+     makes the network and Folio joins by uncommenting lines. Point (4) is settled but for the push.
+   - v2.0.0: the "Created …" line in Edit and View (in the dialog's foot); the words of the 2.0 notes, the guide (About)
+     and the README; the minors deferred by the review (`docs/progress/v2.0.0.findings.md`), each a fix or a later
+     version's.
+4. Only you can see:
+   - on a phone: Copy report into another app, the share sheet, a downloaded `.txt`; Send in real Safari; your real list
+     (or 500 items) scrolling and opening smoothly;
+   - on a computer with a real graphics card: the particle field at Amount 10,000;
+   - if you use them: a screen reader on the feedback form (`Sending…`, the alert line); a browser extension that fills
+     in forms; Copy report and Send in Firefox;
+   - later, no need to wait: that a report is gone 30 days after Done.
+5. Final sign-off on the feel, on the whole app, one last time. Then the closing steps of v2.0.0: the rc's last Finalize
+   and, if any CP-4 fix shipped, a re-check of only the items those fixes touched; then the merge and the tag `v2.0`.
+6. Still open with you, not part of the sign-off: retire the Oracle host; CP-3a's Stored files counts, if you still have
+   them.
 
 ## 9. Decisions the planner made (the owner may overrule any)
 
