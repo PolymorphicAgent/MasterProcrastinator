@@ -80,7 +80,8 @@ async function openForm(page) {
 }
 
 const clipboardOn = (context) => context.grantPermissions(['clipboard-read', 'clipboard-write']);
-const readClipboard = (page) => page.evaluate(() => navigator.clipboard.readText());
+/** The clipboard's text with \n line ends: the Windows clipboard holds \r\n for each \n that was written to it. */
+const readClipboard = (page) => page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\r\n', '\n'));
 
 /** An error event as a page's own uncaught one, without raising a page error (the matrix does the same). */
 const dispatchError = (page, { message, name = 'TypeError', frames }) => page.evaluate(([m, n, lines]) => {
@@ -105,11 +106,7 @@ test('FB1. the footer\'s button, a problem, Copy: the toast, and the clipboard h
   await press(dialog, 'Copy report');
   await expect(page.locator('.toast-text')).toHaveText('Report copied.');
   await expect(dialog).toBeVisible();
-  if (chromium) {
-    const got = await readClipboard(page);
-    if (got !== text) console.log(`FB1 probe\npreview:   ${JSON.stringify(text)}\nclipboard: ${JSON.stringify(got)}`);
-    expect(got).toBe(text);
-  }
+  if (chromium) expect(await readClipboard(page)).toBe(text);
 });
 
 test('FB2. each entry point by mouse and by keyboard, and the focus is back where it was', async ({ page }) => {
