@@ -3,12 +3,15 @@
 // are in tests/unit/net-feedback.test.js, the form's in tests/unit/ui-feedback.test.js, the hook's in tests/unit/ui-components.test.js (FB8 is "Report this",
 // from an error message).
 //
+// v2.0.0: the form is Settings' Feedback tab. FB11 is the page with no Settings, FB8b a task dialog on top and FB16 a Settings under another dialog: there the form
+// has a dialog of its own.
+//
 // Only FB1 is `@smoke`: Firefox and WebKit stop at its toast (Playwright's permissions to read the clipboard are Chromium's). Chromium gets
 // `clipboard-read` and `clipboard-write` in the tests that read it back; FB10 gets none.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   FB1   the text given to Copy built before the last input; no footer listener
-//   FB2   no ⋯ item; no About button; the focus not back on the opener
+//   FB2   no ⋯ item; the footer or ⋯ opening the old dialog; the tab click taking the focus into the form; the focus not back on the opener
 //   FB3   another text for Download than the preview's; another type
 //   FB4   the steps dropped at a switch to Idea; a check left out, Send's too
 //   FB5   the details not ticked into the report; a noted error left out; the details kept when unticked; the preview's row squeezed
@@ -18,10 +21,15 @@
 //         draft; an Undo toast given the button
 //   FB9   no draft; the draft stored
 //   FB10  a success toast after a refused copy
-//   FB11  the footer's button wired only at `ready`
+//   FB11  the footer's button wired only at `ready`; a failed page with no dialog for the form
 //   FB12  the preview not wrapping; a long word widening the dialog
 //   FB13  the refusal line left below the email field; no scroll to it; no border on the refused field
 //   FB14  no forced-colors rule for the footer's button
+//   FB15  no Feedback tab, or after About; About keeping its button; a Close button in the tab; the draft lost at a change of tab or at Done
+//   FB8b  Settings opened over a task dialog
+//   FB16  Settings under another dialog switched to its tab instead of the form's dialog
+//   FB16b the covered Feedback tab taken for a shown form (nothing to see at Report this); a second form beside it; the form not put back
+//   FB17  Report this offered on the Feedback tab, or not on another tab; not switching the open Settings
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -29,6 +37,7 @@ import { REAL_URL } from '../../helpers/urls.js';
 import { snapshot } from '../../helpers/snapshot.js';
 import { fakes, setFake } from '../classic/inline-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { SETTINGS_TABS } from '../../../src/ui/settings/dialog.js';
 import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../../../src/ui/sort.js';
 import {
   blobTypes, cardOfApp, downloadOf, noWebGL, openEdit, scrollToTop, seedApp, seedList, seedSeen, stampOf, storeIdle, waitBooted, watchBlobTypes,
@@ -52,6 +61,10 @@ guard({
 const STAMP = stampOf();
 const NOTHING_WRITTEN = '(nothing written)';
 
+const settingsOf = (page) => page.getByRole('dialog', { name: 'Settings', exact: true });
+/** The form in its place, Settings' Feedback tab (there is none while the tab is not the one shown). */
+const formOf = (page) => settingsOf(page).getByRole('tabpanel', { name: 'Feedback', exact: true });
+/** The form's own dialog: a page with no Settings, and a Settings under another dialog. */
 const dialogOf = (page) => page.getByRole('dialog', { name: 'Send feedback', exact: true });
 const footerButton = (page) => page.locator('#feedback-button');
 const textBox = (dialog) => dialog.getByRole('textbox', { name: /^(What happened\?|What's your idea\?)$/ });
@@ -59,8 +72,13 @@ const stepsBox = (dialog) => dialog.getByRole('textbox', { name: 'Steps to make 
 const emailBox = (dialog) => dialog.getByRole('textbox', { name: 'Your email (optional, only to reply)', exact: true });
 const detailsBox = (dialog) => dialog.getByRole('checkbox', { name: 'Include technical details', exact: true });
 const preview = (dialog) => dialog.getByRole('region', { name: 'The report', exact: true });
-/** A press of one of the form's buttons; `Close` is the action bar's (the head's ✕ has the same name). */
-const press = (dialog, name) => (name === 'Close' ? dialog.locator('.dlg-actions') : dialog).getByRole('button', { name, exact: true }).click();
+/** A press of one of the form's buttons. */
+const press = (form, name) => form.getByRole('button', { name, exact: true }).click();
+/** Close Settings with Done, and the form in it. */
+async function done(page) {
+  await press(settingsOf(page), 'Done');
+  await expect(settingsOf(page)).toHaveCount(0);
+}
 const reportText = (dialog) => dialog.locator('pre').textContent();
 
 /** A known user's page at `/`, ready and with no first-load dialog. */
@@ -73,10 +91,10 @@ async function openReady(page) {
 
 async function openForm(page) {
   await footerButton(page).click();
-  const dialog = dialogOf(page);
-  await expect(dialog).toBeVisible();
-  await expect(textBox(dialog)).toBeFocused();
-  return dialog;
+  const form = formOf(page);
+  await expect(form).toBeVisible();
+  await expect(textBox(form)).toBeFocused();
+  return form;
 }
 
 const clipboardOn = (context) => context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -111,19 +129,24 @@ test('FB1. the footer\'s button, a problem, Copy: the toast, and the clipboard h
 
 test('FB2. each entry point by mouse and by keyboard, and the focus is back where it was', async ({ page }) => {
   await openReady(page);
-  const dialog = dialogOf(page);
+  const form = formOf(page);
   const closed = async (focused) => {
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(settingsOf(page)).toHaveCount(0);
     await expect(focused).toBeFocused();
+  };
+  const onTheTab = async () => {
+    await expect(textBox(form)).toBeFocused();
+    await expect(settingsOf(page).getByRole('tab', { name: 'Feedback', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(dialogOf(page), 'no dialog of its own').toHaveCount(0);
   };
 
   // the footer
   await footerButton(page).click();
-  await expect(textBox(dialog)).toBeFocused();
+  await onTheTab();
   await closed(footerButton(page));
   await footerButton(page).press('Enter');
-  await expect(textBox(dialog)).toBeFocused();
+  await onTheTab();
   await closed(footerButton(page));
 
   // ⋯, its last item
@@ -133,29 +156,30 @@ test('FB2. each entry point by mouse and by keyboard, and the focus is back wher
   const items = page.getByRole('menuitem');
   await expect(items.last()).toHaveText('Send feedback');
   await items.last().click();
-  await expect(textBox(dialog)).toBeFocused();
+  await onTheTab();
   await closed(more);
   await scrollToTop(page);
   await more.press('Enter');
   await page.keyboard.press('End');
   await expect(page.getByRole('menuitem', { name: 'Send feedback', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(textBox(dialog)).toBeFocused();
+  await onTheTab();
   await closed(more);
 
-  // About, over Settings
-  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await settings.getByRole('tab', { name: 'About', exact: true }).click();
-  const about = settings.getByRole('button', { name: 'Send feedback', exact: true });
-  await about.click();
-  await expect(textBox(dialog)).toBeFocused();
-  await closed(about);
-  await expect(settings).toBeVisible();
-  await about.press('Enter');
-  await expect(textBox(dialog)).toBeFocused();
-  await closed(about);
-  await expect(settings).toBeVisible();
+  // ⚙️ afterwards: the last tab again, and the focus on the tab, not in the form
+  const gear = page.getByRole('button', { name: 'Open settings', exact: true });
+  await gear.click();
+  const tab = settingsOf(page).getByRole('tab', { name: 'Feedback', exact: true });
+  await expect(tab).toBeFocused();
+  await expect(textBox(form)).toBeVisible();
+  // by the tab keys: the focus stays in the tab list
+  await page.keyboard.press('ArrowUp');
+  await expect(settingsOf(page).getByRole('tab', { name: 'Data', exact: true })).toBeFocused();
+  await expect(form).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(tab).toBeFocused();
+  await expect(textBox(form)).toBeVisible();
+  await closed(gear);
 });
 
 test('FB3. Download: the name, the type and the bytes are the preview\'s', async ({ page }) => {
@@ -266,8 +290,7 @@ test('FB6. nothing is sent without a press of Send and nothing is stored, from t
   await downloadOf(page, () => press(dialog, 'Download'));
   await textBox(dialog).press('Enter');
   await emailBox(dialog).press('Enter');
-  await press(dialog, 'Close');
-  await expect(dialog).toHaveCount(0);
+  await done(page);
   await storeIdle(page);
   const strays = requests.filter((r) => !(new URL(r.url).pathname === '/version.json' && r.method === 'GET' && r.body === null && new URL(r.url).search === ''));
   expect(strays).toEqual([]);
@@ -342,8 +365,7 @@ export function raise(names, v) {
       for (const mark of MARKS) expect(text, `batch ${i}, title ${n}: ${mark}`).not.toContain(mark);
       expect(text).toContain('Recent uncaught errors:\n1. ');
       expect(text).toContain('__fb7.js:');
-      await press(dialog, 'Close');
-      await expect(dialog).toHaveCount(0);
+      await done(page);
     }
   }
   const all = seen.join('\n');
@@ -379,7 +401,7 @@ const boxOf = (page, title) => cardOfApp(page, title).first().getByRole('checkbo
 
 test('FB8. Report this on a refused action: the form starts with the message, and the focus goes back to the card\'s control, by mouse and by keyboard', async ({ page }) => {
   await openList(page, { lsFail: ['hw.tasks'] });
-  const dialog = dialogOf(page);
+  const dialog = formOf(page);
   const box = boxOf(page, 'Bravo');
 
   await box.click();
@@ -419,12 +441,12 @@ test('FB8. Report this on a refused action: the form starts with the message, an
 /** The footer's button, the form it opens. */
 async function reopenDraft(page) {
   await footerButton(page).click();
-  const dialog = dialogOf(page);
-  await expect(dialog).toBeVisible();
-  return dialog;
+  const form = formOf(page);
+  await expect(form).toBeVisible();
+  return form;
 }
 
-test('FB8b. Report this over an open task dialog: the form opens on top, and the dialog below keeps its text', async ({ page }) => {
+test('FB8b. Report this over an open task dialog: the form opens in a dialog of its own, no Settings, and the task dialog keeps its text', async ({ page }) => {
   await openList(page, { lsFail: ['hw.tasks'] });
   const task = await openEdit(page, 'Alpha');
   const title = task.getByRole('textbox', { name: 'Title', exact: true });
@@ -437,6 +459,8 @@ test('FB8b. Report this over an open task dialog: the form opens on top, and the
   const dialog = dialogOf(page);
   await expect(textBox(dialog)).toHaveValue(prefill(WORDS.full));
   await expect(textBox(dialog)).toBeFocused();
+  // Settings over a task dialog would put About's Reload and classic link in reach, and neither waits for the words typed below
+  await expect(settingsOf(page)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(task).toBeVisible();
@@ -457,25 +481,26 @@ test('FB8c. Report this from a message that moved into the open form: in front o
   await holdClock(page);
   // by keyboard: on a short page the message lies over the footer's button
   await footerButton(page).press('Enter');
-  const dialog = dialogOf(page);
+  const dialog = formOf(page);
+  const host = settingsOf(page);
   await expect(textBox(dialog)).toBeFocused();
-  await expect(dialog.locator('.toast-text'), 'the message moved into the form').toHaveText(WORDS.full);
+  await expect(host.locator('.toast-text'), 'the message moved into Settings').toHaveText(WORDS.full);
   await textBox(dialog).fill('my own words');
-  await dialog.getByRole('button', { name: 'Report this', exact: true }).click();
+  await host.getByRole('button', { name: 'Report this', exact: true }).click();
   await expect(textBox(dialog)).toHaveValue(`${prefill(WORDS.full)}\n\nmy own words`);
   await expect(textBox(dialog)).toBeFocused();
-  await expect(page.locator('dialog.mp-feedback')).toHaveCount(1);
+  await expect(page.locator('.fb-form')).toHaveCount(1);
 
-  // a message that comes while the form is open has no button
+  // a message that comes while the form is showing has no button
   await raiseToast(page, 'Another message.');
-  await expect(dialog.locator('.toast-text')).toHaveText('Another message.');
+  await expect(host.locator('.toast-text')).toHaveText('Another message.');
   await expect(page.locator('.toast').getByRole('button')).toHaveCount(0);
 });
 
 test('FB8d. a theme\'s name is taken out of the message; the two sentences that name the app\'s own switches stay', async ({ page }) => {
   await openList(page, {});
   await holdClock(page);
-  const dialog = dialogOf(page);
+  const dialog = formOf(page);
   for (const [shown, wanted] of [
     ['Couldn\'t remove “Quetzalcoatl ”Sunset” here”.', 'Couldn\'t remove “…”.'],
     [CREATED_NOT_SAVED, CREATED_NOT_SAVED],
@@ -487,7 +512,7 @@ test('FB8d. a theme\'s name is taken out of the message; the two sentences that 
     await expect(textBox(dialog)).toHaveValue(prefill(wanted));
     await textBox(dialog).fill(''); // an empty form leaves no draft for the next message
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(settingsOf(page)).toHaveCount(0);
   }
 });
 
@@ -497,13 +522,12 @@ test('FB9. a closed form\'s words come back until the page is reloaded', async (
   await textBox(dialog).fill('half a report');
   await stepsBox(dialog).fill('one step');
   await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
+  await expect(settingsOf(page)).toHaveCount(0);
   dialog = await openForm(page);
   await expect(dialog.getByText('Your unfinished report is back.', { exact: true })).toBeVisible();
   await expect(textBox(dialog)).toHaveValue('half a report');
   await expect(stepsBox(dialog)).toHaveValue('one step');
-  await press(dialog, 'Close');
-  await expect(dialog).toHaveCount(0);
+  await done(page);
 
   await page.reload();
   expect(await waitBooted(page)).toBe('ready');
@@ -512,7 +536,7 @@ test('FB9. a closed form\'s words come back until the page is reloaded', async (
   await expect(dialog.getByText('Your unfinished report is back.', { exact: true })).toBeHidden();
 
   await textBox(dialog).fill('again');
-  await press(dialog, 'Close');
+  await done(page);
   dialog = await openForm(page);
   await press(dialog, 'Start over');
   await expect(textBox(dialog)).toHaveValue('');
@@ -534,7 +558,8 @@ test('FB10. the clipboard refused: the sentence, the form stays open, Download w
   await expect(page.locator('.toast-text')).toHaveText(`Downloaded ${file.name}`);
 });
 
-test('FB11. a page whose start fails still opens the form from the footer', async ({ page }) => {
+// v2.0.0: such a page has no Settings, so the form is in a dialog of its own, as it was for every page before.
+test('FB11. a page whose start fails still opens the form from the footer, in a dialog of its own', async ({ page }) => {
   await seedSeen(page);
   await page.route((url) => url.pathname === '/src/main.js', async (route) => {
     const response = await route.fetch();
@@ -546,7 +571,10 @@ test('FB11. a page whose start fails still opens the form from the footer', asyn
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('failed');
   await expect(page.locator('#boot-fallback')).toBeVisible();
-  const dialog = await openForm(page);
+  await footerButton(page).click();
+  const dialog = dialogOf(page);
+  await expect(textBox(dialog)).toBeFocused();
+  await expect(settingsOf(page)).toHaveCount(0);
   await textBox(dialog).fill('the page does not start');
   await detailsBox(dialog).check();
   await expect(preview(dialog)).toContainText('Recent uncaught errors:\n1. ');
@@ -554,9 +582,20 @@ test('FB11. a page whose start fails still opens the form from the footer', asyn
   await expect(preview(dialog)).not.toContainText('this build does not start');
   const file = await downloadOf(page, () => press(dialog, 'Download'));
   expect(file.text).toContain('the page does not start');
+  // Close, ✕ and Esc each close it, the words are kept (changed since the download, which would drop them) and the focus is back on the footer's button
+  await textBox(dialog).fill('the page does not start');
+  await textBox(dialog).press('End');
+  await textBox(dialog).pressSequentially('!');
+  for (const close of [() => press(dialog.locator('.dlg-actions'), 'Close'), () => press(dialog.locator('.dlg-head'), 'Close'), () => page.keyboard.press('Escape')]) {
+    await close();
+    await expect(dialog).toHaveCount(0);
+    await expect(footerButton(page)).toBeFocused();
+    await footerButton(page).press('Enter');
+    await expect(textBox(dialog)).toHaveValue('the page does not start!');
+  }
 });
 
-test('FB12. 390 and 320 px: no sideways scroll, every button in view, Tab goes round inside, in three themes', async ({ page }, testInfo) => {
+test('FB12. 390 and 320 px: no sideways scroll, the tabs and every button in view, Tab goes round inside, in three themes', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'the widths are set by the test: one run is enough');
   await seedApp(page, 'v1-classic-11-written');
   await page.goto(REAL_URL);
@@ -574,10 +613,12 @@ test('FB12. 390 and 320 px: no sideways scroll, every button in view, Tab goes r
     await expect(preview(dialog)).toContainText(word);
     backgrounds.add(await page.evaluate(() => getComputedStyle(document.body).backgroundColor));
     const sizes = await page.evaluate(() => {
-      const d = document.querySelector('dialog.mp-feedback');
-      return [document.documentElement, d, d.querySelector('.dlg-body'), d.querySelector('pre')].map((e) => [e.scrollWidth, e.clientWidth]);
+      const d = document.querySelector('dialog.mp-settings');
+      return [document.documentElement, d, d.querySelector('.stabs'), d.querySelector('#settings-panel-feedback'), d.querySelector('pre')].map((e) => [e.scrollWidth, e.clientWidth]);
     });
     for (const [scroll, client] of sizes) expect(scroll, `${width} ${theme}`).toBeLessThanOrEqual(client);
+    for (const name of SETTINGS_TABS.map((t) => t.label)) await expect(settingsOf(page).getByRole('tab', { name, exact: true }), `${width} ${theme}: ${name}`).toBeInViewport({ ratio: 1 });
+    await expect(settingsOf(page).getByRole('button', { name: 'Done', exact: true })).toBeInViewport({ ratio: 1 });
     const buttons = dialog.getByRole('button');
     for (let i = 0; i < await buttons.count(); i++) {
       const button = buttons.nth(i);
@@ -590,14 +631,14 @@ test('FB12. 390 and 320 px: no sideways scroll, every button in view, Tab goes r
       await page.keyboard.press('Tab');
       const stop = await page.evaluate(() => {
         const at = document.activeElement;
-        return at.closest('dialog.mp-feedback') === null ? null : `${at.tagName} ${at.getAttribute('aria-label') ?? at.textContent.slice(0, 20)}`;
+        return at.closest('dialog.mp-settings') === null ? null : `${at.tagName} ${at.getAttribute('aria-label') ?? at.textContent.slice(0, 20)}`;
       });
       expect(stop, `${width} ${theme}: Tab ${i} stays inside`).not.toBeNull();
       stops.add(stop);
     }
     expect([...stops], 'the preview is a stop').toContain('PRE The report');
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(settingsOf(page)).toHaveCount(0);
   }
   expect(backgrounds.size, 'the three themes were painted').toBe(3);
 });
@@ -624,7 +665,7 @@ test('FB13. a phone\'s and a short screen\'s heights: a refusal\'s line is in vi
 
     await textBox(dialog).fill('it jumps');
     await emailBox(dialog).fill('nope@');
-    await dialog.locator('.dlg-body').evaluate((e) => { e.scrollTop = 0; });
+    await dialog.evaluate((e) => { e.scrollTop = 0; });
     await press(dialog, 'Download');
     await expect(alert).toHaveText('Check the email address, or leave it empty.');
     await expect(alert, `${size}, a bad email`).toBeInViewport({ ratio: 1 });
@@ -643,4 +684,112 @@ test('FB14. in forced colors the footer\'s Send feedback has the links\' color, 
     expect(link, `${colorScheme}: a link is set apart from the text`).not.toBe(await colorOf('.app-footer .sub'));
     await expect.poll(() => colorOf('#feedback-button'), colorScheme).toBe(link);
   }
+});
+
+test('FB15. the Feedback tab stands before About, About has no Send feedback, the form has no Close button, and leaving the tab or Done keeps what was typed', async ({ page }) => {
+  await openReady(page);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const settings = settingsOf(page);
+  await expect(settings.getByRole('tab')).toHaveText(['General', 'Appearance', 'Notifications', 'Data', 'Feedback', 'About']);
+  const form = formOf(page);
+  const tab = (name) => settings.getByRole('tab', { name, exact: true });
+
+  await tab('About').click();
+  await expect(settings.locator('.about .md-doc')).toHaveCount(2);
+  await expect(settings.locator('#settings-panel-about').getByRole('button', { name: 'Send feedback', exact: true })).toHaveCount(0);
+
+  await tab('Feedback').click();
+  await expect(tab('Feedback')).toBeFocused();
+  await expect(form.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+  await expect(form.locator('.fb-actions button')).toHaveText(['Download', 'Copy report', 'Send']);
+  await textBox(form).fill('typed in the tab');
+  await tab('Data').click();
+  await expect(form).toHaveCount(0);
+  await tab('Feedback').click();
+  await expect(textBox(form)).toHaveValue('typed in the tab');
+  await expect(form.getByText('Your unfinished report is back.', { exact: true })).toBeVisible();
+  await expect(page.locator('.fb-form'), 'one form').toHaveCount(1);
+  await textBox(form).fill('and changed');
+  await done(page);
+  await expect(textBox(await openForm(page))).toHaveValue('and changed');
+});
+
+test('FB16. Settings under another dialog: the form opens in a dialog of its own on top, and both stay as they were', async ({ page }) => {
+  await openReady(page);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const settings = settingsOf(page);
+  await settings.getByRole('tab', { name: 'Data', exact: true }).click();
+  await page.evaluate(async () => {
+    const { openDialog } = await import('/src/ui/dialogs.js');
+    openDialog(document, { title: 'Over Settings', content: 'A question.', actions: [{ label: 'Fine', value: 'fine' }] });
+  });
+  const over = page.getByRole('dialog', { name: 'Over Settings', exact: true });
+  await expect(over).toBeVisible();
+  await raiseToast(page, 'It did not work.');
+  await over.getByRole('button', { name: 'Report this', exact: true }).click();
+  const dialog = dialogOf(page);
+  await expect(textBox(dialog)).toHaveValue(prefill('It did not work.'));
+  await expect(textBox(dialog)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(over).toBeVisible();
+  await press(over, 'Fine');
+  await expect(settings.getByRole('tab', { name: 'Data', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('FB16b. a dialog over the Feedback tab itself: Report this lends that same form to a dialog on top, and it goes back', async ({ page }) => {
+  await openReady(page);
+  await holdClock(page);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const settings = settingsOf(page);
+  const form = formOf(page);
+  const tab = (name) => settings.getByRole('tab', { name, exact: true });
+  await tab('General').click();
+  await raiseToast(page, 'It did not work.'); // with Report this: no form is shown
+  await tab('Feedback').click();
+  await textBox(form).fill('my words');
+  await detailsBox(form).check();
+  await page.evaluate(async () => {
+    const { openDialog } = await import('/src/ui/dialogs.js');
+    openDialog(document, { title: 'Over Settings', content: 'A question.', actions: [{ label: 'Fine', value: 'fine' }] });
+  });
+  const over = page.getByRole('dialog', { name: 'Over Settings', exact: true });
+  await over.getByRole('button', { name: 'Report this', exact: true }).click();
+  const dialog = dialogOf(page);
+  await expect(textBox(dialog)).toHaveValue(`${prefill('It did not work.')}\n\nmy words`);
+  await expect(textBox(dialog)).toBeFocused();
+  await expect(detailsBox(dialog)).toBeChecked();
+  await expect(page.locator('.fb-form'), 'one form').toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(over).toBeVisible();
+  await press(over, 'Fine');
+  await expect(tab('Feedback')).toHaveAttribute('aria-selected', 'true');
+  await expect(textBox(form)).toHaveValue(`${prefill('It did not work.')}\n\nmy words`);
+  await expect(detailsBox(form)).toBeChecked();
+});
+
+test('FB17. an open Settings: Report this on another tab switches to the form; none while the tab is shown', async ({ page }) => {
+  await openList(page, {});
+  await holdClock(page);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const settings = settingsOf(page);
+  const form = formOf(page);
+  const tab = (name) => settings.getByRole('tab', { name, exact: true });
+  await tab('General').click();
+
+  await raiseToast(page, 'It did not work.');
+  await settings.getByRole('button', { name: 'Report this', exact: true }).click();
+  await expect(tab('Feedback')).toHaveAttribute('aria-selected', 'true');
+  await expect(textBox(form)).toHaveValue(prefill('It did not work.'));
+  await expect(textBox(form)).toBeFocused();
+  await expect(page.locator('dialog.mp-feedback')).toHaveCount(0);
+
+  await raiseToast(page, 'Again.');
+  await expect(settings.locator('.toast-text')).toHaveText('Again.');
+  await expect(page.locator('.toast').getByRole('button')).toHaveCount(0);
+
+  await tab('About').click();
+  await raiseToast(page, 'Once more.');
+  await expect(settings.getByRole('button', { name: 'Report this', exact: true })).toBeVisible();
 });

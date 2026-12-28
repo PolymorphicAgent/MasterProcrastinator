@@ -7,9 +7,9 @@
 // `clipboard-write` where Copy is read back.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   FS1   the report taken after the wait, or not the preview's; a field more in the body; the draft kept after a sent report; no focus back
+//   FS1   the report taken after the wait, or not the preview's; a field more in the body; the form or the draft kept after a sent report; the focus lost
 //   FS2   two statuses' lines swapped; a second try; the form closed or emptied after a failure
-//   FS3   the dialog not busy while sending; no deadline
+//   FS3   Settings not busy while sending; its other tabs not held; no deadline
 //   FS4   no wait for a young form; a wait to 3.0 s only
 //   FS5   no 30 seconds; a failed send starting them
 //   FS6   the details taken at the press; the draft dropped after a failure or kept after a success; a write to storage
@@ -17,7 +17,7 @@
 //   FS8   the key, the address or `app` not sent by the route; a refused connection answered as sent
 //   FS9   the 404's line another's
 //   FS10  the hidden field in the Tab order or the accessibility tree; its text sent as it is; a filled field sent as empty
-//   FS11  a footer that doesn't wrap; a primary button with no border in forced colors; the focus lost after a send
+//   FS11  a row of buttons that doesn't wrap; a primary button with no border in forced colors; the focus lost after a send; a send's line parted from the buttons
 
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -58,16 +58,22 @@ guard({
 
 const desktop = (testInfo) => test.skip(['tablet', 'mobile'].includes(testInfo.project.name), 'desktop only: the widths are FS11\'s');
 
-const dialogOf = (page) => page.getByRole('dialog', { name: 'Send feedback', exact: true });
+const settingsOf = (page) => page.getByRole('dialog', { name: 'Settings', exact: true });
+/** The form in its place, Settings' Feedback tab. */
+const formOf = (page) => settingsOf(page).getByRole('tabpanel', { name: 'Feedback', exact: true });
 const footerButton = (page) => page.locator('#feedback-button');
-const textBox = (dialog) => dialog.getByRole('textbox', { name: /^(What happened\?|What's your idea\?)$/ });
-const stepsBox = (dialog) => dialog.getByRole('textbox', { name: 'Steps to make it happen (optional)', exact: true });
-const emailBox = (dialog) => dialog.getByRole('textbox', { name: 'Your email (optional, only to reply)', exact: true });
-/** A button of the form; `Close` is the action bar's (the head's ✕ has the same name). */
-const buttonOf = (dialog, name) => (name === 'Close' ? dialog.locator('.dlg-actions') : dialog).getByRole('button', { name, exact: true });
-const press = (dialog, name) => buttonOf(dialog, name).click();
-const status = (dialog) => dialog.getByRole('status').and(dialog.locator('.fb-status'));
-const detailsBox = (dialog) => dialog.getByRole('checkbox', { name: 'Include technical details', exact: true });
+const textBox = (form) => form.getByRole('textbox', { name: /^(What happened\?|What's your idea\?)$/ });
+const stepsBox = (form) => form.getByRole('textbox', { name: 'Steps to make it happen (optional)', exact: true });
+const emailBox = (form) => form.getByRole('textbox', { name: 'Your email (optional, only to reply)', exact: true });
+const buttonOf = (form, name) => form.getByRole('button', { name, exact: true });
+const press = (form, name) => buttonOf(form, name).click();
+/** Close Settings with Done, and the form in it. */
+async function done(page) {
+  await press(settingsOf(page), 'Done');
+  await expect(settingsOf(page)).toHaveCount(0);
+}
+const status = (form) => form.getByRole('status').and(form.locator('.fb-status'));
+const detailsBox = (form) => form.getByRole('checkbox', { name: 'Include technical details', exact: true });
 const sentToast = (page) => page.locator('.toast-text', { hasText: 'Report sent. Thank you!' });
 
 /** The route, answered by the test: `answer()` gives what `route.fulfill` takes, 'abort', or 'hold' (never answered). Gives the requests it got. */
@@ -96,25 +102,30 @@ async function openReady(page) {
 /** By keyboard, so the footer's button has the focus in every engine. */
 async function openForm(page) {
   await footerButton(page).press('Enter');
-  const dialog = dialogOf(page);
-  await expect(dialog).toBeVisible();
-  await expect(textBox(dialog)).toBeFocused();
-  return dialog;
+  const form = formOf(page);
+  await expect(form).toBeVisible();
+  await expect(textBox(form)).toBeFocused();
+  return form;
 }
 
-test('FS1. Send: the toast, the form gone, the focus back; the body is the report the preview showed and the envelope, nothing more @smoke', async ({ page }, testInfo) => {
+test('FS1. Send: the toast, the form emptied in its tab, the focus kept; the body is the report the preview showed and the envelope, nothing more @smoke', async ({ page }, testInfo) => {
   desktop(testInfo);
   const requests = await standFor(page, () => json(201, { ok: true, id: 'r_1' }));
   await openReady(page);
-  const dialog = await openForm(page);
-  await textBox(dialog).fill('The list jumps when I open a card ✓');
-  await stepsBox(dialog).fill('1. open a card');
-  await emailBox(dialog).fill('me@example.test');
-  await dialog.getByRole('checkbox', { name: 'Include technical details', exact: true }).check();
-  const shown = await dialog.locator('pre').textContent();
-  await press(dialog, 'Send');
+  const form = await openForm(page);
+  await textBox(form).fill('The list jumps when I open a card ✓');
+  await stepsBox(form).fill('1. open a card');
+  await emailBox(form).fill('me@example.test');
+  await form.getByRole('checkbox', { name: 'Include technical details', exact: true }).check();
+  const shown = await form.locator('pre').textContent();
+  await buttonOf(form, 'Send').press('Enter');
   await expect(page.locator('.toast-text')).toHaveText('Report sent. Thank you!');
-  await expect(dialog).toHaveCount(0);
+  // the form stays, as one just opened
+  for (const box of [textBox(form), stepsBox(form), emailBox(form)]) await expect(box).toHaveValue('');
+  await expect(detailsBox(form)).not.toBeChecked();
+  await expect(form.locator('pre')).toBeHidden();
+  await expect(buttonOf(form, 'Send')).toBeFocused();
+  await done(page);
   await expect(footerButton(page)).toBeFocused();
 
   expect(requests).toHaveLength(1);
@@ -147,7 +158,7 @@ test('FS2. each answer\'s line: the form stays with the text, Copy still works, 
   let answer;
   const requests = await standFor(page, () => answer);
   await openReady(page);
-  const dialog = await openForm(page);
+  const form = await openForm(page);
   const rows = [
     ['404', json(404, { error: 'not found' }), OFF],
     ['405', json(405, { error: 'method not allowed' }), OFF],
@@ -166,63 +177,69 @@ test('FS2. each answer\'s line: the form stays with the text, Copy still works, 
   ];
   for (const [i, [name, made, line]] of rows.entries()) {
     const text = `row ${i}.`;
-    await textBox(dialog).fill(text);
+    await textBox(form).fill(text);
     answer = made;
     const before = requests.length;
     if (made === 'offline') await context.setOffline(true);
-    await press(dialog, 'Send');
-    await expect(dialog.getByRole('alert'), name).toHaveText(line);
-    await expect(dialog.getByRole('alert'), name).toBeInViewport();
+    await press(form, 'Send');
+    await expect(form.getByRole('alert'), name).toHaveText(line);
+    await expect(form.getByRole('alert'), name).toBeInViewport();
     expect(requests.length - before, `${name}: one request`).toBe(made === 'offline' ? 0 : 1);
-    await expect(textBox(dialog), name).toHaveValue(text);
-    await expect(dialog.locator('.fb-status'), name).toHaveText('');
-    await expect(buttonOf(dialog, 'Send'), name).not.toHaveAttribute('aria-disabled', 'true');
-    await press(dialog, 'Copy report');
+    await expect(textBox(form), name).toHaveValue(text);
+    await expect(form.locator('.fb-status'), name).toHaveText('');
+    await expect(buttonOf(form, 'Send'), name).not.toHaveAttribute('aria-disabled', 'true');
+    await press(form, 'Copy report');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), name).toContain(text);
-    await expect(dialog.getByRole('alert'), name).toBeHidden();
+    await expect(form.getByRole('alert'), name).toBeHidden();
     if (made === 'offline') await context.setOffline(false);
   }
   expect(requests.length, 'never sent again by itself').toBe(rows.length - 1);
-  await expect(dialog).toBeVisible();
+  await expect(form).toBeVisible();
 });
 
-test('FS3. a held answer: busy, Close, ✕, Esc and a second press wait; after 12 seconds it says that it isn\'t certain', async ({ page }, testInfo) => {
+test('FS3. a held answer: busy, Done, ✕, Esc, the other tabs and a second press wait; after 12 seconds it says that it isn\'t certain', async ({ page }, testInfo) => {
   desktop(testInfo);
   await page.clock.install();
   const requests = await standFor(page, () => 'hold');
   await openReady(page);
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
-  const dialog = await openForm(page);
-  await textBox(dialog).fill('held');
-  await press(dialog, 'Send');
-  await expect(status(dialog)).toHaveText('Sending…');
-  await expect(buttonOf(dialog, 'Send')).toHaveAttribute('aria-disabled', 'true');
-  await expect(dialog, 'the Sending… line is in no busy element').not.toHaveAttribute('aria-busy', 'true');
-  await expect(buttonOf(dialog, 'Idea')).toHaveAttribute('aria-disabled', 'true');
+  const form = await openForm(page);
+  await textBox(form).fill('held');
+  await press(form, 'Send');
+  await expect(status(form)).toHaveText('Sending…');
+  await expect(buttonOf(form, 'Send')).toHaveAttribute('aria-disabled', 'true');
+  expect(await status(form).evaluate((e) => e.closest('[aria-busy="true"]') === null), 'the Sending… line is in no busy element').toBe(true);
+  await expect(buttonOf(form, 'Idea')).toHaveAttribute('aria-disabled', 'true');
+  const settings = settingsOf(page);
+  const tab = (name) => settings.getByRole('tab', { name, exact: true });
+  for (const held of [buttonOf(settings, 'Done'), buttonOf(settings, 'Close'), tab('About'), tab('Data')]) await expect(held).toHaveAttribute('aria-disabled', 'true');
   await page.clock.runFor(3500);
   await expect.poll(() => requests.length).toBe(1);
 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click({ force: true }); // ✕
-  await buttonOf(dialog, 'Close').click({ force: true });
-  await buttonOf(dialog, 'Send').click({ force: true });
-  await buttonOf(dialog, 'Copy report').click({ force: true });
+  await buttonOf(settings, 'Close').click({ force: true }); // ✕
+  await buttonOf(settings, 'Done').click({ force: true });
+  await tab('About').click({ force: true });
+  await tab('Feedback').focus();
+  for (const key of ['ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End']) await page.keyboard.press(key);
+  await expect(tab('Feedback')).toHaveAttribute('aria-selected', 'true');
+  await buttonOf(form, 'Send').click({ force: true });
+  await buttonOf(form, 'Copy report').click({ force: true });
   await page.clock.runFor(11_000);
-  await expect(dialog).toBeVisible();
-  await expect(status(dialog)).toHaveText('Sending…');
-  await expect(dialog.getByRole('alert')).toBeHidden();
+  await expect(form).toBeVisible();
+  await expect(status(form)).toHaveText('Sending…');
+  await expect(form.getByRole('alert')).toBeHidden();
   await expect(page.locator('.toast')).toHaveCount(0);
   expect(requests).toHaveLength(1);
 
   await page.clock.runFor(1500);
-  await expect(dialog.getByRole('alert')).toHaveText(UNSURE);
-  await expect(buttonOf(dialog, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(status(dialog)).toHaveText('');
-  await expect(textBox(dialog)).toHaveValue('held');
+  await expect(form.getByRole('alert')).toHaveText(UNSURE);
+  await expect(buttonOf(form, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(status(form)).toHaveText('');
+  await expect(textBox(form)).toHaveValue('held');
   expect(requests).toHaveLength(1);
-  await buttonOf(dialog, 'Close').click();
-  await expect(dialog).toHaveCount(0);
+  await done(page);
 });
 
 /** Stop the page's clock, so nothing waited for passes by itself (`page.clock.install()` came before the page). */
@@ -239,12 +256,12 @@ test('FS4. "Report this" and Send at once: the request comes when the form is 3.
   });
   await holdClock(page);
   await page.locator('.toast').getByRole('button', { name: 'Report this', exact: true }).click();
-  const dialog = dialogOf(page);
-  await expect(textBox(dialog)).toHaveValue(/The app showed/);
-  await press(dialog, 'Send');
-  await expect(status(dialog)).toHaveText('Sending…');
+  const form = formOf(page);
+  await expect(textBox(form)).toHaveValue(/The app showed/);
+  await press(form, 'Send');
+  await expect(status(form)).toHaveText('Sending…');
   await page.clock.runFor(3100);
-  await expect(status(dialog)).toHaveText('Sending…');
+  await expect(status(form)).toHaveText('Sending…');
   expect(requests, 'nothing goes out before 3.2 s').toHaveLength(0);
   await page.clock.runFor(100);
   await expect.poll(() => requests.length).toBe(1);
@@ -261,31 +278,33 @@ test('FS5. 30 seconds after a sent report the next can\'t be sent, and a failed 
   const requests = await standFor(page, () => answer);
   await openReady(page);
   await holdClock(page);
-  let dialog = await openForm(page);
-  await textBox(dialog).fill('first');
+  let form = await openForm(page);
+  await textBox(form).fill('first');
   await page.clock.runFor(4000);
-  await press(dialog, 'Send');
-  await expect(dialog.getByRole('alert')).toHaveText(UNDELIVERED);
-  await press(dialog, 'Send'); // at once: nothing was sent, so nothing to wait for
+  await press(form, 'Send');
+  await expect(form.getByRole('alert')).toHaveText(UNDELIVERED);
+  await press(form, 'Send'); // at once: nothing was sent, so nothing to wait for
   await expect.poll(() => requests.length, { message: 'a failed send starts no wait' }).toBe(2);
-  await expect(buttonOf(dialog, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(buttonOf(form, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
   answer = json(201, { ok: true, id: 'r_5' });
-  await press(dialog, 'Send');
+  await press(form, 'Send');
   await expect(sentToast(page)).toBeVisible();
-  await expect(dialog).toHaveCount(0);
+  await expect(textBox(form)).toHaveValue('');
   expect(requests).toHaveLength(3);
 
-  dialog = await openForm(page);
-  await textBox(dialog).fill('second');
-  await press(dialog, 'Send');
-  await expect(dialog.getByRole('alert')).toHaveText('You just sent a report. Wait 30 seconds.');
-  await expect(buttonOf(dialog, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
+  await textBox(form).fill('second');
+  await press(form, 'Send');
+  await expect(form.getByRole('alert')).toHaveText('You just sent a report. Wait 30 seconds.');
+  await expect(buttonOf(form, 'Send')).not.toHaveAttribute('aria-disabled', 'true');
+  await done(page); // closing Settings doesn't end the 30 seconds
+  form = await openForm(page);
+  await expect(textBox(form)).toHaveValue('second');
   await page.clock.runFor(29_000);
-  await press(dialog, 'Send');
-  await expect(dialog.getByRole('alert')).toHaveText('You just sent a report. Wait 1 second.');
+  await press(form, 'Send');
+  await expect(form.getByRole('alert')).toHaveText('You just sent a report. Wait 1 second.');
   expect(requests, 'nothing was sent within the 30 seconds').toHaveLength(3);
   await page.clock.runFor(1000);
-  await press(dialog, 'Send');
+  await press(form, 'Send');
   await expect(sentToast(page)).toBeVisible();
   expect(requests).toHaveLength(4);
 });
@@ -305,12 +324,12 @@ test('FS6. the body holds no error noted after the form opened; the draft after 
   await storeIdle(page);
   const before = await snapshot(page);
   await noteError(page, 'item.early is not a function');
-  let dialog = await openForm(page);
+  let form = await openForm(page);
   await noteError(page, 'item.late is not a function');
-  await textBox(dialog).fill('kept after a failure');
-  await detailsBox(dialog).check();
-  await press(dialog, 'Send');
-  await expect(dialog.getByRole('alert')).toHaveText(UNDELIVERED);
+  await textBox(form).fill('kept after a failure');
+  await detailsBox(form).check();
+  await press(form, 'Send');
+  await expect(form.getByRole('alert')).toHaveText(UNDELIVERED);
   const body = requests[0].body;
   expect(body).toContain('item.early');
   expect(body).not.toContain('item.late');
@@ -318,31 +337,33 @@ test('FS6. the body holds no error noted after the form opened; the draft after 
   expect(await snapshot(page), 'a failed send writes nothing').toEqual(before);
 
   // the draft after a failure
-  await press(dialog, 'Close');
-  dialog = await openForm(page);
-  await expect(textBox(dialog)).toHaveValue('kept after a failure');
-  await expect(dialog.getByText('Your unfinished report is back.', { exact: true })).toBeVisible();
+  await done(page);
+  form = await openForm(page);
+  await expect(textBox(form)).toHaveValue('kept after a failure');
+  await expect(form.getByText('Your unfinished report is back.', { exact: true })).toBeVisible();
 
   // ... after a success
   answer = json(201, { ok: true, id: 'r_6' });
-  await press(dialog, 'Send');
+  await press(form, 'Send');
   await expect(sentToast(page)).toBeVisible();
   await storeIdle(page);
   expect(await snapshot(page), 'a sent report writes nothing').toEqual(before);
-  dialog = await openForm(page);
-  await expect(textBox(dialog)).toHaveValue('');
-  await expect(dialog.getByText('Your unfinished report is back.', { exact: true })).toBeHidden();
+  await expect(textBox(form)).toHaveValue('');
+  await done(page);
+  form = await openForm(page);
+  await expect(textBox(form)).toHaveValue('');
+  await expect(form.getByText('Your unfinished report is back.', { exact: true })).toBeHidden();
 
   // ... and after a reload: it lives in memory only
-  await textBox(dialog).fill('lost with the page');
-  await press(dialog, 'Close');
-  dialog = await openForm(page);
-  await expect(textBox(dialog)).toHaveValue('lost with the page');
-  await press(dialog, 'Close');
+  await textBox(form).fill('lost with the page');
+  await done(page);
+  form = await openForm(page);
+  await expect(textBox(form)).toHaveValue('lost with the page');
+  await done(page);
   await page.reload();
   expect(await waitBooted(page)).toBe('ready');
-  dialog = await openForm(page);
-  await expect(textBox(dialog)).toHaveValue('');
+  form = await openForm(page);
+  await expect(textBox(form)).toHaveValue('');
   expect(requests).toHaveLength(2);
 });
 
@@ -421,13 +442,13 @@ export function raise(names, v) {
       await page.evaluate(async ([path, ops, values]) => (await import(path)).raise(ops, values), [FS7_PATH, names, { title, topic: TOPIC, token: TOKEN, theme: THEME }]);
       await expect.poll(() => errors.length, { message: `batch ${i} of title ${n} raised` }).toBe(names.length);
       page.off('pageerror', hear);
-      const dialog = await openForm(page);
-      await textBox(dialog).fill('broke');
-      await detailsBox(dialog).check();
+      const form = await openForm(page);
+      await textBox(form).fill('broke');
+      await detailsBox(form).check();
       await page.clock.runFor(3500); // the form is old enough: nothing to wait for
       const before = requests.length;
-      await press(dialog, 'Send');
-      await expect(dialog.getByRole('alert')).toHaveText(UNDELIVERED);
+      await press(form, 'Send');
+      await expect(form.getByRole('alert')).toHaveText(UNDELIVERED);
       expect(requests.length - before).toBe(1);
       const { body, headers } = requests.at(-1);
       expect(body).toContain('__fs7.js:'); // the noted errors are in the report
@@ -435,8 +456,7 @@ export function raise(names, v) {
       expect(headers.authorization).toBeUndefined();
       const sent = `${body}\n${JSON.stringify(headers)}`;
       for (const mark of MARKS) expect(sent, `batch ${i}, title ${n}: ${mark}`).not.toContain(mark);
-      await press(dialog, 'Close');
-      await expect(dialog).toHaveCount(0);
+      await done(page);
     }
   }
   const others = [];
@@ -471,12 +491,12 @@ withFolio('FS8. through a real server: the report arrives at Folio with the key,
   desktop(testInfo);
   await page.clock.install();
   await openReady(page);
-  let dialog = await openForm(page);
-  await textBox(dialog).fill('through the real route');
+  const form = await openForm(page);
+  await textBox(form).fill('through the real route');
   await page.clock.runFor(3500);
-  await press(dialog, 'Send');
+  await press(form, 'Send');
   await expect(sentToast(page)).toBeVisible();
-  await expect(dialog).toHaveCount(0);
+  await expect(textBox(form)).toHaveValue('');
   expect(site.folio.requests).toHaveLength(1);
   const [request] = site.folio.requests;
   expect(request.path).toBe('/api/feedback/mp');
@@ -487,32 +507,31 @@ withFolio('FS8. through a real server: the report arrives at Folio with the key,
 
   await page.clock.runFor(31_000);
   await site.folio.stop();
-  dialog = await openForm(page);
-  await textBox(dialog).fill('Folio is away');
+  await textBox(form).fill('Folio is away');
   await page.clock.runFor(3500);
-  await press(dialog, 'Send');
-  await expect(dialog.getByRole('alert')).toHaveText(UNDELIVERED);
-  await expect(textBox(dialog)).toHaveValue('Folio is away');
+  await press(form, 'Send');
+  await expect(form.getByRole('alert')).toHaveText(UNDELIVERED);
+  await expect(textBox(form)).toHaveValue('Folio is away');
   expect(site.folio.reports).toHaveLength(1);
 });
 
 test('FS9. where feedback is off, Send says that this site takes no reports', async ({ page }, testInfo) => {
   desktop(testInfo);
   await openReady(page);
-  const dialog = await openForm(page);
-  await textBox(dialog).fill('nobody takes this');
+  const form = await openForm(page);
+  await textBox(form).fill('nobody takes this');
   const answered = page.waitForResponse((r) => new URL(r.url()).pathname === ROUTE);
-  await press(dialog, 'Send');
+  await press(form, 'Send');
   expect((await answered).status()).toBe(404);
-  await expect(dialog.getByRole('alert')).toHaveText(OFF);
-  await expect(textBox(dialog)).toHaveValue('nobody takes this');
+  await expect(form.getByRole('alert')).toHaveText(OFF);
+  await expect(textBox(form)).toHaveValue('nobody takes this');
 });
 
 withFolio('FS10. the hidden field is out of sight and of reach; filled by a script, only "filled" goes out, nothing reaches Folio and the form doesn\'t say sent', async ({ page, site }, testInfo) => {
   desktop(testInfo);
   await openReady(page);
-  const dialog = await openForm(page);
-  const hidden = dialog.locator('input[name="website"]');
+  const form = await openForm(page);
+  const hidden = form.locator('input[name="website"]');
   await expect(hidden).toHaveCount(1);
   await expect(hidden).toHaveAttribute('tabindex', '-1');
   await expect(hidden).toHaveAttribute('aria-hidden', 'true');
@@ -526,7 +545,7 @@ withFolio('FS10. the hidden field is out of sight and of reach; filled by a scri
   expect(seen.height).toBeLessThanOrEqual(1);
   expect(seen.position).toBe('absolute');
   expect(seen.clip).toBe('inset(50%)');
-  await expect(dialog.getByRole('textbox'), 'not in the accessibility tree: the three fields only').toHaveCount(3);
+  await expect(form.getByRole('textbox'), 'not in the accessibility tree: the three fields only').toHaveCount(3);
 
   const places = [];
   for (let i = 0; i < 24; i += 1) {
@@ -536,73 +555,74 @@ withFolio('FS10. the hidden field is out of sight and of reach; filled by a scri
   expect(places.filter((name) => name === 'website'), 'never focused by the Tab ring').toEqual([]);
 
   const MARK = 'https://spam.example.test/QUOKKAMARK';
-  await textBox(dialog).fill('a bot wrote this');
+  await textBox(form).fill('a bot wrote this');
   await hidden.evaluate((el, mark) => { el.value = mark; }, MARK);
   const sent = page.waitForRequest((r) => new URL(r.url()).pathname === ROUTE);
-  await press(dialog, 'Send');
+  await press(form, 'Send');
   const body = (await sent).postData();
   expect(body).toContain('"website":"filled"');
   expect(body).not.toContain('QUOKKAMARK');
-  await expect(dialog.getByRole('alert')).toHaveText(UNDELIVERED);
+  await expect(form.getByRole('alert')).toHaveText(UNDELIVERED);
   await expect(sentToast(page)).toHaveCount(0);
-  await expect(textBox(dialog)).toHaveValue('a bot wrote this');
+  await expect(textBox(form)).toHaveValue('a bot wrote this');
   expect(site.folio.requests, 'nothing reaches Folio').toEqual([]);
 });
 
-/** The four buttons of the form, as FS11 checks them. */
-const FOOTER = ['Close', 'Download', 'Copy report', 'Send'];
+/** The buttons at the form's end, as FS11 checks them. */
+const FOOTER = ['Download', 'Copy report', 'Send'];
 
-/** By keyboard alone: from the text, Tab until the named button of the action bar has the focus. */
+/** By keyboard alone: from the text, Tab until the named button of the form's row has the focus. */
 async function tabTo(page, name) {
   for (let i = 0; i < 30; i += 1) {
-    if (await page.evaluate((label) => document.activeElement.textContent === label && document.activeElement.closest('.dlg-actions') !== null, name)) return;
+    if (await page.evaluate((label) => document.activeElement.textContent === label && document.activeElement.closest('.fb-actions') !== null, name)) return;
     await page.keyboard.press('Tab');
   }
   throw new Error(`Tab never reached ${name}`);
 }
 
-test('FS11. at every width and at 320 px: four buttons and the line in view, no sideways scroll, the keyboard alone, forced colors', async ({ page }) => {
+test('FS11. at every width and at 320 px: the three buttons and the line in view, no sideways scroll, the keyboard alone, forced colors', async ({ page }) => {
   const requests = await standFor(page, () => json(503, { error: 'not delivered' }));
   await openReady(page);
   for (const width of [null, 320]) {
     if (width !== null) await page.setViewportSize({ width, height: 640 });
     const what = width === null ? 'the project\'s width' : `${width} px`;
-    const dialog = await openForm(page);
+    const form = await openForm(page);
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type(`by the keyboard at ${what}`);
     const before = requests.length;
     await tabTo(page, 'Send');
     await page.keyboard.press('Enter');
-    await expect(dialog.getByRole('alert'), what).toHaveText(UNDELIVERED);
+    await expect(form.getByRole('alert'), what).toHaveText(UNDELIVERED);
     expect(requests.length - before).toBe(1);
-    await expect(buttonOf(dialog, 'Send'), `${what}: the focus stays on Send`).toBeFocused();
-    await expect(dialog.getByRole('alert'), what).toBeInViewport({ ratio: 1 });
-    for (const name of FOOTER) await expect(buttonOf(dialog, name), `${what}: ${name}`).toBeInViewport({ ratio: 1 });
-    const sideways = await dialog.evaluate((el) => {
-      const body = el.querySelector('.dlg-body');
+    await expect(buttonOf(form, 'Send'), `${what}: the focus stays on Send`).toBeFocused();
+    await expect(form.getByRole('alert'), what).toBeInViewport({ ratio: 1 });
+    for (const name of FOOTER) await expect(buttonOf(form, name), `${what}: ${name}`).toBeInViewport({ ratio: 1 });
+    await expect(buttonOf(settingsOf(page), 'Done'), `${what}: Done`).toBeInViewport({ ratio: 1 });
+    const sideways = await settingsOf(page).evaluate((el) => {
+      const panel = el.querySelector('#settings-panel-feedback');
       const box = el.getBoundingClientRect();
-      return { page: document.documentElement.scrollWidth - window.innerWidth, body: body.scrollWidth - body.clientWidth, left: box.left, right: window.innerWidth - box.right };
+      return { page: document.documentElement.scrollWidth - window.innerWidth, body: panel.scrollWidth - panel.clientWidth, left: box.left, right: window.innerWidth - box.right };
     });
     expect(sideways.page, `${what}: the page`).toBeLessThanOrEqual(0);
-    expect(sideways.body, `${what}: the dialog's body`).toBeLessThanOrEqual(0);
+    expect(sideways.body, `${what}: the tab's panel`).toBeLessThanOrEqual(0);
     expect(Math.min(sideways.left, sideways.right), `${what}: the dialog stays on the screen`).toBeGreaterThanOrEqual(0);
 
     await page.emulateMedia({ forcedColors: 'active' });
     for (const name of FOOTER) {
-      const edge = await buttonOf(dialog, name).evaluate((el) => {
+      const edge = await buttonOf(form, name).evaluate((el) => {
         const style = getComputedStyle(el);
         return { style: style.borderTopStyle, width: parseFloat(style.borderTopWidth), color: style.borderTopColor };
       });
       expect(edge.style, `${what}, forced colors: ${name} has an edge`).toBe('solid');
       expect(edge.width).toBeGreaterThanOrEqual(1);
       expect(edge.color).not.toBe('rgba(0, 0, 0, 0)');
-      await expect(buttonOf(dialog, name)).toBeInViewport({ ratio: 1 });
+      await expect(buttonOf(form, name)).toBeInViewport({ ratio: 1 });
     }
-    await expect(dialog.getByRole('alert'), `${what}, forced colors`).toBeInViewport({ ratio: 1 });
+    await expect(form.getByRole('alert'), `${what}, forced colors`).toBeInViewport({ ratio: 1 });
     await page.emulateMedia({ forcedColors: 'none' });
 
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(settingsOf(page)).toHaveCount(0);
     await expect(footerButton(page), `${what}: the focus is back`).toBeFocused();
   }
 });

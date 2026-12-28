@@ -226,15 +226,33 @@ dialog.mp-dialog::backdrop {
   }
 }
 
-/* v1.9.0 (item 3): Send feedback (src/ui/dialog-feedback.js, F3's #dlgFeedback). One column that can shrink, so a long word in the report never widens the
-   dialog; the report wraps and scrolls inside its own box. */
-/* `grid-auto-rows`: the report scrolls in its own box, so a tall form would otherwise squeeze its row to nothing; the body scrolls instead. */
+/* v1.9.0 (item 3): Send feedback's form (src/ui/dialog-feedback.js, F3's #dlgFeedback), in Settings' Feedback tab and, where there is no Settings to open, in a
+   dialog of its own. One column that can shrink, so a long word in the report never widens its place; the report wraps and scrolls inside its own box. */
+/* `grid-auto-rows`: the report scrolls in its own box, so a tall form would otherwise squeeze its row to nothing; its place scrolls instead. */
 .mp-feedback .dlg-body {
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
 }
 
-.mp-feedback textarea {
+/* `relative`: the two fields that are out of the flow stay inside the form, so they scroll with it and add nothing to the panel around it. */
+.fb-form {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* The tab's Download, Copy report and Send (the dialog has its action bar). */
+.fb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.fb-form textarea {
   min-height: 72px;
   max-height: 260px;
   resize: vertical;
@@ -242,7 +260,7 @@ dialog.mp-dialog::backdrop {
   line-height: 1.45;
 }
 
-.mp-feedback .check-row {
+.fb-form .check-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -252,15 +270,15 @@ dialog.mp-dialog::backdrop {
 }
 
 /* The box's hint, and the two sentences under the report: the hint sits right under its box. */
-.mp-feedback .check-row + .hint-line {
+.fb-form .check-row + .hint-line {
   margin-top: -8px;
 }
 
-.mp-feedback .fb-toggle {
+.fb-form .fb-toggle {
   justify-self: start;
 }
 
-.mp-feedback .fb-preview {
+.fb-form .fb-preview {
   min-width: 0;
   max-height: 240px;
   overflow: auto;
@@ -275,19 +293,20 @@ dialog.mp-dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
-.mp-feedback .fb-error {
+.fb-form .fb-error {
   color: var(--danger);
   font-size: 13px;
+  scroll-margin-block: 8px; /* scrolled to, it never sits on the scroller's edge, where a fraction of a pixel is cut off */
 }
 
 /* A field that failed its check (the line stands right under it). */
-.mp-feedback [aria-invalid="true"] {
+.fb-form [aria-invalid="true"] {
   border-color: var(--danger);
 }
 
 /* v1.9.1 (item 5): the hidden field a bot may fill (never seen), and the "Sending…" line, which is in the page while empty so that a screen reader hears it
    fill; empty, it takes no row of the column. */
-.mp-feedback .fb-hp {
+.fb-form .fb-hp {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -298,20 +317,29 @@ dialog.mp-dialog::backdrop {
   clip-path: inset(50%);
 }
 
-.mp-feedback .fb-status {
+.fb-form .fb-status {
   color: var(--muted);
   font-size: 13px;
 }
 
-.mp-feedback .fb-status:empty {
+.fb-form .fb-status:empty {
   position: absolute;
 }
 
 /* While a report is under way: dimmed like the dialog's own waiting buttons. */
-.mp-feedback .seg button[aria-disabled="true"],
-.mp-feedback .fb-restored button[aria-disabled="true"] {
+.fb-form .seg button[aria-disabled="true"],
+.fb-form .fb-restored button[aria-disabled="true"],
+.fb-actions button[aria-disabled="true"] {
   opacity: .5;
   cursor: not-allowed;
+  filter: none;
+}
+
+@media (forced-colors: active) {
+  .fb-actions button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
+  }
 }
 
 .toast {
