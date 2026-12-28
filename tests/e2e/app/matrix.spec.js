@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`, v1.9.1 `feedback-failed`, v2.0.0 `empty`, `update-prompt`, `read-only`, `old-tab` and `confirm`): every preset in fifty-one scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, fifty-one PNGs per preset per project: 1530), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`, v1.9.1 `feedback-failed`, v2.0.0 `empty`, `update-prompt`, `read-only`, `old-tab` and `confirm`): every preset in fifty-two scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, fifty-two PNGs per preset per project: 1560), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -11,8 +11,8 @@
 // every scene but the calendar's (`rail-week` among them) shows cards, whose pictures (`imagesSettled`) are in before
 // the shot.
 //
-// The first test (`... in the shell and Settings scenes`) has eleven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
-// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `theme-editor` and `theme-effects` (v1.6.0, below), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
+// The first test (`... in the shell and Settings scenes`) has twelve scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
+// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `theme-editor` and `theme-effects` (v1.6.0, below), `settings-about` (the notes and ABOUT loaded), `settings-feedback` (v2.0.0: the Feedback tab as it opens), `welcome` (a returning
 // profile with no seen keys), `whatsnew` (`mp.welcomed` and `mp.lastSeenVersion` at `.9` of the noted minor before the stamp's: the stamp's own notes alone; v1.5.0 derives it) and `about` (an empty profile that holds only the active key); v2.0.0's `empty` and
 // `update-prompt` are below.
 //
@@ -96,15 +96,17 @@
 // device rows before it scrolls. What changes by design in v1.8.2 and is for Finalize's look review: every task and event dialog (Remind me's hint), `about`, `settings-about`
 // (the Privacy section and the Reminders section) and `whatsnew`.
 //
-// **Send feedback** (v1.9.0; `feedback-failed` v1.9.1) has three scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer: a problem with steps and an email, the details ticked and the preview open, two errors
+// **Send feedback** (v1.9.0; `feedback-failed` v1.9.1) has three scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer, v2.0.0: in Settings' Feedback tab: a problem with steps and an email, the details ticked and the preview open, two errors
 // dispatched as events with fixed stacks on the page's own address, so the log hears them, no page error is raised and their time is the fixed clock's; the form is
-// taller than a screen, so the window is the theme scenes' 1500 px and the preview is scrolled to its end), and `feedback-toast`, last of the list scenes (a failed
+// taller than a screen, so the window is the theme scenes' 1500 px, the panel grows as theirs does and the preview is scrolled to its end), and `feedback-toast`, last of the list scenes (a failed
 // check-off's error message with **Report this** over the list, held by a hover as `bulk-skip` is: `holdsToast`). What changes by design in v1.9.0 and is for Finalize's look review: every shot that shows the
 // footer (Send feedback stands first in its hints), `settings-about` and `about` (the Send feedback button and ABOUT's paragraph), `whatsnew`, `event-filter` (the ⋯ menu has seven items) and every shot with an
 // error message (`bulk-skip` is a plain message; an error one has Report this).
 // The third (v1.9.1) is `feedback-failed`, after `feedback`: a problem sent and not delivered (the context's route answers 201 without an id, so the console
-// stays clean): the reason's line and the four buttons, no details, in the project's own window. What changes by design in v1.9.1 and is for Finalize's look
+// stays clean): the reason's line and, v2.0.0, the three buttons at the form's end, no details, in the project's own window. What changes by design in v1.9.1 and is for Finalize's look
 // review: `feedback` (**Send**, the primary button now, and the new hints), `about`, `settings-about` and `whatsnew` (the privacy promise and the words on Send).
+// What changes by design in v2.0.0 and is for Finalize's look review: `feedback` and `feedback-failed` (the form in Settings, with no Close), `settings-about`
+// (no Send feedback button), `about` and `settings-about` (ABOUT names the tab) and every shot of Settings (a sixth tab, Feedback).
 //
 // **The last five views** (v2.0.0), so that every view and dialog of the app has a scene. In the shell and Settings scenes, after `about`: `empty` (a sealed list
 // with no item: the empty section's line) and `update-prompt` (the context answers `version.json` with another build, so the load's own check shows **A new
@@ -337,6 +339,18 @@ const SCENES = [
       await expect(panel.locator('details.whatsnew')).toBeVisible(); // the notes are loaded
       await expect(panel.locator('.classic')).toBeVisible(); // there before the texts (v1.7.0)
       await expect(panel.locator('.md-doc')).toHaveCount(2); // the notes and ABOUT are both in
+    },
+  },
+  {
+    // v2.0.0: the Feedback tab as it opens, in the project's own window
+    name: 'settings-feedback',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      const dialog = await openSettingsTab(page, 'Feedback');
+      const panel = dialog.getByRole('tabpanel', { name: 'Feedback', exact: true });
+      await expect(panel.getByRole('group', { name: 'Kind', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(panel.getByRole('textbox', { name: 'What happened?', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(panel.locator('.fb-actions').getByRole('button')).toHaveText(['Download', 'Copy report', 'Send']);
     },
   },
   {
@@ -610,7 +624,8 @@ const DIALOG_SCENES = [
     reach: async (page) => {
       await dispatchErrors(page);
       await page.locator('#feedback-button').click();
-      const dialog = dialogNamed(page, 'Send feedback');
+      const dialog = dialogNamed(page, 'Settings');
+      await letPanelGrow(dialog);
       await dialog.getByRole('textbox', { name: 'What happened?', exact: true }).fill('The list jumps when I open a card.');
       await dialog.getByRole('textbox', { name: 'Steps to make it happen (optional)', exact: true }).fill('1. Open the list\n2. Press Edit on the second card');
       await dialog.getByRole('textbox', { name: 'Your email (optional, only to reply)', exact: true }).fill('me@example.test');
@@ -627,7 +642,7 @@ const DIALOG_SCENES = [
     },
   },
   {
-    // v1.9.1: a report that wasn't delivered: the reason's line and the four buttons, no details. The route's answer is a 201 without an id (as for a report
+    // v1.9.1: a report that wasn't delivered: the reason's line and the buttons under it, no details. The route's answer is a 201 without an id (as for a report
     // that is dropped), so the browser logs no failed load
     name: 'feedback-failed',
     seedIt: async (page, id) => {
@@ -637,15 +652,15 @@ const DIALOG_SCENES = [
     finish: (page) => page.unroute(FEEDBACK_ROUTE),
     reach: async (page) => {
       await page.locator('#feedback-button').click();
-      const dialog = dialogNamed(page, 'Send feedback');
+      const dialog = dialogNamed(page, 'Settings');
       await dialog.getByRole('textbox', { name: 'What happened?', exact: true }).fill('The list jumps when I open a card.');
       await dialog.getByRole('button', { name: 'Send', exact: true }).click();
       const line = dialog.getByRole('alert');
       await expect(line).toHaveText(FEEDBACK_WORDS.notSent.undelivered);
       await expect(dialog.getByRole('button', { name: 'Send', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
       await expect(line).toBeInViewport({ ratio: 1 });
-      for (const name of ['Close', 'Download', 'Copy report', 'Send']) {
-        await expect(dialog.locator('.dlg-actions').getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });
+      for (const name of ['Download', 'Copy report', 'Send']) {
+        await expect(dialog.locator('.fb-actions').getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });
       }
       await page.mouse.move(2, 2); // no button is hovered
     },
@@ -1415,7 +1430,7 @@ async function appScene(page, testInfo, id, scene) {
 
 for (const id of PRESET_THEME_IDS) {
   test(`the ${id} preset in the shell and Settings scenes @matrix`, async ({ page }, testInfo) => {
-    // eleven scenes of one load each, by design: this is the matrix's budget, not a slow assertion
+    // twelve scenes of one load each, by design: this is the matrix's budget, not a slow assertion
     test.setTimeout(270_000);
     await prepare(page);
     for (const scene of SCENES) await appScene(page, testInfo, id, scene);
