@@ -12,6 +12,7 @@
 // Changes on purpose in v1.3.8: the page links a twelfth stylesheet (`styles/data.css`, after `settings.css` and before `preview.css`: eleven sheets and the fonts, so
 // twelve links), holds `<section id="notices" class="notices" aria-label="Notices" hidden>` with its polite live region after #app-status and before #boot-fallback
 // (the fifth `hidden` attribute; `noticesProblems` below judges it, on planted pages too), and the footer's hints read `N new task • Ctrl+S export • Esc close`.
+// Changes on purpose in v2.0.0: #notices is no longer `hidden`, so that its live region is in the accessibility tree before a notice arrives (7 attributes).
 // Changes on purpose in v1.3.6: the page links a ninth sheet (`styles/list.css`, after `forms.css`) and holds `<section id="list" class="v-list"
 // aria-label="Tasks" tabindex="-1">` right after #boot-fallback inside <main> (still 8 buttons and 4 `hidden` attributes); `listProblems` below judges
 // it, on planted pages too.
@@ -164,12 +165,12 @@ describe('index.html, the new app', () => {
     }
   });
 
-  test('#preview-reset, #preview-confirm, #preview-reload, #particles, #notices, #search-button, #bulk-bar and #bulk-note carry hidden, and nothing else but them does (v1.3.4: the canvas; v1.3.8: the notices; v1.4.3: three more)', () => {
+  test('#preview-reset, #preview-confirm, #preview-reload, #particles, #search-button, #bulk-bar and #bulk-note carry hidden, and nothing else but them does (v1.3.4: the canvas; v1.4.3: three more; v2.0.0: no longer the notices)', () => {
     const html = read();
-    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles', 'notices', 'search-button', 'bulk-bar', 'bulk-note']) {
+    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles', 'search-button', 'bulk-bar', 'bulk-note']) {
       assert.match(html, new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*\\shidden(?:\\s|>)`), id);
     }
-    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 8);
+    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 7);
   });
 
   test('v1.3.4: the particle canvas is static markup, the first child of <body>, the only <canvas>, aria-hidden and hidden', () => {
@@ -380,7 +381,7 @@ function listProblems(page) {
   const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
   if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
   if ((page.match(/<button\b/g) || []).length !== 19) out.push('the page does not hold exactly 19 buttons'); // v1.9.0: Send feedback
-  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 8) out.push('the page does not hold exactly 8 hidden attributes');
+  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 7) out.push('the page does not hold exactly 7 hidden attributes'); // Changes on purpose in v2.0.0: #notices lost its
   return out;
 }
 
@@ -430,7 +431,8 @@ describe('the list section (v1.3.6, item 20)', () => {
 /** The problems of the notices markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function noticesProblems(page) {
   const out = [];
-  const section = '<section id="notices" class="notices" aria-label="Notices" hidden>\n          <div class="notices-live" role="status" aria-live="polite"></div>\n        </section>';
+  // Changes on purpose in v2.0.0: no `hidden` (its live region stays in the accessibility tree; data.css takes the empty area's box)
+  const section = '<section id="notices" class="notices" aria-label="Notices">\n          <div class="notices-live" role="status" aria-live="polite"></div>\n        </section>';
   if (count(page, section) !== 1) out.push('the #notices section is missing, repeated or changed');
   const main = /<main class="f-main">([\s\S]*?)<\/main>/.exec(page);
   if (main === null) return [...out, 'no <main>'];
@@ -444,16 +446,16 @@ function noticesProblems(page) {
 }
 
 describe('the notices area and the footer (v1.3.8, item 22)', () => {
-  test('the real page holds #notices between #app-status and #boot-fallback, hidden, with its polite live region', () => {
+  test('the real page holds #notices between #app-status and #boot-fallback, not hidden, with its polite live region', () => {
     assert.deepEqual(noticesProblems(read()), []);
   });
 
-  test('planted: a missing, moved or visible #notices, a missing live region and a footer without the hint fail', () => {
+  test('planted: a missing, moved or hidden #notices, a missing live region and a footer without the hint fail', () => {
     const html = read();
-    const section = '        <section id="notices" class="notices" aria-label="Notices" hidden>\n          <div class="notices-live" role="status" aria-live="polite"></div>\n        </section>\n';
+    const section = '        <section id="notices" class="notices" aria-label="Notices">\n          <div class="notices-live" role="status" aria-live="polite"></div>\n        </section>\n';
     assert.ok(html.includes(section));
     assert.ok(noticesProblems(html.replace(section, '')).includes('the #notices section is missing, repeated or changed'));
-    assert.ok(noticesProblems(html.replace(' hidden>\n          <div class="notices-live"', '>\n          <div class="notices-live"')).includes('the #notices section is missing, repeated or changed'));
+    assert.ok(noticesProblems(html.replace('aria-label="Notices">', 'aria-label="Notices" hidden>')).includes('the #notices section is missing, repeated or changed'));
     assert.ok(noticesProblems(html.replace(' role="status" aria-live="polite"></div>\n        </section>', '></div>\n        </section>')).includes('the #notices section is missing, repeated or changed'));
     assert.ok(noticesProblems(html.replace(section, '').replace('        <section id="list"', `${section}        <section id="list"`)).includes('#notices is not after #app-status and before #boot-fallback'));
     assert.ok(noticesProblems(html.replace('<kbd>Ctrl</kbd>+<kbd>S</kbd> export • ', '')).includes("the footer does not hint Ctrl+S's export"));
