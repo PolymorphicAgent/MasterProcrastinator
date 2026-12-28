@@ -80,7 +80,8 @@ async function openForm(page) {
 }
 
 const clipboardOn = (context) => context.grantPermissions(['clipboard-read', 'clipboard-write']);
-const readClipboard = (page) => page.evaluate(() => navigator.clipboard.readText());
+/** The clipboard's text with \n line ends: the Windows clipboard holds \r\n for each \n that was written to it. */
+const readClipboard = (page) => page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\r\n', '\n'));
 
 /** An error event as a page's own uncaught one, without raising a page error (the matrix does the same). */
 const dispatchError = (page, { message, name = 'TypeError', frames }) => page.evaluate(([m, n, lines]) => {
