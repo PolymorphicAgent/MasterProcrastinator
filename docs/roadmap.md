@@ -3282,7 +3282,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0`
 
-- **Status (2026-12-28 05:57 UTC):** round 1's fixes merged into the rc (the major and 11 minors; build 19922910c0951bd0, npm test green but for one load flake); end-of-round runs (npm test, matrix, soak) on rc1, then round 2 (the diff reviewer).
+- **Status (2026-12-28 06:43 UTC):** rc1 named (build 19922910c0951bd0; npm test, matrix 1530 PNGs looked at, 400-day soak and 500 items in about 80 ms all fine); review round 2 (the diff reader, and the correctness reviewer on its fixed major).
 - Work happens on the branch `v2.0.0-rc`, stamped with `npm run stamp -- 2.0.0 --release` when it is cut (§2.7).
   - The confirmed findings of each review round are fixed on a few grouped branches, one per dimension (or per related
     set of findings): `v2.0.0-fix-r<N>-<dimension>`, each with its progress file `docs/progress/v2.0.0-fix-r<N>-<dimension>.md`.
