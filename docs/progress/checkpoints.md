@@ -34,6 +34,11 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   queue-processor's boundary, D12, T1, C5, MI3); the set changes from run to run. Timing pass alone: 89 passed, 4
   skipped (15.4 min). One server run stopped on `ENOBUFS` (about 34,000 sockets of the earlier runs in TIME_WAIT); it
   passed after they drained.
+- **2026-12-28, at CP-4:** the owner deployed and turned feedback on (`check-host`: `ok, reminders on, feedback on`; the
+  first failed sends were Folio's key missing from its `.env`, the owner's setup). The owner asked for one change: Send
+  feedback leaves the bottom of Settings › About for a Settings tab of its own, Feedback (before About), with the form
+  inside it, not a button (the owner's choice of the two offered). It is a CP-4 fix, `v2.0.0-fix-cp4-feedback-tab`;
+  the candidate moves to its merge, with its own Windows run.
 
 - 2026-12-27: the owner ran Folio's four suites on the Windows machine on `feat/mp-feedback` at cb485ef: unit 1355
   passed, server 106, deploy 117, browser 2455 (Chromium, PDF.js mode 3), 0 failed in each; the owner: "passed with no
