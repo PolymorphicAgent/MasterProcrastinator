@@ -623,6 +623,9 @@ test('11. Shift+Tab up a long list leaves no focused control under the sticky he
   });
   for (const size of [{ width: 1440, height: 900 }, { width: 720, height: 450 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size);
+    // the room is the measured header's, not the sheet's fallback, and it is not written into <html>'s own style (the theme engine's)
+    await expect.poll(() => page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-room')) - Math.ceil(document.querySelector('.app-header').getBoundingClientRect().height)), { message: `${size.width}: --header-room over the header's height` }).toBe(6);
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--header-room'))).toBe('');
     await page.getByRole('button', { name: 'Send feedback', exact: true }).focus();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const under = [];
