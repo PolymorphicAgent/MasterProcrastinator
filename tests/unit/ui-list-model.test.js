@@ -28,12 +28,14 @@
 // its Undo; the date text dropped.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
   ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, compareDue, dateText, dragReason, dueLabel, editReason,
   errorTextOf, eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, rescheduleReason, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
+import { SORT_OPTIONS } from '../../src/ui/searchbar.js';
 
 const TODAY = '2026-12-19';
 // v1.4.0 (item 6): `arrange` and `cardModel` need the caller's `now`. The older tests run at the matrix's clock; the new ones pass their own, and the TypeErrors are
@@ -1394,6 +1396,13 @@ describe('arrange: the order within a date (v1.4.1, item 3)', () => {
 
   test('Due date latest: the whole order reversed within a date (date-only first, then the times descending); undated still last', () => {
     assert.deepEqual(titles(arrange(trio, { sort: 'dueDesc' }).active), ['untimed', 'six pm', 'seven', 'earlier day', 'undated']);
+  });
+
+  test('ABOUT.md says where a timed task stands in each of the two Due date sorts (v2.0.0, R1-13-1)', () => {
+    const about = fs.readFileSync(new URL('../../ABOUT.md', import.meta.url), 'utf8');
+    const label = (value) => SORT_OPTIONS.find((o) => o.value === value).label;
+    const latest = label('dueDesc').replace('Due date, ', '');
+    assert.ok(about.includes(`in **${label('dueAsc')}** it comes before the date-only tasks of its day (in **${latest}**, after them)`), 'both orders, by the sorts\' own names');
   });
 
   test('equal date and time, or both date-only, keep the stored order in both directions', () => {
