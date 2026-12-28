@@ -633,8 +633,18 @@ test('MS12. a wheel step with the ⋯ menu open closes it and moves the page by 
   const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   /** Scroll until ⋯'s top lies `below` px under the header's bottom edge (negative: partly behind it), then open its menu. */
   const openAt = async (below) => {
-    await more.evaluate((el, by) => window.scrollBy(0, el.getBoundingClientRect().top - (document.querySelector('.app-header').getBoundingClientRect().bottom + by)), below);
-    await frames(); // the event of this scroll has come before the menu opens, or it would close it
+    // as in MS11: the event of this scroll is awaited itself, before the menu opens
+    await more.evaluate(
+      (el, by) =>
+        new Promise((done) => {
+          const from = window.scrollY;
+          document.addEventListener('scroll', () => done(), { once: true });
+          window.scrollBy(0, el.getBoundingClientRect().top - (document.querySelector('.app-header').getBoundingClientRect().bottom + by));
+          if (window.scrollY === from) done(); // nothing moved: no event will come
+        }),
+      below
+    );
+    await frames();
     const box = await more.boundingBox();
     // the mouse at a point, never the locator's click: that one scrolls the button clear first
     await page.mouse.click(box.x + box.width / 2, box.y + box.height - 3);
