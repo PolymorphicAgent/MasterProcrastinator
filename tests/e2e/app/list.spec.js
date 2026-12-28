@@ -20,7 +20,7 @@
 //   L14  the old `id#n` keys
 
 import { test, expect } from '@playwright/test';
-import { guard } from '../../helpers/guard.js';
+import { createGuard, guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { readFiles, readLocal } from '../../helpers/seed.js';
 import { STORAGE_SPY, openClassic, plainOriginPage, spyLog, writeKey } from '../classic/store-support.js';
@@ -1075,6 +1075,51 @@ test('L12c. no hover chrome during a drag: the card under the pointer shows no b
   await cardOfApp(page, 'Charlie').first().hover();
   await expect.poll(() => bar('Charlie'), 'after the drag the hover shows the bar again').toBe('1');
 });
+
+// Changes on purpose in v2.0.0 (R1-11-1): on a touch screen wider than 560 px the cards give the always-shown bar its own room, so it lies over no text.
+for (const [width, height] of [[768, 1024], [844, 390], [667, 375], [1024, 768]]) {
+  test(`L12d. a touch screen of ${width} x ${height}: no card's action bar lies over the text of a card`, async ({ browser }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'the context sets its own size and touch, so one Chromium project runs it (Firefox rejects isMobile)');
+    const { baseURL, locale } = testInfo.project.use;
+    const context = await browser.newContext({ baseURL, viewport: { width, height }, hasTouch: true, isMobile: true, locale, deviceScaleFactor: 1 });
+    const handle = createGuard({ origin: baseURL }).attach(context);
+    await handle.ready;
+    await noWebGL(context);
+    try {
+      const page = await context.newPage();
+      const long = 'A rather long title that reaches the right edge of its card, where the action bar is, on a tablet held upright or sideways';
+      await seedList(page, [
+        item('t_a', long, { due: '2026-12-21' }),
+        item('t_e', long.replace('title', 'event'), { kind: 'event', due: '2026-12-22', dueTime: '10:00', endTime: '11:00' }),
+        item('t_b', 'Bravo'),
+        item('t_d', long.replace('title', 'done task'), { completed: true, completedAt: NOW_MS - DAY_MS }),
+        item('t_p', long.replace('title', 'past event'), { kind: 'event', due: '2026-12-01' }),
+      ]);
+      await openList(page);
+      await completedSummary(page).tap();
+      await pastSummary(page).tap();
+      await expect(countOfCards(page).filter({ visible: true })).toHaveCount(5);
+      expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'a touch screen').toBe(true);
+      // a card's text flows anywhere in its `.content` box (the bar is absolute, out of that flow), so no bar, its own card's or a neighbour's, may reach into one
+      const covered = await page.evaluate(() => {
+        const name = (el) => el.closest('.card').querySelector('.title').textContent.slice(-24);
+        const out = [];
+        for (const content of document.querySelectorAll('#list .card .content')) {
+          const t = content.getBoundingClientRect();
+          for (const bar of document.querySelectorAll('#list .card .acts')) {
+            const r = bar.getBoundingClientRect();
+            if (t.right > r.left && t.left < r.right && t.bottom > r.top && t.top < r.bottom) out.push(`the bar of "${name(bar)}" over the text of "${name(content)}" by ${Math.round(Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top))} px`);
+          }
+        }
+        return out;
+      });
+      expect(covered, 'text under a bar').toEqual([]);
+    } finally {
+      await context.close();
+      handle.assertClean();
+    }
+  });
+}
 
 // ---------- L13: failures ----------
 

@@ -591,6 +591,17 @@ body.selecting .card.selected {
     pointer-events: auto;
   }
 
+  /* v2.0.0 (R1-11-1): the bar is always shown here, so a card gives it its own room (38 px, 15 of them outside the card): at the top, or at the bottom in
+     Completed and Past, where the bar is. The 560 px block below takes both back for phones, where the bar is static. */
+  .card {
+    padding-top: 26px;
+  }
+
+  .b-acc .card {
+    padding-top: 14px;
+    padding-bottom: 26px;
+  }
+
   /* v1.4.2: no hover here, so the insert line is always shown: the dashed line at 35 % (decoration), the pill at opacity 1 (F3's .85 would take its --accent
      text under 4.5:1 in Soft Light) and at least 24 px tall (WCAG 2.5.8), fully inside a 28 px gap. The pill sits at the left: every card's bar is shown at
      all times at the card's top edge on the right, in the gap where the previous card's line is, and the next card (a later stacking context) would paint over
@@ -624,6 +635,10 @@ body.selecting .card.selected {
 @media (max-width: 560px) {
   .card {
     gap: 10px;
+    padding: 12px;
+  }
+
+  .b-acc .card {
     padding: 12px;
   }
 
