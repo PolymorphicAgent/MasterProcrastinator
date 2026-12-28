@@ -10,8 +10,8 @@
 //
 // There is one form at a time, one draft and one send. Its normal place is the tab (v2.0.0): Settings calls `show()` when the tab is selected, `hide()` when it
 // is left and `dispose()` when it closes. Hiding is "closing the form". `setBusy(on)` is Settings': while a report is under way its Done, ✕, Esc and tab switch
-// wait. The dialog is for a page that has no Settings (its store never became ready, or it is dead) and for a Settings that lies under another dialog (main.js
-// decides). It alone has Close; both end with Download, Copy report and Send.
+// wait. The dialog is for a page that has no Settings (its store never became ready, or it is dead) and for one with another dialog on top, a task dialog or a
+// question (main.js decides). It alone has Close; both end with Download, Copy report and Send.
 //
 // `errors` is the page's log ({ list() }, src/net/feedback.js); `toast`, `save`, `copy` and `send` are test seams (showToast, download.js' saveReport, the
 // browser's writeText and feedback-send.js' sendReport). `shown` is an app message to start a Problem report with, already made safe by the caller

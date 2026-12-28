@@ -3,7 +3,8 @@
 // are in tests/unit/net-feedback.test.js, the form's in tests/unit/ui-feedback.test.js, the hook's in tests/unit/ui-components.test.js (FB8 is "Report this",
 // from an error message).
 //
-// v2.0.0: the form is Settings' Feedback tab. FB11 is the page with no Settings, and FB16 a Settings under another dialog: there the form has a dialog of its own.
+// v2.0.0: the form is Settings' Feedback tab. FB11 is the page with no Settings, FB8b a task dialog on top and FB16 a Settings under another dialog: there the form
+// has a dialog of its own.
 //
 // Only FB1 is `@smoke`: Firefox and WebKit stop at its toast (Playwright's permissions to read the clipboard are Chromium's). Chromium gets
 // `clipboard-read` and `clipboard-write` in the tests that read it back; FB10 gets none.
@@ -25,6 +26,7 @@
 //   FB13  the refusal line left below the email field; no scroll to it; no border on the refused field
 //   FB14  no forced-colors rule for the footer's button
 //   FB15  no Feedback tab, or after About; About keeping its button; a Close button in the tab; the draft lost at a change of tab or at Done
+//   FB8b  Settings opened over a task dialog
 //   FB16  Settings under another dialog switched to its tab instead of the form's dialog
 //   FB17  Report this offered on the Feedback tab, or not on another tab; not switching the open Settings
 
@@ -443,7 +445,7 @@ async function reopenDraft(page) {
   return form;
 }
 
-test('FB8b. Report this over an open task dialog: Settings opens on top at the form, and the dialog below keeps its text', async ({ page }) => {
+test('FB8b. Report this over an open task dialog: the form opens in a dialog of its own, no Settings, and the task dialog keeps its text', async ({ page }) => {
   await openList(page, { lsFail: ['hw.tasks'] });
   const task = await openEdit(page, 'Alpha');
   const title = task.getByRole('textbox', { name: 'Title', exact: true });
@@ -453,11 +455,13 @@ test('FB8b. Report this over an open task dialog: Settings opens on top at the f
   await expect(task.locator('.toast-text')).toHaveText(WORDS.full);
   await holdClock(page);
   await reportThis(page).click();
-  const dialog = formOf(page);
+  const dialog = dialogOf(page);
   await expect(textBox(dialog)).toHaveValue(prefill(WORDS.full));
   await expect(textBox(dialog)).toBeFocused();
-  await page.keyboard.press('Escape');
+  // Settings over a task dialog would put About's Reload and classic link in reach, and neither waits for the words typed below
   await expect(settingsOf(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
   await expect(task).toBeVisible();
   await expect(title).toHaveValue('Alpha edited');
   await expect(save).toBeFocused();

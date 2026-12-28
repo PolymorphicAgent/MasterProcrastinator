@@ -52,7 +52,7 @@ import { createShell } from './ui/shell.js';
 import { ACTION_TOAST_MS, setErrorAction, showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { createThemeEngine, THEME_FORCED, THEME_NOT_SAVED } from './theme/engine.js';
-import { openSettings, settingsCovered } from './ui/settings/dialog.js';
+import { openSettings, otherDialogOnTop } from './ui/settings/dialog.js';
 import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
@@ -104,7 +104,7 @@ const errors = watchErrors(window);
 const feedback = createFeedback(document, { version, build, errors });
 /**
  * The footer's button, the ⋯ item and Report this. The form is Settings' Feedback tab (v2.0.0): Settings opens on it, or switches to it, unless the form is showing
- * already. A page with no Settings (it never got ready, or it is dead), and one whose Settings lies under another dialog, get the form's own dialog instead.
+ * already. A page with no Settings (it never got ready, or it is dead), and one with another dialog on top (a task dialog, a question), get the form's own dialog.
  */
 function openFeedback(request) {
   if (!feedback.isOpen()) S.showFeedbackTab?.();
@@ -771,9 +771,9 @@ async function start() {
   S.worker?.start();
   S.updates?.check();
   S.reminders?.load();
-  // From here on Settings can be built: the form's place is its Feedback tab. A dead page, or a Settings under another dialog, keeps the form's own dialog.
+  // From here on Settings can be built: the form's place is its Feedback tab. A dead page, or another dialog on top, keeps the form's own dialog.
   S.showFeedbackTab = () => {
-    if (!S.dead && !settingsCovered()) openSettings(document, { ...settingsOptions(), tab: 'feedback' });
+    if (!S.dead && !otherDialogOnTop()) openSettings(document, { ...settingsOptions(), tab: 'feedback' });
   };
 
   const tasks = Object.freeze({ state: () => taskDialogState() });

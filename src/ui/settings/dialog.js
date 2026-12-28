@@ -33,7 +33,7 @@
 //
 // v2.0.0: `feedback` (required: the page's `createFeedback`, src/ui/dialog-feedback.js, checked after `reminders`) builds the Send feedback form into the
 // Feedback tab: it shows while that tab is selected, leaving the tab or closing Settings closes it (the draft stays), and while a report is under way Done, ✕,
-// Esc and the tab switch wait. `settingsCovered()` says whether the open Settings lies under another dialog, where the form would be out of reach.
+// Esc and the tab switch wait. `otherDialogOnTop()` says whether a dialog that isn't Settings is on top: Settings is not opened or switched for the form then.
 //
 // v1.8.2 (item 4): `reminders` is the page's reminders engine (src/net/reminders.js), required in real mode, ignored in preview mode (which shows one line). It
 // goes to the Notifications tab (notifications.js), checked after `updates`; the tab asks the server only while it is the selected one, and its listener ends
@@ -95,9 +95,13 @@ function fail(what) {
   return new TypeError(`openSettings: ${what}`);
 }
 
-/** Is Settings open with another dialog over it? Nothing in it can be used then. */
-export function settingsCovered() {
-  return open !== null && open.element.isConnected && topDialog() !== open.element;
+/**
+ * Is a dialog that isn't Settings on top (a task dialog, a question)? Settings is not to be opened or switched then. Opened over that dialog, its About would offer
+ * a Reload and the classic version, and neither waits for what is typed below. Lying under it, Settings is out of reach.
+ */
+export function otherDialogOnTop() {
+  const top = topDialog();
+  return top !== null && top !== open?.element;
 }
 
 /** Select `tab` on `tabs` and, when `focus` names a Data section, move the focus to its heading. */
