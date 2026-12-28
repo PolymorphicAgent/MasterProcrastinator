@@ -64,13 +64,13 @@ const errorGone = (t) => {
 };
 
 describe('openDateDialog', () => {
-  test('the heading names the item; one labelled date field with the date and max, Cancel and Move, no form; the field has the first focus', () => {
+  test('the heading names the item; one labelled date field with the date and no max, Cancel and Move, no form; the field has the first focus', () => {
     const t = open();
     assert.equal(t.dialog.byTag('h2')[0].textContent, WORDS.moveDateTitle('Report'));
     assert.equal(t.dialog.byTag('input').length, 1);
     assert.equal(t.input.type, 'date');
     assert.equal(t.input.value, '2026-12-21');
-    assert.equal(t.input.getAttribute('max'), '9999-12-31');
+    assert.equal(t.input.getAttribute('max'), null, 'a max makes Chromium push a typed year\'s first digits out: 202777 would read as 2777');
     const label = t.dialog.byTag('label')[0];
     assert.equal(label.byTag('span')[0].textContent, WORDS.moveDateField);
     assert.ok(label.contains(t.input));
@@ -104,8 +104,8 @@ describe('openDateDialog', () => {
     }
   });
 
-  test('a value that is not a date (empty, a six-digit year, no such day) shows the error and keeps the dialog open; it goes at the next input', async () => {
-    for (const value of ['', '102026-12-25', '2026-02-30']) {
+  test('a value that is not a date (empty, a six-digit year, no such day, a half-typed year) shows the error and keeps the dialog open; it goes at the next input', async () => {
+    for (const value of ['', '102026-12-25', '2026-02-30', '0002-12-25', '0277-12-25']) {
       const t = open();
       t.input.value = value;
       t.w.doc.activeElement = t.w.doc.body;
@@ -115,6 +115,16 @@ describe('openDateDialog', () => {
       t.input.fire('input');
       errorGone(t);
     }
+  });
+
+  test('a year below 1000 that the item already has is resolved unchanged; only a new one is refused', async () => {
+    const t = open({ title: 'x', due: '0277-01-05' });
+    t.button(WORDS.moveDateConfirm).click();
+    assert.equal(await t.result(), '0277-01-05');
+    const u = open({ title: 'x', due: '0277-01-05' });
+    u.input.value = '1000-01-01';
+    u.button(WORDS.moveDateConfirm).click();
+    assert.equal(await u.result(), '1000-01-01');
   });
 
   test('a second Enter fills the error again: it is emptied first, so it is read again', () => {

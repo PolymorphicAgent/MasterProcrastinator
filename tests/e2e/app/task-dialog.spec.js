@@ -981,28 +981,49 @@ test('D15. (R1-7-1) an impossible or half-typed date or time is refused under it
   expect((await storedList(page))[0]).toMatchObject({ title: 'New one', due: '2027-07-01', dueTime: '09:00' });
 });
 
-test('D16. (R1-7-2) a year of five digits is refused under the date, not thrown; a stored one that nobody touched does not block a title edit', async ({ page }) => {
-  await open(page, [item('t_a', 'Alpha', { due: '2027-06-05' }), item('t_far', 'Far', { due: '20277-01-05' })]);
+test('D16. (R1-7-2) a year of five or six digits and a half-typed one are refused under the date and write nothing; a stored one that nobody touched does not block a title edit', async ({ page, isMobile }) => {
+  await open(page, [item('t_a', 'Alpha', { due: '2027-06-05' }), item('t_far', 'Far', { due: '20277-01-05' }), item('t_old', 'Old', { due: '0277-01-05' })]);
   const before = await rawList(page);
+  const dateError = (dialog) => dialog.locator('[id^="task-date-error-"]');
+  const refused = async (dialog, f, message) => {
+    await f.save.click();
+    await expect(dateError(dialog), message).toHaveText(TASK_WORDS.dateInvalid);
+    await expect(f.due).toHaveAttribute('aria-invalid', 'true');
+    await expect(f.due).toBeFocused();
+    await storeIdle(page);
+    expect(await rawList(page), message).toBe(before);
+    await f.cancel.click();
+    await expect(dialog).toHaveCount(0);
+  };
 
   await newButton(page).click();
   let dialog = taskDialog(page);
   let f = fieldsOf(dialog);
-  await expect(f.due).toHaveAttribute('max', '9999-12-31');
   await f.title.fill('Too far');
   await f.due.fill('20277-01-05');
-  await f.save.click();
-  await expect(dialog.locator('[id^="task-date-error-"]')).toHaveText(TASK_WORDS.dateInvalid);
-  await expect(f.due).toHaveAttribute('aria-invalid', 'true');
-  await expect(f.due).toBeFocused();
-  await storeIdle(page);
-  expect(await rawList(page)).toBe(before);
-  await f.cancel.click();
+  await refused(dialog, f, 'a five-digit year set at once');
 
-  dialog = await openEdit(page, 'Far');
-  f = fieldsOf(dialog);
-  await f.title.fill('Far away');
-  await f.save.click();
-  await expect(dialog).toHaveCount(0);
-  expect((await storedList(page))[1]).toMatchObject({ title: 'Far away', due: '20277-01-05' });
+  // as a person types it, segment by segment: a digit too many, two too many, and a year left half typed (the emulated phone takes no typed date)
+  for (const year of isMobile ? [] : ['20277', '202777', '2', '20']) {
+    await newButton(page).click();
+    dialog = taskDialog(page);
+    f = fieldsOf(dialog);
+    await f.title.fill('Typed');
+    await typeInto(page, f.due, `0105${year}`);
+    await refused(dialog, f, `New, the year typed as ${year}`);
+
+    dialog = await openEdit(page, 'Alpha');
+    f = fieldsOf(dialog);
+    await typeInto(page, f.due, `0605${year}`);
+    await refused(dialog, f, `Edit, the year typed as ${year}`);
+  }
+
+  for (const [title, due] of [['Far', '20277-01-05'], ['Old', '0277-01-05']]) {
+    dialog = await openEdit(page, title);
+    f = fieldsOf(dialog);
+    await f.title.fill(`${title} away`);
+    await f.save.click();
+    await expect(dialog).toHaveCount(0);
+    expect((await storedList(page)).find((t) => t.title === `${title} away`)).toMatchObject({ due });
+  }
 });

@@ -61,7 +61,7 @@ import { createBlobCache } from '../core/blobs.js';
 import { newFileId } from '../core/ids.js';
 import { KEYS, PLACE_IDS_MAX, hex6 } from '../core/schema.js';
 import { saveTask } from '../core/tasksave.js';
-import { isDate, localDate } from '../core/time.js';
+import { localDate } from '../core/time.js';
 import { removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, saveColorTile, saveIconTile } from '../core/tiles.js';
 import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
@@ -69,7 +69,7 @@ import { openDialog, topDialog } from './dialogs.js';
 import { createLeadPicker } from './lead-picker.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
 import {
-  TASK_WORDS as W, changedFields, controlValues, createdLine, eventError, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
+  TASK_WORDS as W, changedFields, controlValues, createdLine, eventError, isTypedDate, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
 } from './task-model.js';
 import { TILE_WORDS as T, defaultsShown, tileText, tilesShown } from './tile-model.js';
 import { createTileRow } from './tiles.js';
@@ -190,7 +190,6 @@ export function openTaskDialog(doc, options = {}) {
 
   const dateInput = el(doc, 'input');
   dateInput.type = 'date';
-  dateInput.setAttribute('max', '9999-12-31'); // as Move to date's field (dialog-date.js)
   const dateLabel = el(doc, 'label', 'field');
   const dateCaption = caption(doc, W.due);
   dateLabel.append(dateCaption, dateInput);
@@ -885,8 +884,8 @@ export function openTaskDialog(doc, options = {}) {
     const bad = titleError(now);
     const eventBad = eventError(now, snapshot);
     // v2.0.0: a date or time control whose text is no date or time (06/31, half typed) reads as '', which would be saved as "cleared"; so it is refused first.
-    // A date the control does hold can still be none (a five-digit year): refused only when changed, so a stored one never blocks another field's edit.
-    const badDate = dateInput.validity?.badInput === true || (now.due !== '' && now.due !== snapshot.due && !isDate(now.due));
+    // A date the control does hold can still be none a person meant (a five-digit year, a half-typed one): refused only when changed (`isTypedDate`).
+    const badDate = dateInput.validity?.badInput === true || (now.due !== '' && now.due !== snapshot.due && !isTypedDate(now.due));
     const badTime = (kind === 'event' ? [startInput, endInput] : [startInput]).find((c) => c.validity?.badInput === true) ?? null; // a task's hidden end is not read
     const dateBad = badDate ? { text: W.dateInvalid } : eventBad !== null && eventBad.field === 'due' ? eventBad : null;
     // under the time row: a time that is none, else an event's start, or a task's time with no date (not beside a date that is no date)
