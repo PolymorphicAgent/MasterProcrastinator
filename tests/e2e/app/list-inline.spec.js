@@ -103,6 +103,9 @@ async function expectMoveRefused(page, titles, reason, pickerOwner, { quick = fa
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
   }
+  // Changes on purpose in v2.0.0: the page keeps the header's room when it scrolls, so the picker can open lower, under the last refusal's message (toasts lie over
+  // menus, and a click there would be the message's): it is let go first
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   const { picker } = await swapOf(page, pickerOwner);
   await expect(picker).toBeVisible();
   for (const title of titles) {

@@ -408,3 +408,44 @@ test('N10. a safety backup that could not be saved: the notice names the cause, 
   await expect(notice).toHaveCount(0);
   await expect(page.locator('#notices [data-notice^="backup-failed:"]')).toHaveCount(others - 1);
 });
+
+// v2.0.0 (R1-8-3): a live region that was display: none when its text arrived is not announced, so the empty area stays in the accessibility tree
+test('N11. the empty notices area keeps its live region in the accessibility tree and takes no room; the first notice lands in that same region', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  const { list } = await seedApp(page, FIXTURE, { local: migrated() });
+  await fakes(page, {});
+  await openReal(page);
+  const region = page.getByRole('region', { name: 'Notices', exact: true }).getByRole('status');
+  await expect(region, 'the empty region is exposed').toHaveCount(1);
+  await expect(notices(page), 'and has no box').toBeHidden();
+  // under the toolbar: the list, and below 1200 px the rail's block before it
+  const listTop = () => page.evaluate(() => document.querySelector('#list').getBoundingClientRect().top);
+  const empty = await listTop();
+  await page.locator('#notices').evaluate((el) => { el.style.display = 'none'; });
+  expect(await listTop(), 'the empty area takes no room, not even a gap of the column').toBe(empty);
+  await page.locator('#notices').evaluate((el) => { el.style.display = ''; });
+  await region.evaluate((el) => { window.__live = el; });
+
+  await setFake(page, { lsFail: ['hw.tasks'] });
+  const title = list.find((t) => !t.completed).title;
+  await page.getByRole('checkbox', { name: `Mark complete: ${title}`, exact: true }).click();
+  await expect(noticeOf(page, 'write-failed')).toBeVisible();
+  expect(await region.evaluate((el) => el === window.__live && el.querySelector('[data-notice="write-failed"]') !== null)).toBe(true);
+  expect(await listTop(), 'a notice takes room').toBeGreaterThan(empty);
+});
+
+// v2.0.0 (R1-12-3): the dismissed row takes the focused button with it
+for (const view of ['List', 'Calendar']) {
+  test(`N12. Dismiss on the only notice, by keyboard, in the ${view} view: the focus goes to the ${view === 'List' ? 'list' : "calendar's title"}, not to the body`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', NO_BLOB);
+    await seedApp(page, FIXTURE, { local: { ...migrated(), 'hw.tasksSeal': '1:00000000' } });
+    await openReal(page);
+    const foreign = page.locator('#notices [data-notice^="foreign:"]');
+    await expect(foreign.getByRole('button')).toHaveText(['Dismiss']);
+    if (view === 'Calendar') await page.getByRole('button', { name: view, exact: true }).click();
+    await button(foreign, 'Dismiss').focus();
+    await page.keyboard.press('Enter');
+    await expect(foreign).toHaveCount(0);
+    await expect(page.locator(view === 'List' ? '#list' : '#cal-title')).toBeFocused();
+  });
+}

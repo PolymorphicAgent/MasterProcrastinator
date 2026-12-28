@@ -134,6 +134,9 @@ test('F2. a returning user is welcomed once @smoke', async ({ page }, testInfo) 
   expect(await seenOf(page), 'nothing is marked while the dialog is open').toEqual({});
   // v1.3.8 (item 19): with no preview copy Welcome's body is v1.3.3's, three paragraphs and no offer (data-copy.spec.js C6 has the copy's)
   await expect(dialog.locator('.dlg-body p')).toHaveCount(3);
+  // Changes on purpose in v2.0.0 (R1-5-2): the second paragraph said the app "is still being built"
+  await expect(dialog.locator('.dlg-body p').nth(1)).toHaveText('The guide is in Settings ⚙️ › About.');
+  await expect(dialog).not.toContainText('still being built');
   await expect(dialog.locator('.welcome-copy')).toHaveCount(0);
   await expect(dialog.getByRole('button')).toHaveCount(2); // the cross and Get started: no Export it or Delete it now
   await dialog.getByRole('button', { name: 'Get started', exact: true }).click();

@@ -28,7 +28,7 @@ const NO_FIRST_VISIT = 'noFirstVisit';
 export const WELCOME_TEXT = Object.freeze({
   title: 'Welcome to the new look',
   first: 'Master Procrastinator has a new look. Your tasks, themes and settings are all here: this version uses the same data on this device.',
-  second: 'It is still being built, so a few things you know from the classic version arrive over the next updates.',
+  second: 'The guide is in Settings ⚙️ › About.',
   thirdBefore: 'The classic version stays at ',
   thirdLink: '/v1/',
   thirdAfter: ', and you can switch back any time.',

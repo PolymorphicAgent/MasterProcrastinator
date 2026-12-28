@@ -4,14 +4,15 @@
 //   const to = await openDateDialog(document, { title, due });   // 'YYYY-MM-DD', or null (Cancel, Esc, ✕)
 //
 // `title` is the item's title (the heading names it), `due` its date or `''`. Enter in the field and Ctrl+Enter (Cmd+Enter) are Move, with the task dialog's
-// guards: not while a text is being composed, not a repeated key, only as the top dialog. A value that is not a date (empty, half typed, a six-digit year) shows
+// guards: not while a text is being composed, not a repeated key, only as the top dialog. A value that is not a date (empty, half typed, a six-digit year), or a
+// changed one before the year 1000 (v2.0.0, task-model.js' `isTypedDate`: a half-typed year), shows
 // `moveDateNeeded` under the field and keeps the dialog open; the error goes at the next input. It sets a date and never clears one. It writes nothing: the caller
 // does, after the dialog has closed. Every text goes in with `textContent`.
 
 import { isDate } from '../core/time.js';
 import { openDialog, topDialog } from './dialogs.js';
 import { WORDS } from './list-model.js';
-import { TASK_WORDS } from './task-model.js';
+import { TASK_WORDS, isTypedDate } from './task-model.js';
 
 const typeError = (what) => new TypeError(`openDateDialog: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -34,7 +35,6 @@ export function openDateDialog(doc, options = {}) {
   caption.textContent = WORDS.moveDateField;
   const input = doc.createElement('input');
   input.type = 'date';
-  input.setAttribute('max', '9999-12-31');
   input.value = due;
   label.append(caption, input);
   // A sibling of the label, never inside it: an error would become part of the field's name.
@@ -57,7 +57,7 @@ export function openDateDialog(doc, options = {}) {
   /** Move: close with the field's date, or say that there is none. */
   function attempt() {
     const { value } = input;
-    if (!isDate(value)) {
+    if (value === due ? !isDate(value) : !isTypedDate(value)) { // the item's own date, however old, moves to itself
       error.textContent = ''; // emptied first, so a second Enter is read again
       error.hidden = false;
       error.textContent = WORDS.moveDateNeeded;

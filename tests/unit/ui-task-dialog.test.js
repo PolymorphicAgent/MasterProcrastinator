@@ -245,6 +245,7 @@ function fakeDialogs(doc) {
       element.append(body);
       for (const c of Array.isArray(opts.content) ? opts.content : [opts.content]) body.append(c);
       const bar = new El(d, 'div');
+      bar.className = 'dlg-actions';
       const buttons = new Map();
       for (const a of opts.actions) {
         const b = new El(d, 'button');
@@ -3195,7 +3196,7 @@ describe('v1.8.2: the reminders in the task dialog', () => {
   });
 });
 
-// v2.0.0 (O16): the Edit and View dialogs end the fields with when the item was made
+// v2.0.0 (O16): the Edit and View dialogs say when the item was made, first in the foot that never scrolls (R1-1a-1)
 describe('the Created line', () => {
   const NOW = new Date(2026, 11, 19, 10).getTime();
   const NOV = new Date(2026, 10, 28, 12).getTime();
@@ -3204,15 +3205,15 @@ describe('the Created line', () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
   });
   const lineOf = (f) => f.element.byClass('task-created');
-  const lastField = (f) => f.element.byClass('fgrid')[0].children.at(-1);
+  const firstOfFoot = (f) => f.element.byClass('dlg-actions')[0].children[0];
 
-  test('Edit: the last line of the fields, for a task and an event, from createdAt and not the clock', async () => {
+  test('Edit: first in the foot, for a task and an event, from createdAt and not the clock', async () => {
     for (const extra of [{}, { kind: 'event', due: '2026-12-21' }]) {
       const f = open({ list: [raw('a', { createdAt: NOV, ...extra })] });
       assert.equal(lineOf(f).length, 1);
       assert.equal(lineOf(f)[0].tagName, 'P');
       assert.equal(lineOf(f)[0].textContent, 'Created Nov 28');
-      assert.equal(lastField(f), lineOf(f)[0]);
+      assert.equal(firstOfFoot(f), lineOf(f)[0]);
       f.handle.close('x');
       await microtasks();
     }
@@ -3221,7 +3222,7 @@ describe('the Created line', () => {
   test('View (read-only): the same line, with the year when it is not this one', () => {
     const f = open({ list: [raw('a', { createdAt: new Date(2025, 10, 28, 12).getTime() })], reason: 'read-only' });
     assert.equal(lineOf(f)[0].textContent, 'Created Nov 28, 2025');
-    assert.equal(lastField(f), lineOf(f)[0]);
+    assert.equal(firstOfFoot(f), lineOf(f)[0]);
   });
 
   test('none in New, and none for an item without a usable createdAt', async () => {

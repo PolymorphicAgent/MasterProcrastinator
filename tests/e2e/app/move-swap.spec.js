@@ -580,3 +580,29 @@ test('MS10. 300 stored tasks, 200 live cards: the picker lists 199 in list order
   expect(top).toHaveLength(300);
   expect(new Set(top).size).toBe(300);
 });
+
+// v2.0.0 (R1-8-1): the page keeps the sticky header's room for the focus, so a ⋯ under the header must not scroll the page as its menu hands on to the picker:
+// that scroll closed the picker at once.
+test('MS11. ⋯ › Swap with… with ⋯ just under the header, or partly behind it, keeps the picker open and the page where it is', async ({ page }) => {
+  await seedList(page, Array.from({ length: 30 }, (_, i) => item(`t_${i}`, `Task ${i}`)));
+  await openList(page);
+  const more = moreOf(page, 'Task 12');
+  // how far ⋯'s top lies above the header's bottom edge: fully shown inside the header's room, and partly covered
+  for (const under of [-4, 10]) {
+    await more.evaluate((el, by) => window.scrollBy(0, el.getBoundingClientRect().top - (document.querySelector('.app-header').getBoundingClientRect().bottom - by)), under);
+    const box = await more.boundingBox();
+    // the mouse at a point, never the locator's click: that one scrolls the button clear first
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 3);
+    const swap = itemMenu(page.getByRole('menu'), 'Swap with…');
+    await expect(swap).toBeVisible();
+    const at = await page.evaluate(() => window.scrollY);
+    const point = await swap.boundingBox();
+    await page.mouse.click(point.x + 20, point.y + point.height / 2);
+    // two frames: the scroll event of a focus() would have come by then
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(page.getByRole('menu', { name: 'Swap “Task 12” with…', exact: true }), `under ${under}`).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY), `under ${under}: the page stays`).toBe(at);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
+});

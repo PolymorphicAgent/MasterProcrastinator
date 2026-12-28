@@ -145,6 +145,15 @@ function menuTint(overlaysCss) {
   return Number(m[1]) / 100;
 }
 
+/** `.primary-btn kbd`'s fill (tokens.css' --kbd-on-primary: `transparent` or `#rrggbbaa`) as painted over the button's `base`. */
+function kbdOver(theme, base) {
+  const value = theme['--kbd-on-primary'];
+  if (value === 'transparent') return base;
+  const m = /^(#[0-9a-f]{6})([0-9a-f]{2})$/i.exec(value);
+  if (m === null) throw new Error(`--kbd-on-primary is not transparent or #rrggbbaa: ${value}`);
+  return over(hexOf(m[1]), parseInt(m[2], 16) / 255, base);
+}
+
 /** Every pair: [label, ratio needed, foreground, background], for one theme. */
 export function pairsOf(theme, tint) {
   const c = (name) => colorOf(theme, name);
@@ -160,6 +169,9 @@ export function pairsOf(theme, tint) {
   out.push(['the placeholder (--muted) on --surface-2', 4.5, c('--muted'), c('--surface-2')]);
   out.push(['--on-primary on --primary', 4.5, c('--on-primary'), c('--primary')]);
   out.push(['--on-primary-500 on --primary-500', 4.5, c('--on-primary-500'), c('--primary-500')]);
+  // v2.0.0 (R1-8-5): the `N` hint on ＋ New, the button's text on the hint's own fill, at rest and hovered
+  out.push(['the key hint (--on-primary) on --primary', 4.5, c('--on-primary'), kbdOver(theme, c('--primary'))]);
+  out.push(['the key hint (--on-primary-500) on --primary-500', 4.5, c('--on-primary-500'), kbdOver(theme, c('--primary-500'))]);
   out.push([`--text on a hovered menu item (--primary ${tint * 100}% over --surface)`, 4.5, c('--text'), menuHover]);
   out.push([`the menu hint (--muted) on a hovered menu item`, 4.5, c('--muted'), menuHover]);
   out.push([`the menu's .danger item on a hovered menu item`, 4.5, c('--danger'), menuHover]);

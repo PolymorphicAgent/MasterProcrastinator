@@ -99,8 +99,16 @@ body.selecting .app-footer {
   padding-bottom: var(--bulk-room, 112px);
 }
 
+/* v2.0.0: the header is sticky over the top, so a focused box scrolls clear of it too. --header-room is its height, measured live by src/ui/header.js (it is
+   taller where it wraps); the fallback is the tallest it starts at. */
 :root {
+  scroll-padding-top: var(--header-room, 125px);
   scroll-padding-bottom: var(--bulk-room, 0px);
+}
+
+/* The header's own controls are inside that room and always in view: with the padding on, focusing one would scroll the page. */
+:root:has(.app-header :focus) {
+  scroll-padding-top: 0;
 }
 
 /* v1.7.0 (item 5): the update prompt stays at the bottom until it is answered, so the page keeps room for it, as for the bulk bar (WCAG 2.4.11): a focused box

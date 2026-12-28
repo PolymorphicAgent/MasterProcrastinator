@@ -238,10 +238,12 @@ test('DD3b. clearing a timed task\'s time writes an empty string and keeps every
   await expectHostileInert(page, 'the open dialog');
   if (browserName === 'chromium' && testInfo.project.name !== 'mobile') {
     // the keyboard, a segment at a time (a time input's own Backspace; the mobile project's time field is the touch picker, which a keyboard does not clear)
+    // Changes on purpose in v2.0.0: → moves between the segments. Tab is the dialog's trap and leaves the field, which cleared the hour only; that half time was
+    // saved as "no time" before, and is now refused (R1-7-1, task-dialog.spec.js' D15).
     await f.time.focus();
     for (let i = 0; i < 3; i += 1) {
       await page.keyboard.press('Backspace');
-      if (i < 2) await page.keyboard.press('Tab');
+      if (i < 2) await page.keyboard.press('ArrowRight');
     }
   } else {
     await f.time.fill('');

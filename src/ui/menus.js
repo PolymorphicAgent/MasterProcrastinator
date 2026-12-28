@@ -200,7 +200,9 @@ export function openMenu(doc, anchor, items, options = {}) {
     menu.remove();
     anchor.setAttribute('aria-expanded', 'false');
     if (reason === 'select' || reason === 'escape' || reason === 'tab' || (hadFocus && (reason === 'resize' || reason === 'scroll'))) {
-      if (anchor.isConnected) anchor.focus();
+      // v2.0.0: after a pick the page is not scrolled to the anchor (it may stand in the sticky header's room): `onSelect` can open a second menu on it (the swap
+      // picker), and the queued scroll event would close that one at once
+      if (anchor.isConnected) anchor.focus({ preventScroll: reason === 'select' });
     }
     if (onClose !== undefined) onClose(reason);
   }

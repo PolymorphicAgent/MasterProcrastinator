@@ -5,7 +5,7 @@
 //   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, insert, reminders, save, dialogs, cache });
 //   taskDialogState()   frozen { open: 'new' | 'edit' | 'view' | null, saving }
 //
-// **The Created line** (v2.0.0, O16): Edit and View end the fields with `Created Nov 28` (task-model.js' `createdLine`, the clock read once at the open),
+// **The Created line** (v2.0.0, O16): Edit and View say `Created Nov 28` first in the dialog's foot, beside the buttons (task-model.js' `createdLine`, the clock read once at the open),
 // whatever Show date created says; New has none, and an item without a usable `createdAt` has none. Read-only: nothing is written.
 //
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
@@ -69,7 +69,7 @@ import { openDialog, topDialog } from './dialogs.js';
 import { createLeadPicker } from './lead-picker.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
 import {
-  TASK_WORDS as W, changedFields, controlValues, createdLine, eventError, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
+  TASK_WORDS as W, changedFields, controlValues, createdLine, eventError, isTypedDate, reminderHint, sizeOf, startingLeads, taskTimeError, timeValue, titleError,
 } from './task-model.js';
 import { TILE_WORDS as T, defaultsShown, tileText, tilesShown } from './tile-model.js';
 import { createTileRow } from './tiles.js';
@@ -327,9 +327,8 @@ export function openTaskDialog(doc, options = {}) {
   grid.append(titleLabel, errorP, seg, locationLabel, dateLabel, dateErrorP, timeField, timeErrorP, remField, colorField, iconField);
   if (editable) grid.append(tilesHint);
   grid.append(descLabel, filesField);
-  // v2.0.0 (O16): when the item was made, the last line of the fields (Edit and View)
+  // v2.0.0 (O16): when the item was made (Edit and View): in the dialog's foot, which never scrolls, so the date shows without a scroll (R1-1a-1)
   const created = view === null ? '' : createdLine(view.createdAt, localDate(Date.now()));
-  if (created !== '') grid.append(el(doc, 'p', 'task-created span2', created));
 
   const content = [];
   let reasonP = null;
@@ -884,16 +883,22 @@ export function openTaskDialog(doc, options = {}) {
     // every error found is shown at once, each under its control; the focus goes to the first bad control (title, date, start)
     const bad = titleError(now);
     const eventBad = eventError(now, snapshot);
-    const dateBad = eventBad !== null && eventBad.field === 'due' ? eventBad : null;
-    // under the time row: an event's start, or a task's time with no date (only an event or only a task can fail it)
-    const timeBad = eventBad !== null && eventBad.field === 'start' ? eventBad : taskTimeError(now, snapshot);
+    // v2.0.0: a date or time control whose text is no date or time (06/31, half typed) reads as '', which would be saved as "cleared"; so it is refused first.
+    // A date the control does hold can still be none a person meant (a five-digit year, a half-typed one): refused only when changed (`isTypedDate`).
+    const badDate = dateInput.validity?.badInput === true || (now.due !== '' && now.due !== snapshot.due && !isTypedDate(now.due));
+    const badTime = (kind === 'event' ? [startInput, endInput] : [startInput]).find((c) => c.validity?.badInput === true) ?? null; // a task's hidden end is not read
+    const dateBad = badDate ? { text: W.dateInvalid } : eventBad !== null && eventBad.field === 'due' ? eventBad : null;
+    // under the time row: a time that is none, else an event's start, or a task's time with no date (not beside a date that is no date)
+    const timeBad = badTime !== null ? { text: W.timeInvalid }
+      : eventBad !== null && eventBad.field === 'start' ? eventBad : badDate ? null : taskTimeError(now, snapshot);
+    const timeControl = badTime ?? startInput;
     clearErrors();
     if (bad !== null) showFieldError(errorP, titleInput, bad);
     if (dateBad !== null) showFieldError(dateErrorP, dateInput, dateBad.text);
-    if (timeBad !== null) showFieldError(timeErrorP, startInput, timeBad.text);
+    if (timeBad !== null) showFieldError(timeErrorP, timeControl, timeBad.text);
     if (bad !== null || dateBad !== null || timeBad !== null) {
       if (waited) endAttempt();
-      (bad !== null ? titleInput : dateBad !== null ? dateInput : startInput).focus();
+      (bad !== null ? titleInput : dateBad !== null ? dateInput : timeControl).focus();
       return;
     }
     const fields = fieldsNow(now);
@@ -1008,6 +1013,10 @@ export function openTaskDialog(doc, options = {}) {
     element: inner.element, body: inner.body, result: inner.result, setBusy: inner.setBusy, close: (value) => { forget(); return inner.close(value); },
   });
   current = { mode, handle, saving: false };
+  if (created !== '') {
+    const bar = handle.element.querySelector('.dlg-actions');
+    bar.insertBefore(el(doc, 'p', 'task-created', created), bar.children[0]);
+  }
   if (editable) buildTiles();
   applyKind();
   if (reasonP !== null) handle.element.setAttribute('aria-describedby', reasonP.id);

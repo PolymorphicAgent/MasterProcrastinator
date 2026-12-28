@@ -25,7 +25,7 @@
 // It must never: hold a data URL, a file id or a URL, or put a stored value in an error message.
 
 import { SWATCHES } from '../theme/presets.js';
-import { formatShortDate, isTime, localDate } from '../core/time.js';
+import { formatShortDate, isDate, isTime, localDate } from '../core/time.js';
 import { ITEM_FIELDS } from '../core/schema.js';
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
@@ -91,6 +91,9 @@ export const TASK_WORDS = Object.freeze({
   startTime: 'Start time',
   endTime: 'End time',
   dateNeeded: 'Events need a date.',
+  // v2.0.0: what a date or time control holds that is no date or time (half typed, 06/31: its value reads as ''; a five-digit or a half-typed year: `isTypedDate`)
+  dateInvalid: 'Enter a real date, or clear the field.',
+  timeInvalid: 'Enter a complete time, or clear the field.',
   startNeeded: 'Add a start time, or clear the end time.',
   eventTitleNeeded: 'Give the event a title.',
   eventColor: 'Event color',
@@ -117,7 +120,7 @@ export const TASK_WORDS = Object.freeze({
   leadFar: 'Reminders can be at most 365 days before.',
   leadTooMany: 'An item can have up to 10 reminders.',
   timeNeedsDate: 'Add a due date, or clear the time.',
-  // v2.0.0 (O16): when the item was made, the last line of Edit and View; `date` is `createdLine`'s
+  // v2.0.0 (O16): when the item was made, in the foot of Edit and View; `date` is `createdLine`'s
   createdOn: (date) => `Created ${date}`,
   // the question after a save whose item another tab deleted. Changes on purpose in v1.4.0 (point 13): it can be an event, so it says "item".
   questionTitle: 'This item was deleted',
@@ -233,6 +236,13 @@ export function eventError(values, snapshot) {
   if (values.endTime !== '' && values.dueTime === '' && touched) return Object.freeze({ field: 'start', text: TASK_WORDS.startNeeded });
   return null;
 }
+
+/**
+ * True for a date a person can have meant by what a date field holds (v2.0.0, R1-7-2): a date from the year 1000 on. A half-typed year (`2`, `20`), and in
+ * Firefox one typed with a digit too many (`0007`), is a real date to the control. The fields have no `max`: with one, Chromium keeps four digits of a typed
+ * year (202777 reads as 2777). Only a changed date is asked, so a stored one never blocks another field's edit.
+ */
+export const isTypedDate = (value) => isDate(value) && value >= '1000-01-01';
 
 /**
  * What stops a task from being saved for its time, as `{ field: 'start', text: timeNeedsDate }`, or null (v1.4.1). A task (`values.kind`) with a due time and no
