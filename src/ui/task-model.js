@@ -91,6 +91,9 @@ export const TASK_WORDS = Object.freeze({
   startTime: 'Start time',
   endTime: 'End time',
   dateNeeded: 'Events need a date.',
+  // v2.0.0: what a date or time control holds that is no date or time (half typed, 06/31, a five-digit year): the control's value reads as '' then
+  dateInvalid: 'Enter a real date, or clear the field.',
+  timeInvalid: 'Enter a complete time, or clear the field.',
   startNeeded: 'Add a start time, or clear the end time.',
   eventTitleNeeded: 'Give the event a title.',
   eventColor: 'Event color',

@@ -61,7 +61,7 @@ import { createBlobCache } from '../core/blobs.js';
 import { newFileId } from '../core/ids.js';
 import { KEYS, PLACE_IDS_MAX, hex6 } from '../core/schema.js';
 import { saveTask } from '../core/tasksave.js';
-import { localDate } from '../core/time.js';
+import { isDate, localDate } from '../core/time.js';
 import { removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, saveColorTile, saveIconTile } from '../core/tiles.js';
 import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
@@ -190,6 +190,7 @@ export function openTaskDialog(doc, options = {}) {
 
   const dateInput = el(doc, 'input');
   dateInput.type = 'date';
+  dateInput.setAttribute('max', '9999-12-31'); // as Move to date's field (dialog-date.js)
   const dateLabel = el(doc, 'label', 'field');
   const dateCaption = caption(doc, W.due);
   dateLabel.append(dateCaption, dateInput);
@@ -884,16 +885,22 @@ export function openTaskDialog(doc, options = {}) {
     // every error found is shown at once, each under its control; the focus goes to the first bad control (title, date, start)
     const bad = titleError(now);
     const eventBad = eventError(now, snapshot);
-    const dateBad = eventBad !== null && eventBad.field === 'due' ? eventBad : null;
-    // under the time row: an event's start, or a task's time with no date (only an event or only a task can fail it)
-    const timeBad = eventBad !== null && eventBad.field === 'start' ? eventBad : taskTimeError(now, snapshot);
+    // v2.0.0: a date or time control whose text is no date or time (06/31, half typed) reads as '', which would be saved as "cleared"; so it is refused first.
+    // A date the control does hold can still be none (a five-digit year): refused only when changed, so a stored one never blocks another field's edit.
+    const badDate = dateInput.validity?.badInput === true || (now.due !== '' && now.due !== snapshot.due && !isDate(now.due));
+    const badTime = (kind === 'event' ? [startInput, endInput] : [startInput]).find((c) => c.validity?.badInput === true) ?? null; // a task's hidden end is not read
+    const dateBad = badDate ? { text: W.dateInvalid } : eventBad !== null && eventBad.field === 'due' ? eventBad : null;
+    // under the time row: a time that is none, else an event's start, or a task's time with no date (not beside a date that is no date)
+    const timeBad = badTime !== null ? { text: W.timeInvalid }
+      : eventBad !== null && eventBad.field === 'start' ? eventBad : badDate ? null : taskTimeError(now, snapshot);
+    const timeControl = badTime ?? startInput;
     clearErrors();
     if (bad !== null) showFieldError(errorP, titleInput, bad);
     if (dateBad !== null) showFieldError(dateErrorP, dateInput, dateBad.text);
-    if (timeBad !== null) showFieldError(timeErrorP, startInput, timeBad.text);
+    if (timeBad !== null) showFieldError(timeErrorP, timeControl, timeBad.text);
     if (bad !== null || dateBad !== null || timeBad !== null) {
       if (waited) endAttempt();
-      (bad !== null ? titleInput : dateBad !== null ? dateInput : startInput).focus();
+      (bad !== null ? titleInput : dateBad !== null ? dateInput : timeControl).focus();
       return;
     }
     const fields = fieldsNow(now);

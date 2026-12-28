@@ -895,3 +895,107 @@ test('D14. Edit and the read-only view end the fields with when the item was mad
   await expect(line(dialog)).toHaveText('Created Nov 28');
   await expect(lastField(dialog)).toHaveText('Created Nov 28');
 });
+
+// v2.0.0 (R1-7-1, R1-7-2): a half-typed or impossible date or time reads as '' from the control, so it must be refused, never saved as "cleared"
+const HALF = (page, field) => field.evaluate((el) => ({ value: el.value, bad: el.validity.badInput }));
+/** Type the digits into the control from its first segment (en-US: month, day, year; hour, minute, AM or PM). */
+const typeInto = async (page, field, keys) => {
+  await field.focus();
+  await page.keyboard.type(keys);
+};
+
+test('D15. (R1-7-1) an impossible or half-typed date or time is refused under its field, keeps the stored value and writes nothing; a real one then saves', async ({ page, isMobile }) => {
+  test.skip(isMobile, "Chromium's emulated phone takes no typed date or time (its controls are pickers there), so no half-typed value can be made");
+  const list = [item('t_d', 'Dated', { due: '2027-06-05' }), item('t_t', 'Timed', { due: '2027-06-05', dueTime: '10:00', reminders: [60] })];
+  await open(page, list);
+  const before = await rawList(page);
+  const dateError = (dialog) => dialog.locator('[id^="task-date-error-"]');
+  const timeError = (dialog) => dialog.locator('[id^="task-time-error-"]');
+
+  // the date: 06/31 does not exist
+  let dialog = await openEdit(page, 'Dated');
+  let f = fieldsOf(dialog);
+  await typeInto(page, f.due, '06312027');
+  expect(await HALF(page, f.due), 'the control holds no value').toEqual({ value: '', bad: true });
+  await f.save.click();
+  await expect(dateError(dialog)).toHaveText(TASK_WORDS.dateInvalid);
+  await expect(dateError(dialog)).toHaveAttribute('role', 'alert');
+  await expect(f.due).toHaveAttribute('aria-invalid', 'true');
+  await expect(f.due).toBeFocused();
+  await storeIdle(page);
+  expect(await rawList(page), 'the stored date stays').toBe(before);
+  // a real date typed over it takes the message away and saves
+  await f.due.fill('2027-07-01');
+  await expect(dateError(dialog)).toBeHidden();
+  await f.cancel.click();
+  await expect(dialog).toHaveCount(0);
+
+  // the time: one segment cleared
+  dialog = await openEdit(page, 'Timed');
+  f = fieldsOf(dialog);
+  await f.dueTime.focus();
+  await page.keyboard.press('Backspace');
+  expect(await HALF(page, f.dueTime)).toEqual({ value: '', bad: true });
+  await f.save.click();
+  await expect(timeError(dialog)).toHaveText(TASK_WORDS.timeInvalid);
+  await expect(f.dueTime).toHaveAttribute('aria-invalid', 'true');
+  await expect(f.dueTime).toBeFocused();
+  await storeIdle(page);
+  expect(await rawList(page), 'the stored time and reminders stay').toBe(before);
+  await f.cancel.click();
+
+  // New: nothing is added
+  await newButton(page).click();
+  dialog = taskDialog(page);
+  f = fieldsOf(dialog);
+  await f.title.fill('New one');
+  await typeInto(page, f.due, '02302027');
+  await f.save.click();
+  await expect(dateError(dialog)).toHaveText(TASK_WORDS.dateInvalid);
+  await expect(dialog).toBeVisible();
+  await storeIdle(page);
+  expect(await rawList(page)).toBe(before);
+
+  // an event's end, half typed, is refused; a task never reads the event's hidden end
+  await f.due.fill('2027-07-01');
+  await f.event.click();
+  await f.start.fill('09:00');
+  await typeInto(page, f.end, '1');
+  expect((await HALF(page, f.end)).bad).toBe(true);
+  await f.save.click();
+  await expect(timeError(dialog)).toHaveText(TASK_WORDS.timeInvalid);
+  await expect(f.end).toHaveAttribute('aria-invalid', 'true');
+  await expect(f.end).toBeFocused();
+  await storeIdle(page);
+  expect(await rawList(page)).toBe(before);
+  await f.task.click();
+  await f.save.click();
+  await expect(dialog).toHaveCount(0);
+  expect((await storedList(page))[0]).toMatchObject({ title: 'New one', due: '2027-07-01', dueTime: '09:00' });
+});
+
+test('D16. (R1-7-2) a year of five digits is refused under the date, not thrown; a stored one that nobody touched does not block a title edit', async ({ page }) => {
+  await open(page, [item('t_a', 'Alpha', { due: '2027-06-05' }), item('t_far', 'Far', { due: '20277-01-05' })]);
+  const before = await rawList(page);
+
+  await newButton(page).click();
+  let dialog = taskDialog(page);
+  let f = fieldsOf(dialog);
+  await expect(f.due).toHaveAttribute('max', '9999-12-31');
+  await f.title.fill('Too far');
+  await f.due.fill('20277-01-05');
+  await f.save.click();
+  await expect(dialog.locator('[id^="task-date-error-"]')).toHaveText(TASK_WORDS.dateInvalid);
+  await expect(f.due).toHaveAttribute('aria-invalid', 'true');
+  await expect(f.due).toBeFocused();
+  await storeIdle(page);
+  expect(await rawList(page)).toBe(before);
+  await f.cancel.click();
+
+  dialog = await openEdit(page, 'Far');
+  f = fieldsOf(dialog);
+  await f.title.fill('Far away');
+  await f.save.click();
+  await expect(dialog).toHaveCount(0);
+  expect((await storedList(page))[1]).toMatchObject({ title: 'Far away', due: '20277-01-05' });
+});
