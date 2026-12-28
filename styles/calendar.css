@@ -300,8 +300,8 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
-  /* `openWeek` brings the day into view under the sticky header. */
-  scroll-margin: 130px 0 16px;
+  /* `openWeek` brings the day into view: the page's scroll-padding (layout.css) keeps it clear of the sticky header. */
+  scroll-margin: 8px 0 16px;
 }
 
 .wday.today {

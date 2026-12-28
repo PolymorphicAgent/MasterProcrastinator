@@ -29,7 +29,7 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { classicPath } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
-import { addItem, firstLoadOf, noWebGL, pixelAt, rail, RECORDED_BOXES, seedApp, seedSeen, showCalendar, taskDialog, untestable, waitBooted } from './support.js';
+import { addItem, firstLoadOf, noWebGL, pixelAt, rail, RECORDED_BOXES, seedApp, seedList, seedSeen, showCalendar, taskDialog, untestable, waitBooted } from './support.js';
 
 // v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
 // field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
@@ -607,4 +607,43 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(page.getByRole('menuitem', { name: /^Select items/ })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toBeFocused();
+});
+
+// v2.0.0 (R1-8-1): the header is sticky, so the page keeps its height free at the top for the focus (WCAG 2.4.11), as it keeps the bulk bar's at the bottom
+test('11. Shift+Tab up a long list leaves no focused control under the sticky header; a header button takes the focus without moving the page', async ({ page }) => {
+  const list = Array.from({ length: 25 }, (_, i) => ({ id: `t_h${i}`, title: `Task number ${i + 1}`, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000 }));
+  await seedList(page, list);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  const at = () => page.evaluate(() => {
+    const el = document.activeElement;
+    const header = document.querySelector('.app-header');
+    const box = el.getBoundingClientRect();
+    return { inHeader: header.contains(el), name: el.getAttribute('aria-label') ?? el.textContent, top: Math.round(box.top), header: Math.round(header.getBoundingClientRect().bottom) };
+  });
+  for (const size of [{ width: 1440, height: 900 }, { width: 720, height: 450 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    await page.getByRole('button', { name: 'Send feedback', exact: true }).focus();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const under = [];
+    let stops = 0;
+    for (let i = 0; i < 200; i += 1) {
+      await page.keyboard.press('Shift+Tab');
+      const stop = await at();
+      if (stop.inHeader) break;
+      stops += 1;
+      if (stop.top < stop.header) under.push(`${stop.name} (${stop.top}, header to ${stop.header})`);
+    }
+    expect(stops, `${size.width}: the walk went up the list`).toBeGreaterThan(50);
+    expect(under, `${size.width}: stops under the header`).toEqual([]);
+    // the header's own controls are always in view: focusing one must not scroll the page to "clear" it of the header
+    await page.evaluate(() => window.scrollTo(0, 400));
+    for (const name of ['New task', 'Toggle light or dark theme', 'Open settings']) {
+      await page.getByRole('button', { name, exact: true }).focus();
+      expect(await page.evaluate(() => window.scrollY), `${size.width}: ${name} leaves the page where it was`).toBe(400);
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => window.scrollY), `${size.width}: Tab back to ${name}`).toBe(400);
+    }
+  }
 });

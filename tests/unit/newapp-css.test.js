@@ -127,9 +127,9 @@ const declaredVars = (css) => new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].m
 const TOKENS = () => declaredVars(readSheet('tokens.css'));
 /**
  * v1.4.3: the variables a sheet may use without declaring: `--col` is #app's (layout.css; list.css and, v1.5.3, rail.css read it), `--bulk-room` is set on <html>
- * by src/ui/select-mode.js and used only with a fallback. rail.css' `--rail` and `--wide` are declared in that sheet.
+ * by src/ui/select-mode.js and, v2.0.0, `--header-room` by src/ui/header.js, each used only with a fallback. rail.css' `--rail` and `--wide` are declared in that sheet.
  */
-const ELSEWHERE = new Set(['--col', '--bulk-room']);
+const ELSEWHERE = new Set(['--col', '--bulk-room', '--header-room']);
 
 /** The font weights a sheet writes that are not 400, 600 or 800 (the vendored Inter weights), as strings. */
 function weightProblems(css) {
@@ -2164,7 +2164,7 @@ function calendarCssProblems(css) {
   // v1.5.1: the week
   needIn(plain, '', '.week', ['display: grid', 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'gap: 8px', 'margin: 0', 'padding: 0', 'list-style: none']);
   needIn(plain, '', '.wday', ['min-width: 0', 'min-height: 150px', 'padding: 8px', 'border: 1px solid var(--border)', 'border-radius: 12px',
-    'background: var(--surface)', 'scroll-margin: 130px 0 16px']); // v1.5.3: openWeek's day clears the sticky header
+    'background: var(--surface)', 'scroll-margin: 8px 0 16px']); // Changes on purpose in v2.0.0: the page's scroll-padding-top clears the sticky header
   needIn(plain, '', '.wday.today', ['border-color: var(--accent)', 'box-shadow: 0 0 0 1px var(--accent)']);
   // v1.5.3: the opened day; a held drag's day shows the drag's own look
   needIn(plain, '', '.wday.hl:not([data-drop-target])', ['outline: 2px solid var(--day-ring)', 'outline-offset: -2px']);
@@ -2411,7 +2411,7 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
   });
 
   test("v1.5.3: a day without its margin, an opened day in plain --primary-500 or over a drag's look, and a forced-colors rule that is lost or first fail", () => {
-    assert.ok(problems(swap('  scroll-margin: 130px 0 16px;\n', '')).includes('.wday lacks scroll-margin: 130px 0 16px'));
+    assert.ok(problems(swap('  scroll-margin: 8px 0 16px;\n', '')).includes('.wday lacks scroll-margin: 8px 0 16px'));
     assert.ok(problems(swap('outline: 2px solid var(--day-ring);', 'outline: 2px solid var(--primary-500);'))
       .includes('.wday.hl:not([data-drop-target]) lacks outline: 2px solid var(--day-ring)'));
     assert.ok(problems(swap('.wday.hl:not([data-drop-target]) {\n  outline', '.wday.hl {\n  outline')).includes('.wday.hl:not([data-drop-target]) has no rule'));
