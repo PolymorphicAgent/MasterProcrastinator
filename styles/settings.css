@@ -60,6 +60,16 @@ dialog.mp-settings .dlg-body {
   border-left-color: var(--accent);
 }
 
+/* While a feedback report is under way the other tabs wait (tabs.js' `hold`). */
+.stabs [role="tab"][aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.stabs [role="tab"][aria-disabled="true"]:hover {
+  color: var(--muted);
+}
+
 .spanel {
   flex: 1 1 auto;
   min-width: 0;
@@ -799,6 +809,10 @@ p.notify-warn {
 
   .stabs [role="tab"][aria-selected="true"] {
     border-left-color: Highlight;
+  }
+
+  .stabs [role="tab"][aria-disabled="true"] {
+    color: GrayText;
   }
 
   .shp-circle {

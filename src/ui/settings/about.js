@@ -1,10 +1,7 @@
 // Settings > About (roadmap section 7 v1.3.3; the brief's item 15): the head row, "What's new in <minor>", the new app's About text and the
 // link to the classic version. The two Markdown files are the project's own and go through `project-md.js`; every other text is `textContent`.
 //
-//   const content = await buildAbout(document, { version, mode, build, updates, local, reminders, onFeedback, signal, place });
-//
-// v1.9.0 (item 4): after the "Classic version" block stands **Send feedback**, which calls `onFeedback` (required in real mode; preview mode has the button only
-// when it is given). It is in the page before the texts load.
+//   const content = await buildAbout(document, { version, mode, build, updates, local, reminders, signal, place });
 //
 // v1.7.0 (item 8): the head, the lines under it and the "Classic version" block never depend on a fetch: a failed one (the site down, the device offline,
 // just when a failed update check sends the user here) replaces only the two Markdown texts, by one line saying so. Under the head's line stand
@@ -42,7 +39,6 @@
 
 import { KEYS } from '../../core/schema.js';
 import { NOTES_MINORS, minorOf } from '../../core/whatsnew.js';
-import { FEEDBACK_WORDS } from '../dialog-feedback.js';
 import { openDialog } from '../dialogs.js';
 import { fetchAbout, fetchNotes, renderProjectMarkdown } from '../project-md.js';
 import { REMINDER_WORDS } from '../reminders-model.js';
@@ -309,7 +305,7 @@ async function loadTexts(doc, minor) {
 export async function buildAbout(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
-  const { version, mode, build, updates, local, reminders, onFeedback, signal } = options;
+  const { version, mode, build, updates, local, reminders, signal } = options;
   const toast = options.toast ?? showToast;
   const place = options.place ?? (() => {});
   if (typeof version !== 'string') throw fail('version must be a string');
@@ -321,9 +317,6 @@ export async function buildAbout(doc, options) {
   if (typeof build !== 'string') throw fail('build must be a string');
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   if (mode === 'real' && !isAboutReminders(reminders)) throw fail('reminders must be the reminders engine in real mode');
-  if (mode === 'real' ? typeof onFeedback !== 'function' : onFeedback !== undefined && typeof onFeedback !== 'function') {
-    throw fail('onFeedback must be a function in real mode');
-  }
   if (signal !== undefined && (signal === null || typeof signal !== 'object' || typeof signal.addEventListener !== 'function')) throw fail('signal must be an AbortSignal');
   if (typeof toast !== 'function') throw fail('toast must be a function');
   if (typeof place !== 'function') throw fail('place must be a function');
@@ -360,14 +353,6 @@ export async function buildAbout(doc, options) {
   }
   classic.append(link);
   root.append(el(doc, 'h3', 'sec-title', 'Classic version'), classic);
-  if (onFeedback !== undefined) {
-    const send = el(doc, 'button', '', FEEDBACK_WORDS.title);
-    send.type = 'button';
-    send.addEventListener('click', () => { onFeedback(); });
-    const row = el(doc, 'div', 'row-inline');
-    row.append(send);
-    root.append(row);
-  }
   place(root);
   slot.replaceWith(...(await loadTexts(doc, minor)));
   return root;

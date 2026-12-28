@@ -4,8 +4,14 @@
 // button is `type="button"`.
 //
 //   const feedback = createFeedback(document, { version, build, errors, toast, save, copy, send });
-//   feedback.open({ shown, back })   shows the form, or (while it is open) puts the message in front of its text; there is never a second form
-//   feedback.isOpen()
+//   feedback.tab(panel, { setBusy })   the form's place in Settings' Feedback tab: { show(), hide(), dispose() }
+//   feedback.open({ shown, back })     puts the message in front of the text of the form that is showing; with none showing, the form opens in a dialog of its own
+//   feedback.isOpen()                  is a form showing, in the tab or in the dialog
+//
+// There is one form at a time, one draft and one send. Its normal place is the tab (v2.0.0): Settings calls `show()` when the tab is selected, `hide()` when it
+// is left and `dispose()` when it closes. Hiding is "closing the form". `setBusy(on)` is Settings': while a report is under way its Done, ✕, Esc and tab switch
+// wait. The dialog is for a page that has no Settings (its store never became ready, or it is dead) and for a Settings that lies under another dialog (main.js
+// decides). It alone has Close; both end with Download, Copy report and Send.
 //
 // `errors` is the page's log ({ list() }, src/net/feedback.js); `toast`, `save`, `copy` and `send` are test seams (showToast, download.js' saveReport, the
 // browser's writeText and feedback-send.js' sendReport). `shown` is an app message to start a Problem report with, already made safe by the caller
@@ -16,13 +22,14 @@
 // with nothing awaited before it.
 //
 // Send: the same checks as Copy; not within SEND_AGAIN_MS of a sent report; not before the form is MIN_OPEN_MS old (it waits for that moment, since a faster
-// report is dropped as a bot's). While it is under way Close, ✕, Esc, Download, Copy, Send, Problem, Idea and Start over wait; the dialog is not marked
-// `aria-busy`, since the line that says Sending… is in it. Sent: the form closes and the draft is gone, unless the fields changed meanwhile. Not sent: the form stays with everything in it and says why. Never sent again by itself. The hidden field `website` is
-// for bots: of what stands in it only '' or 'filled' leaves the form.
+// report is dropped as a bot's). While it is under way Close, ✕, Esc (in the tab: Done, ✕, Esc and the tab switch), Download, Copy, Send, Problem, Idea and
+// Start over wait; the dialog is not marked `aria-busy`, since the line that says Sending… is in it. Sent: the draft is gone, the dialog closes and the form in
+// the tab is as new (the focus stays where it is), unless the fields changed meanwhile. Not sent: the form stays with everything in it and says why. Never sent
+// again by itself. The hidden field `website` is for bots: of what stands in it only '' or 'filled' leaves the form.
 //
 // Closing in any way keeps what was typed (the draft), unless it is empty or was sent, copied or downloaded as it stands; the next opening shows it and offers
-// Start over. The focus goes back to what opened the form (openDialog does that); when that is gone (a toast's button), to `back`, and else, with no dialog
-// below, to the footer's button without scrolling.
+// Start over. After the dialog, and after a Settings in which the form was asked for (`open`), the focus goes back to what opened it (openDialog does that);
+// when that is gone (a toast's button), to `back`, and else, with no dialog below, to the footer's button without scrolling.
 
 import { openDialog, topDialog } from './dialogs.js';
 import { showToast } from './toasts.js';
@@ -32,6 +39,7 @@ import { sendReport, waitText } from '../net/feedback-send.js';
 
 export const FEEDBACK_WORDS = Object.freeze({
   title: 'Send feedback',
+  tab: 'Feedback',
   kind: 'Kind',
   problem: 'Problem',
   idea: 'Idea',
@@ -115,7 +123,7 @@ export function createFeedback(doc, options = {}) {
 
   /** What was typed in a form that was closed: { kind, text, steps, email }, or null. In memory only. */
   let draft = null;
-  /** The open form: { element, add(shown) }, or null. */
+  /** The form that is showing, in the tab or in the dialog: { element, add(shown, back) }, or null. */
   let form = null;
   /** When the last report was sent, by the clock that can't be set back (`performance.now()`), or null. A failed send doesn't count. */
   let sentAt = null;
@@ -154,13 +162,19 @@ export function createFeedback(doc, options = {}) {
     if (topDialog() === null) doc.getElementById('feedback-button')?.focus({ preventScroll: true });
   }
 
-  function openForm(back) {
+  /**
+   * One form: { element, add(shown), download(), copy(), send(), keep() }. Its buttons are its place's (the dialog's action bar, or the row in the tab), and so are
+   * `place.setBusy(on)`, while a report is under way, and `place.sent()`, once it was sent and nothing changed meanwhile. `keep()` is the closing: the draft rule.
+   * `place.row`, the tab's, is that row when it is the form's own last element: the Sending… line and a line about no field then stand right above it.
+   */
+  function makeForm(place) {
     const n = ++counter;
-    const openedAt = performance.now();
     const win = doc.defaultView;
-    const details = detailsOf({
+    const takeDetails = () => detailsOf({
       version, build, ua: win.navigator.userAgent, width: win.innerWidth, height: win.innerHeight, dpr: win.devicePixelRatio, errors: errors.list(),
     });
+    let openedAt = performance.now();
+    let details = takeDetails();
     let kind = 'problem';
     /** The fields as they were when last sent, copied or downloaded. */
     let taken = null;
@@ -252,16 +266,26 @@ export function createFeedback(doc, options = {}) {
       }
     }
 
-    /** Puts the one line under `under` and says it. */
+    /** True while the line stands above the tab's buttons. */
+    let besideRow = false;
+
+    /** Puts the one line under `under` (null: at the form's end, above the tab's buttons) and says it. */
     function say(under, message) {
-      under.label.after(alert);
+      besideRow = under === null;
+      if (besideRow) place.row.before(alert);
+      else under.label.after(alert);
       alert.hidden = false;
       alert.textContent = ''; // emptied first, so the same sentence is read again
       alert.textContent = message;
     }
 
     /** On a phone the line can be out of the dialog's visible part: scrolled to after the focus has moved. */
-    const showLine = () => alert.scrollIntoView?.({ block: 'nearest' });
+    const showLine = () => {
+      alert.scrollIntoView?.({ block: 'nearest' });
+      if (besideRow) place.row.scrollIntoView?.({ block: 'nearest' }); // the buttons stay with their line
+    };
+    /** Where a line about no field goes (a send's answer, a refused copy): the tab's scroller would part a line under the fields from the buttons. */
+    const lastPlace = () => (place.row === undefined ? emailField : null);
 
     function refuse(under, control, message) {
       say(under, message);
@@ -341,7 +365,7 @@ export function createFeedback(doc, options = {}) {
         took(key);
         toast(doc, { text: W.copied });
       }, () => {
-        say(emailField, W.copyFailed); // about no field: in its own place, under the last one
+        say(lastPlace(), W.copyFailed); // about no field
         showLine();
       });
     }
@@ -355,13 +379,10 @@ export function createFeedback(doc, options = {}) {
       toast(doc, { text: W.downloaded(name) });
     }
 
-    /** The dialog's busy state, and the form's own buttons that would change what is being sent. */
+    /** The busy state of the form's place, and the form's own buttons that would change what is being sent. */
     function setSending(on) {
       sending = on;
-      dialog.setBusy(on);
-      // A screen reader may hold back what changes inside a busy element, and the Sending… line is inside this one. The buttons stay aria-disabled, and ✕ and
-      // Esc stay blocked.
-      dialog.element.removeAttribute('aria-busy');
+      place.setBusy(on);
       for (const b of [problemButton, ideaButton, startOver]) {
         if (on) b.setAttribute('aria-disabled', 'true');
         else b.removeAttribute('aria-disabled');
@@ -373,7 +394,7 @@ export function createFeedback(doc, options = {}) {
       if (made === null) return;
       const cooling = sentAt === null ? 0 : Math.ceil((sentAt + SEND_AGAIN_MS - performance.now()) / 1000);
       if (cooling > 0) {
-        say(emailField, W.justSent(cooling));
+        say(lastPlace(), W.justSent(cooling));
         showLine();
         return;
       }
@@ -389,18 +410,18 @@ export function createFeedback(doc, options = {}) {
       status.textContent = '';
       setSending(false);
       if (!answer.sent) {
-        say(emailField, answer.why === 'limit' ? W.tooMany(waitText(answer.wait)) : W.notSent[answer.why]); // about no field
+        say(lastPlace(), answer.why === 'limit' ? W.tooMany(waitText(answer.wait)) : W.notSent[answer.why]); // about no field
         showLine();
         return;
       }
       sentAt = performance.now();
       const changedSince = keyOf(read()) !== key; // a message's "Report this" (or typing) while it was under way
       took(key);
-      if (!changedSince) dialog.close();
+      if (!changedSince) place.sent();
       toast(doc, { text: W.sent });
     }
 
-    function empty() {
+    function clearFields() {
       text.value = '';
       steps.value = '';
       email.value = '';
@@ -408,7 +429,20 @@ export function createFeedback(doc, options = {}) {
       note.hidden = true;
       showPreview(false);
       setKind('problem');
+    }
+
+    function empty() {
+      clearFields();
       focusText();
+    }
+
+    /** After a sent report, where the form stays: as one just opened. The focus is left where it is. */
+    function renew() {
+      openedAt = performance.now();
+      details = takeDetails();
+      taken = null;
+      hidden.value = '';
+      clearFields();
     }
 
     for (const control of [text, steps, email]) control.addEventListener('input', changed);
@@ -433,45 +467,137 @@ export function createFeedback(doc, options = {}) {
       setKind('problem');
     }
 
-    const dialog = openDialog(doc, {
+    const element = node('div', 'fb-form');
+    element.append(note, seg, textField.label, stepsField.label, emailField.label, alert, status, tickRow, tickHint, toggle, preview,
+      node('p', 'hint-line', W.privacy), node('p', 'hint-line', W.nothingSent), hidden);
+    if (place.row !== undefined) element.append(status, place.row); // status moves to the end, by the buttons
+
+    // Not while a send is under way: the dialog ignores its buttons while busy, the tab's row does not by itself.
+    const unlessSending = (run) => () => (sending ? undefined : run());
+
+    return {
+      element,
+      renew,
+      download: unlessSending(downloadReport),
+      copy: unlessSending(copyReport),
+      send: unlessSending(sendOn),
+      add(shown) {
+        if (shown !== undefined) prefill(shown);
+        focusText();
+      },
+      keep() {
+        const fields = read();
+        const blank = [fields.text, fields.steps, fields.email].every((value) => value.trim() === '');
+        draft = blank || keyOf(fields) === taken ? null : fields;
+      },
+    };
+  }
+
+  /** The form in a dialog of its own, over whatever the page shows. */
+  function openInDialog(back) {
+    let dialog = null;
+    const made = makeForm({
+      setBusy(on) {
+        dialog.setBusy(on);
+        // A screen reader may hold back what changes inside a busy element, and the Sending… line is inside this one. The buttons stay aria-disabled, and ✕ and
+        // Esc stay blocked.
+        dialog.element.removeAttribute('aria-busy');
+      },
+      sent: () => dialog.close(),
+    });
+    dialog = openDialog(doc, {
       title: W.title,
       className: 'mp-feedback',
-      content: [note, seg, textField.label, stepsField.label, emailField.label, alert, status, tickRow, tickHint, toggle, preview,
-        node('p', 'hint-line', W.privacy), node('p', 'hint-line', W.nothingSent), hidden],
+      content: made.element,
       actions: [
         { label: W.close, value: 'close' },
         { label: W.download, value: 'download', closes: false },
         { label: W.copy, value: 'copy', closes: false },
         { label: W.send, value: 'send', kind: 'primary', closes: false },
       ],
-      onAction: (value) => ({ copy: copyReport, download: downloadReport, send: sendOn })[value](),
+      onAction: (value) => made[value](),
       initialFocus: 'title',
     });
-
-    const me = {
-      element: dialog.element,
-      add(shown) {
-        if (shown !== undefined) prefill(shown);
-        focusText();
-      },
-    };
+    const me = { element: dialog.element, add: made.add };
     dialog.result.then(() => {
       if (form === me) form = null;
-      const fields = read();
-      const blank = [fields.text, fields.steps, fields.email].every((value) => value.trim() === '');
-      draft = blank || keyOf(fields) === taken ? null : fields;
+      made.keep();
       giveFocusBack(back);
     });
     return me;
   }
 
+  /** The form's place in Settings' Feedback tab, for one open Settings dialog; see the header. */
+  function tab(panel, host) {
+    if (panel === null || typeof panel !== 'object' || typeof panel.append !== 'function') throw new TypeError('tab: the panel must be an element');
+    if (host === null || typeof host !== 'object' || typeof host.setBusy !== 'function') throw new TypeError('tab: setBusy must be a function');
+    /** The form in the panel, as `form` holds it, with its `made`; or null while the tab is not shown. */
+    let here = null;
+    /** Whether `open` asked for the form while this Settings was open, and where a message's focus was: what closing Settings gives it back to. */
+    let asked = false;
+    let back = null;
+
+    function show() {
+      if (here !== null) return;
+      const row = node('div', 'fb-actions');
+      const made = makeForm({
+        row,
+        setBusy(on) {
+          host.setBusy(on);
+          for (const b of row.children) {
+            if (on) b.setAttribute('aria-disabled', 'true');
+            else b.removeAttribute('aria-disabled');
+          }
+        },
+        sent: () => made.renew(),
+      });
+      for (const [className, label, run] of [['', W.download, made.download], ['', W.copy, made.copy], ['primary-btn', W.send, made.send]]) {
+        const b = button(className, label);
+        b.addEventListener('click', () => { run(); });
+        row.append(b);
+      }
+      panel.append(made.element);
+      const me = {
+        element: made.element,
+        made,
+        add(shown, from) {
+          asked = true;
+          back = from ?? back;
+          made.add(shown);
+        },
+      };
+      here = me;
+      form = me;
+    }
+
+    function hide() {
+      if (here === null) return;
+      const was = here;
+      here = null;
+      if (form === was) form = null;
+      was.made.keep();
+      was.element.remove();
+    }
+
+    return Object.freeze({
+      show,
+      hide,
+      dispose() {
+        hide();
+        if (asked) giveFocusBack(back);
+        asked = false;
+      },
+    });
+  }
+
   return Object.freeze({
+    tab,
     open(request = {}) {
       if (request === null || typeof request !== 'object') throw new TypeError('open: the request must be an object');
       const { shown, back = null } = request;
       if (shown !== undefined && typeof shown !== 'string') throw new TypeError('open: shown must be a string');
-      if (form === null || !form.element.isConnected) form = openForm(back);
-      form.add(shown);
+      if (form === null || !form.element.isConnected) form = openInDialog(back);
+      form.add(shown, back);
     },
     isOpen: () => form !== null && form.element.isConnected,
   });

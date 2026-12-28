@@ -1,7 +1,7 @@
-// The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
-// About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
+// The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): six tabs, General, Appearance, Notifications, Data,
+// Feedback and About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, reminders, onFeedback, tab, focus });
+//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, build, updates, reminders, feedback, tab, focus });
 //   the handle of `openDialog`
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
@@ -28,11 +28,12 @@
 // classic" switch, and an `AbortController` made here ends that switch's `onChange` subscription when the dialog closes.
 //
 // v1.7.0 (item 8): `build` (the page's build) and `updates` ({ state, onChange, reload, store }, required in real mode, null in preview mode) go to About's
-// build line, update line and Reload; both are checked here, after `local`, so a late TypeError of `buildAbout` is never an unhandled rejection. Settings holds
-// nothing that a close would keep, so a Reload from it loses nothing.
+// build line, update line and Reload; both are checked here, after `local`, so a late TypeError of `buildAbout` is never an unhandled rejection. About holds
+// nothing a Reload would lose; the Feedback tab's words are in the dialog only once it is used again, and then the Reload waits for it (update-prompt.js).
 //
-// v1.9.0 (item 4): `onFeedback` (required in real mode) goes to About's Send feedback button, checked after `reminders`. The form opens over Settings, and closing
-// it returns there.
+// v2.0.0: `feedback` (required: the page's `createFeedback`, src/ui/dialog-feedback.js, checked after `reminders`) builds the Send feedback form into the
+// Feedback tab: it shows while that tab is selected, leaving the tab or closing Settings closes it (the draft stays), and while a report is under way Done, ✕,
+// Esc and the tab switch wait. `settingsCovered()` says whether the open Settings lies under another dialog, where the form would be out of reach.
 //
 // v1.8.2 (item 4): `reminders` is the page's reminders engine (src/net/reminders.js), required in real mode, ignored in preview mode (which shows one line). It
 // goes to the Notifications tab (notifications.js), checked after `updates`; the tab asks the server only while it is the selected one, and its listener ends
@@ -49,7 +50,8 @@ import {
   removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, setDefaultColor, setDefaultIcon,
 } from '../../core/tiles.js';
 import { SWATCHES } from '../../theme/presets.js';
-import { openDialog } from '../dialogs.js';
+import { openDialog, topDialog } from '../dialogs.js';
+import { FEEDBACK_WORDS } from '../dialog-feedback.js';
 import { createTabs } from '../tabs.js';
 import { buildAbout, isAboutReminders, isAboutUpdates } from './about.js';
 import { buildAppearance } from './appearance.js';
@@ -68,6 +70,7 @@ export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'appearance', label: 'Appearance' }),
   Object.freeze({ id: 'notifications', label: 'Notifications' }),
   Object.freeze({ id: 'data', label: 'Data' }),
+  Object.freeze({ id: 'feedback', label: FEEDBACK_WORDS.tab }),
   Object.freeze({ id: 'about', label: 'About' }),
 ]);
 
@@ -90,6 +93,11 @@ let openTabs = null;
 
 function fail(what) {
   return new TypeError(`openSettings: ${what}`);
+}
+
+/** Is Settings open with another dialog over it? Nothing in it can be used then. */
+export function settingsCovered() {
+  return open !== null && open.element.isConnected && topDialog() !== open.element;
 }
 
 /** Select `tab` on `tabs` and, when `focus` names a Data section, move the focus to its heading. */
@@ -366,8 +374,8 @@ export function openSettings(doc, options) {
   if (mode === 'real' && !isAboutUpdates(updates)) throw fail('updates must be the update check in real mode');
   const reminders = mode === 'real' ? options.reminders : null;
   if (mode === 'real' && !(isReminders(reminders) && isAboutReminders(reminders))) throw fail('reminders must be the reminders engine in real mode');
-  const { onFeedback } = options;
-  if (mode === 'real' && typeof onFeedback !== 'function') throw fail('onFeedback must be a function in real mode');
+  const { feedback } = options;
+  if (!isObj(feedback) || typeof feedback.tab !== 'function') throw fail('feedback must be the feedback form');
   if (open !== null && open.element.isConnected) {
     if (openTabs !== null) goTo(doc, openTabs, tab, focus);
     return open;
@@ -388,10 +396,11 @@ export function openSettings(doc, options) {
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode, build, updates, local, reminders, onFeedback, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
+    buildAbout(doc, { version, mode, build, updates, local, reminders, signal: closing.signal, place: (content) => panels.about.replaceChildren(content) });
   }
 
   let notifications = null;
+  let feedbackTab = null;
   const tabs = createTabs(doc, {
     label: 'Settings',
     tabs: SETTINGS_TABS,
@@ -401,6 +410,8 @@ export function openSettings(doc, options) {
       if (id === 'about') startAbout();
       if (id === 'notifications') notifications.show();
       else notifications.hide();
+      if (id === 'feedback') feedbackTab.show();
+      else feedbackTab.hide();
     },
   });
   const { panels } = tabs;
@@ -418,6 +429,14 @@ export function openSettings(doc, options) {
   panels.notifications.append(notifications.element);
   const dataTab = buildData(doc, { ...data, mode });
   panels.data.append(dataTab.element);
+  feedbackTab = feedback.tab(panels.feedback, {
+    setBusy(on) {
+      d.setBusy(on);
+      // As the form's own dialog: a screen reader may hold back what changes inside a busy element, and the Sending… line is in this one.
+      d.element.removeAttribute('aria-busy');
+      tabs.hold(on);
+    },
+  });
 
   const wrap = doc.createElement('div');
   wrap.className = 'settings-wrap';
@@ -425,6 +444,7 @@ export function openSettings(doc, options) {
   d.body.append(wrap);
   if (tabs.selected() === 'about') startAbout();
   if (tabs.selected() === 'notifications') notifications.show(); // the first selection of createTabs runs no onSelect
+  if (tabs.selected() === 'feedback') feedbackTab.show();
   if (focus !== undefined) goTo(doc, tabs, undefined, focus);
   else doc.getElementById(`settings-tab-${tabs.selected()}`).focus();
 
@@ -442,6 +462,7 @@ export function openSettings(doc, options) {
       open = null;
       openTabs = null;
     }
+    feedbackTab.dispose(); // last: it may give the focus back to where a message's "Report this" found it
   });
   return d;
 }

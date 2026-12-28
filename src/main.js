@@ -52,7 +52,7 @@ import { createShell } from './ui/shell.js';
 import { ACTION_TOAST_MS, setErrorAction, showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { createThemeEngine, THEME_FORCED, THEME_NOT_SAVED } from './theme/engine.js';
-import { openSettings } from './ui/settings/dialog.js';
+import { openSettings, settingsCovered } from './ui/settings/dialog.js';
 import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
@@ -102,12 +102,19 @@ function throwLater(err) {
 // Send feedback (v1.9.0): the log of uncaught errors listens from here on, and the form needs no store, so a page that couldn't start can still be reported.
 const errors = watchErrors(window);
 const feedback = createFeedback(document, { version, build, errors });
-const openFeedback = () => feedback.open();
+/**
+ * The footer's button, the ⋯ item and Report this. The form is Settings' Feedback tab (v2.0.0): Settings opens on it, or switches to it, unless the form is showing
+ * already. A page with no Settings (it never got ready, or it is dead), and one whose Settings lies under another dialog, get the form's own dialog instead.
+ */
+function openFeedback(request) {
+  if (!feedback.isOpen()) S.showFeedbackTab?.();
+  feedback.open(request);
+}
 // Report this (item 5): every error message without a button of its own offers the form, started with what the app said. A theme's name is taken out of it,
-// the two sentences that name one of the app's own switches stay. None while the form is open.
+// the two sentences that name one of the app's own switches stay. None while the form is showing.
 setErrorAction((text, opener) => (feedback.isOpen() ? null : {
   label: FEEDBACK_WORDS.report,
-  run: () => feedback.open({ shown: shownText(text, [CREATED_NOT_SAVED, SEARCH_NOT_SAVED]), back: opener }),
+  run: () => openFeedback({ shown: shownText(text, [CREATED_NOT_SAVED, SEARCH_NOT_SAVED]), back: opener }),
 }));
 
 const banner = wirePreviewBanner(document, { onReset: () => reset() });
@@ -210,6 +217,7 @@ const S = {
   prompt: null,
   worker: null,
   reminders: null,
+  showFeedbackTab: null,
 };
 
 function setBootStatus(status) {
@@ -569,7 +577,7 @@ async function start() {
   const aboutUpdates = () => (S.updates === null ? null : Object.freeze({ state: S.updates.state, onChange: S.updates.onChange, reload: S.prompt.reload, status: S.prompt.status, onStatus: S.prompt.onStatus, store }));
   const settingsOptions = () => ({
     theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files }, build, updates: aboutUpdates(), reminders: S.reminders,
-    onFeedback: openFeedback,
+    feedback,
   });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
@@ -763,6 +771,10 @@ async function start() {
   S.worker?.start();
   S.updates?.check();
   S.reminders?.load();
+  // From here on Settings can be built: the form's place is its Feedback tab. A dead page, or a Settings under another dialog, keeps the form's own dialog.
+  S.showFeedbackTab = () => {
+    if (!S.dead && !settingsCovered()) openSettings(document, { ...settingsOptions(), tab: 'feedback' });
+  };
 
   const tasks = Object.freeze({ state: () => taskDialogState() });
   const copy = S.copy === null ? null : Object.freeze({ status: () => S.copy.status() });

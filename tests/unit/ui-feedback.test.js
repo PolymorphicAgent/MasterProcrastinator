@@ -1,14 +1,17 @@
 // tests/unit/ui-feedback.test.js (v1.9.0, item 3; v1.9.1, item 5): src/ui/dialog-feedback.js in Node, over the small fake document (tests/helpers/fake-ui-dom.js,
 // live mode) with the real src/ui/dialogs.js. The real keyboard, clipboard, download and request are the browser's: tests/e2e/app/feedback.spec.js and
 // feedback-send.spec.js. The send is the test's (the `send` seam); its request is judged in net-feedback-send.test.js. Time is the test's: performance.now() and
-// setTimeout are faked in the Send tests.
+// setTimeout are faked in the Send tests. The form in Settings' Feedback tab (v2.0.0) is the last but one block; the others open the form's own dialog, which a
+// page without Settings gets.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the text given to `copy` or `save` built before
 // the last input; the copy awaited after the click's step; the details taken at each draw; the draft kept after a copy of the same text, or dropped after a copy
 // and one more letter; Start over leaving a field; `open` while open building a second form; the prefill added twice, or behind the draft; no focus to `back`,
 // or the footer focused over a dialog below; ticking not opening the preview; a check left out; the argument checks dropped. v1.9.1: the report built after the
 // wait, or the details read again at the press; no wait to 3.2 s; no busy dialog; a closed form after a failure or after a text changed under way; the draft
-// left after a sent report; no 30 seconds, or a failure starting them; the hidden field's text passed on; a `why` with another line.
+// left after a sent report; no 30 seconds, or a failure starting them; the hidden field's text passed on; a `why` with another line. v2.0.0 (the tab): a Close
+// button in the tab; a second form beside the tab's; `hide` keeping nothing; no `setBusy`, or the tab's buttons pressable while busy; a sent form not renewed (old
+// details, the old age, the draft left); the focus moved at a close when nothing asked for the form, or not to `back` after a message.
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
@@ -922,6 +925,262 @@ describe('the focus after closing', () => {
       assert.equal(t.w.doc.activeElement, withBack ? back : d.element.byTag('h2')[0]);
       d.close();
     }
+  });
+});
+
+describe('the form in Settings\' Feedback tab (v2.0.0)', () => {
+  /** The test's clock for `performance.now()`, and faked timers, as in Send's block. */
+  function clocked(t) {
+    let now = 1000;
+    t.mock.method(performance, 'now', () => now);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    return {
+      pass: async (ms) => {
+        now += ms;
+        t.mock.timers.tick(ms);
+        await settle();
+      },
+    };
+  }
+
+  /** A `world` with a panel in the page and the tab's handle on it; `busy` records what Settings was told. */
+  function tabbed(options) {
+    const t = world(options);
+    const panel = t.w.doc.createElement('div');
+    t.w.doc.body.append(panel);
+    const busy = [];
+    const tab = t.feedback.tab(panel, { setBusy: (on) => busy.push(on) });
+    return { ...t, panel, tab, busy };
+  }
+
+  /** The parts of the form in the panel. */
+  function inPanel(t) {
+    const [root] = t.panel.byClass('fb-form');
+    assert.ok(root !== undefined, 'the form is in the panel');
+    const [text, steps] = root.byTag('textarea');
+    const inputs = root.byTag('input');
+    const email = inputs.find((i) => i.type === 'email');
+    const tick = inputs.find((i) => i.type === 'checkbox');
+    const [preview] = root.byTag('pre');
+    const button = (label) => root.byTag('button').find((b) => b.textContent === label);
+    const type = (field, value) => { field.value = value; field.fire('input'); };
+    const press = (label) => { button(label).click(); };
+    const tickBox = (on) => { tick.checked = on; tick.fire('change'); };
+    const actions = () => root.byClass('fb-actions')[0].byTag('button');
+    const [note] = root.byClass('fb-restored');
+    const [status] = root.byClass('fb-status');
+    const [alert] = root.byClass('fb-error');
+    const [hidden] = root.byClass('fb-hp');
+    return { root, text, steps, email, tick, preview, button, type, press, tickBox, actions, note, status, alert, hidden };
+  }
+
+  test('show puts one form in the panel, with Download, Copy report and Send at its end and no Close; no dialog; hide takes it out', () => {
+    const t = tabbed();
+    assert.equal(t.panel.children.length, 0, 'nothing until the tab is shown');
+    assert.equal(t.feedback.isOpen(), false);
+    t.tab.show();
+    t.tab.show();
+    assert.equal(t.panel.byClass('fb-form').length, 1);
+    const f = inPanel(t);
+    assert.deepEqual(f.actions().map((b) => [b.textContent, b.className, b.type]), [['Download', '', 'button'], ['Copy report', '', 'button'], ['Send', 'primary-btn', 'button']]);
+    assert.equal(f.root.children.at(-1).className, 'fb-actions', 'at the form\'s end');
+    assert.equal(f.button('Close'), undefined);
+    assert.equal(t.w.dialogs().length, 0);
+    assert.equal(t.feedback.isOpen(), true);
+    assert.notEqual(t.w.doc.activeElement, f.text, 'a tab selected by the user keeps the focus where it is');
+    t.tab.hide();
+    assert.equal(t.panel.byClass('fb-form').length, 0);
+    assert.equal(t.feedback.isOpen(), false);
+  });
+
+  test('open with the tab\'s form showing adds to it, the focus in its text, and builds no dialog', () => {
+    const t = tabbed();
+    t.tab.show();
+    t.feedback.open();
+    let f = inPanel(t);
+    assert.equal(t.w.doc.activeElement, f.text);
+    f.type(f.text, 'my words');
+    t.feedback.open({ shown: 'Boom.' });
+    f = inPanel(t);
+    assert.equal(f.text.value, `${FEEDBACK_WORDS.appShowed('Boom.')}\n\n${FEEDBACK_WORDS.doing}\n\nmy words`);
+    assert.equal(t.w.dialogs().length, 0);
+    assert.equal(t.panel.byClass('fb-form').length, 1);
+  });
+
+  test('leaving the tab is closing the form: the draft is one, back in the tab and in the dialog, and a copied one is dropped', async () => {
+    const t = tabbed();
+    t.tab.show();
+    let f = inPanel(t);
+    f.type(f.text, 'half a report');
+    f.type(f.steps, 'one step');
+    f.tickBox(true);
+    t.tab.hide();
+    t.tab.show();
+    f = inPanel(t);
+    assert.deepEqual([f.text.value, f.steps.value, f.note.hidden, f.tick.checked, f.preview.hidden], ['half a report', 'one step', false, false, true]);
+    t.tab.dispose();
+    t.feedback.open(); // a page without Settings: the same draft
+    assert.equal(form(t).text.value, 'half a report');
+    await form(t).close();
+
+    const u = tabbed();
+    u.tab.show();
+    f = inPanel(u);
+    f.type(f.text, 'copied as it stands');
+    f.press('Copy report');
+    await settle();
+    u.tab.hide();
+    u.tab.show();
+    assert.deepEqual([inPanel(u).text.value, inPanel(u).note.hidden], ['', true]);
+  });
+
+  test('Copy and Download take the report\'s text, as in the dialog', async () => {
+    const t = tabbed();
+    t.tab.show();
+    const f = inPanel(t);
+    f.press('Download');
+    assert.equal(f.alert.textContent, FEEDBACK_WORDS.needProblem);
+    f.type(f.text, 'broke');
+    f.press('Download');
+    f.press('Copy report');
+    await settle();
+    assert.deepEqual([t.calls.save.length, t.calls.copy.length], [1, 1]);
+    assert.equal(t.calls.copy[0], t.calls.save[0].text);
+  });
+
+  test('a send under way: Settings is told to wait, the three buttons are aria-disabled and do nothing; not sent: all stays and says why', async (t) => {
+    const clock = clocked(t);
+    let answer;
+    const w = tabbed({ sendResult: () => new Promise((resolve) => { answer = resolve; }) });
+    w.tab.show();
+    const f = inPanel(w);
+    f.type(f.text, 'broke');
+    await clock.pass(5000);
+    f.press('Send');
+    assert.deepEqual(w.busy, [true]);
+    assert.equal(f.status.textContent, 'Sending…');
+    assert.deepEqual(f.actions().map((b) => b.getAttribute('aria-disabled')), ['true', 'true', 'true']);
+    for (const label of ['Send', 'Copy report', 'Download']) f.press(label);
+    await settle();
+    assert.deepEqual([w.calls.send.length, w.calls.copy.length, w.calls.save.length], [1, 0, 0]);
+    answer({ sent: false, why: 'unsure', wait: 0 });
+    await settle();
+    assert.deepEqual(w.busy, [true, false]);
+    assert.deepEqual(f.actions().map((b) => b.getAttribute('aria-disabled')), [null, null, null]);
+    assert.deepEqual([f.text.value, f.alert.textContent, f.status.textContent], ['broke', FEEDBACK_WORDS.notSent.unsure, '']);
+  });
+
+  test('a send\'s line and Sending… stand above the tab\'s buttons; a field\'s line stays under its field', async (t) => {
+    const clock = clocked(t);
+    const w = tabbed({ sendResult: async () => ({ sent: false, why: 'unsure', wait: 0 }) });
+    w.tab.show();
+    const f = inPanel(w);
+    const lineAt = () => f.root.children.indexOf(f.root.byClass('fb-error')[0]);
+    const under = (field) => f.root.children.indexOf(field.parent) + 1;
+    f.press('Send'); // nothing typed: the line is the text's
+    assert.equal(lineAt(), under(f.text));
+    f.type(f.text, 'broke');
+    await clock.pass(5000);
+    f.press('Send');
+    await settle();
+    assert.equal(f.alert.textContent, FEEDBACK_WORDS.notSent.unsure);
+    const end = f.root.children.slice(-3);
+    assert.deepEqual([end[0] === f.status, end[1] === f.alert, end[2].className], [true, true, 'fb-actions']);
+    f.type(f.text, '');
+    f.press('Send'); // and back under its field
+    assert.equal(lineAt(), under(f.text));
+  });
+
+  test('sent: the toast, and the form in the tab is as one just opened: empty, no draft, details taken again, its age from now, the focus not moved', async (t) => {
+    const clock = clocked(t);
+    const w = tabbed();
+    w.tab.show();
+    const f = inPanel(w);
+    f.press('Idea');
+    f.type(f.text, 'a thought');
+    f.type(f.email, 'me@example.test');
+    f.tickBox(true);
+    f.hidden.value = 'bot';
+    await clock.pass(10_000);
+    w.w.doc.defaultView.innerWidth = 320;
+    f.button('Send').focus();
+    f.press('Send');
+    await settle();
+    assert.equal(w.calls.send.length, 1);
+    assert.equal(w.calls.send[0].report.details.window, '1440×900 at 1.25×', 'the details of the opening');
+    assert.equal(w.calls.toast.at(-1).text, FEEDBACK_WORDS.sent);
+    assert.equal(w.panel.byClass('fb-form')[0], f.root, 'the same form, in place');
+    assert.deepEqual([f.text.value, f.steps.value, f.email.value, f.tick.checked, f.preview.hidden, f.note.hidden, f.hidden.value], ['', '', '', false, true, true, '']);
+    assert.equal(f.button('Problem').getAttribute('aria-pressed'), 'true');
+    assert.equal(w.w.doc.activeElement, f.button('Send'), 'the focus stays');
+
+    // the next report: the 30 seconds hold, the details are those of the renewal and `elapsed` counts from it
+    f.type(f.text, 'second');
+    f.tickBox(true);
+    assert.match(f.preview.textContent, /Window: 320×900/);
+    f.press('Send');
+    assert.equal(f.alert.textContent, FEEDBACK_WORDS.justSent(30));
+    await clock.pass(30_000);
+    f.press('Send');
+    await settle();
+    assert.equal(w.calls.send[1].envelope.elapsed, 30);
+    w.tab.hide();
+    w.tab.show();
+    assert.deepEqual([inPanel(w).text.value, inPanel(w).note.hidden], ['', true], 'no draft after a sent report');
+  });
+
+  test('a text changed while it was under way: the tab\'s form keeps it, and it is the draft', async (t) => {
+    const clock = clocked(t);
+    let answer;
+    const w = tabbed({ sendResult: () => new Promise((resolve) => { answer = resolve; }) });
+    w.tab.show();
+    let f = inPanel(w);
+    f.type(f.text, 'broke');
+    await clock.pass(5000);
+    f.press('Send');
+    f.type(f.text, 'broke, and more');
+    answer({ sent: true });
+    await settle();
+    assert.equal(f.text.value, 'broke, and more');
+    w.tab.hide();
+    w.tab.show();
+    assert.equal(inPanel(w).text.value, 'broke, and more');
+  });
+
+  test('closing Settings looks after the focus only when the form was asked for, and gives it to a message\'s `back`, also across a change of tab', () => {
+    const lost = (t) => { t.w.doc.activeElement = t.w.doc.body; };
+    // the tab picked by hand: the focus is Settings' own business
+    const t = tabbed();
+    t.tab.show();
+    lost(t);
+    t.tab.dispose();
+    assert.equal(t.w.doc.activeElement, t.w.doc.body);
+
+    const u = tabbed();
+    const back = control(u.w);
+    u.tab.show();
+    u.feedback.open({ shown: 'x', back });
+    u.tab.hide(); // another tab
+    u.tab.show();
+    lost(u);
+    u.tab.dispose();
+    assert.equal(u.w.doc.activeElement, back);
+
+    // `back` gone: the footer's button, as after the dialog
+    const v = tabbed();
+    v.tab.show();
+    v.feedback.open({ shown: 'x', back: null });
+    lost(v);
+    v.tab.dispose();
+    assert.equal(v.w.doc.activeElement, v.footer);
+    assert.deepEqual(v.footer.focusOptions, { preventScroll: true });
+  });
+
+  test('tab checks its arguments', () => {
+    const t = world();
+    const panel = t.w.doc.createElement('div');
+    for (const bad of [null, {}, 'x']) assert.throws(() => t.feedback.tab(bad, { setBusy: () => {} }), /tab: the panel/);
+    for (const bad of [null, {}, { setBusy: 1 }]) assert.throws(() => t.feedback.tab(panel, bad), /tab: setBusy/);
   });
 });
 
