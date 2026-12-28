@@ -80,7 +80,7 @@ const MIDNIGHT = {
   '--toast-shadow': '0 12px 40px #00000088',
   '--dialog-shadow': '0 30px 80px #00000099',
   '--backdrop': 'rgba(3, 6, 20, 0.6)',
-  '--kbd-on-primary': '#00000022',
+  '--kbd-on-primary': 'transparent', // Changes on purpose in v2.0.0: F3's #00000022 took the `N` hint under 4.5:1 in two presets
   '--title-cursor': '#00f5d4',
   '--glitch-fill': 'var(--text)',
   '--glitch-blend': 'screen',
