@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1530 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1560 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1250,8 +1250,8 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v2.0.0 it is 51 scenes and 1530 PNGs, still ten tests per preset per project (300 runs): the last five views, so that every view and dialog has a
-  scene, are `empty` (no item) and `update-prompt` (`version.json` answered with another build) after `about` in the shell and Settings scenes, `read-only`
+  Since v2.0.0 it is 52 scenes and 1560 PNGs, still ten tests per preset per project (300 runs): `settings-feedback` (the Feedback tab as it opens, CP-4)
+  stands after `settings-about` in the shell and Settings scenes, and the last five views, so that every view and dialog has a scene, are `empty` (no item) and `update-prompt` (`version.json` answered with another build) after `about` in the shell and Settings scenes, `read-only`
   (a `hw.tasks` that does not parse) and `old-tab` (`dialog.mp-foreign`, made by an unsealed write from a second page while every backup put fails) before
   `data-notices` in the data scenes, and `confirm` (the bulk Delete question; nothing is deleted) before `bulk-skip` in the select scenes.
   In v1.9.1 it was 46 scenes and 1380 PNGs, ten tests per preset per project (300 runs): `feedback-failed` stands after `feedback` (a refused send, over a `page.route` that answers a 201 without an `id`: the line and the four buttons, no details).

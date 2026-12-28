@@ -104,14 +104,15 @@ const errors = watchErrors(window);
 const feedback = createFeedback(document, { version, build, errors });
 /**
  * The footer's button, the ⋯ item and Report this. The form is Settings' Feedback tab (v2.0.0): Settings opens on it, or switches to it, unless the form is showing
- * already. A page with no Settings (it never got ready, or it is dead), and one with another dialog on top (a task dialog, a question), get the form's own dialog.
+ * already. A page with no Settings (it never got ready, or it is dead), and one with another dialog on top (a task dialog, a question), get the form's own dialog:
+ * a new one, or, where the Feedback tab under that dialog holds the form, that same form.
  */
 function openFeedback(request) {
   if (!feedback.isOpen()) S.showFeedbackTab?.();
   feedback.open(request);
 }
 // Report this (item 5): every error message without a button of its own offers the form, started with what the app said. A theme's name is taken out of it,
-// the two sentences that name one of the app's own switches stay. None while the form is showing.
+// the two sentences that name one of the app's own switches stay. None while the form is showing and in reach.
 setErrorAction((text, opener) => (feedback.isOpen() ? null : {
   label: FEEDBACK_WORDS.report,
   run: () => openFeedback({ shown: shownText(text, [CREATED_NOT_SAVED, SEARCH_NOT_SAVED]), back: opener }),

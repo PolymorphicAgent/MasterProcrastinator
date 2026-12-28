@@ -1176,6 +1176,76 @@ describe('the form in Settings\' Feedback tab (v2.0.0)', () => {
     assert.deepEqual(v.footer.focusOptions, { preventScroll: true });
   });
 
+  /** A dialog over whatever is shown, as a question over Settings. */
+  const question = (t) => openDialog(t.w.doc, { title: 'A question', content: 'x', actions: [{ label: 'Fine', value: 'fine' }] });
+
+  test('another dialog over the tab\'s form: not open; `open` lends that same form to a dialog on top, and its closing puts it back', async () => {
+    const t = tabbed();
+    t.tab.show();
+    const f = inPanel(t);
+    f.type(f.text, 'my words');
+    f.tickBox(true);
+    const over = question(t);
+    assert.equal(t.feedback.isOpen(), false, 'out of reach');
+    t.feedback.open({ shown: 'Boom.' });
+    const lent = form(t);
+    assert.equal(lent.text, f.text, 'the same form, not a second one');
+    assert.equal(t.panel.byClass('fb-form').length, 0);
+    assert.equal(lent.text.value, `${FEEDBACK_WORDS.appShowed('Boom.')}\n\n${FEEDBACK_WORDS.doing}\n\nmy words`);
+    assert.equal(lent.tick.checked, true);
+    assert.equal(t.w.doc.activeElement, lent.text);
+    assert.equal(t.feedback.isOpen(), true);
+    await lent.close();
+    assert.equal(t.w.dialogs().filter((d) => d.className.includes('mp-feedback')).length, 0);
+    assert.equal(inPanel(t).root, f.root, 'back in the panel');
+    assert.equal(t.feedback.isOpen(), false, 'the question is still there');
+    over.close();
+    await settle();
+    assert.equal(t.feedback.isOpen(), true);
+  });
+
+  test('a lent form that a second dialog covers is lent on to the top', async () => {
+    const t = tabbed();
+    t.tab.show();
+    const f = inPanel(t);
+    f.type(f.text, 'my words');
+    question(t);
+    t.feedback.open();
+    question(t);
+    assert.equal(t.feedback.isOpen(), false);
+    t.feedback.open();
+    await settle();
+    assert.equal(t.w.dialogs().filter((d) => d.className.includes('mp-feedback')).length, 1);
+    const lent = form(t);
+    assert.equal(lent.text, f.text);
+    await lent.close();
+    assert.equal(inPanel(t).root, f.root);
+  });
+
+  test('a lent form that is sent: its dialog closes, and the form in the tab is empty; Settings closing takes the lent dialog with it', async (t) => {
+    const clock = clocked(t);
+    const w = tabbed();
+    w.tab.show();
+    const f = inPanel(w);
+    f.type(f.text, 'broke');
+    question(w);
+    w.feedback.open();
+    await clock.pass(5000);
+    form(w).press('Send');
+    await settle();
+    assert.equal(w.calls.send.length, 1);
+    assert.equal(w.w.dialogs().filter((d) => d.className.includes('mp-feedback')).length, 0);
+    assert.equal(inPanel(w).text.value, '');
+
+    inPanel(w).type(f.text, 'second');
+    w.feedback.open();
+    w.tab.dispose();
+    await settle();
+    assert.equal(w.w.dialogs().filter((d) => d.className.includes('mp-feedback')).length, 0);
+    assert.equal(w.panel.byClass('fb-form').length, 0, 'not put back into a closed Settings');
+    assert.equal(w.feedback.isOpen(), false);
+  });
+
   test('tab checks its arguments', () => {
     const t = world();
     const panel = t.w.doc.createElement('div');

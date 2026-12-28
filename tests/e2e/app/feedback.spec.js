@@ -28,6 +28,7 @@
 //   FB15  no Feedback tab, or after About; About keeping its button; a Close button in the tab; the draft lost at a change of tab or at Done
 //   FB8b  Settings opened over a task dialog
 //   FB16  Settings under another dialog switched to its tab instead of the form's dialog
+//   FB16b the covered Feedback tab taken for a shown form (nothing to see at Report this); a second form beside it; the form not put back
 //   FB17  Report this offered on the Feedback tab, or not on another tab; not switching the open Settings
 
 import { test, expect } from '@playwright/test';
@@ -734,6 +735,38 @@ test('FB16. Settings under another dialog: the form opens in a dialog of its own
   await expect(over).toBeVisible();
   await press(over, 'Fine');
   await expect(settings.getByRole('tab', { name: 'Data', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('FB16b. a dialog over the Feedback tab itself: Report this lends that same form to a dialog on top, and it goes back', async ({ page }) => {
+  await openReady(page);
+  await holdClock(page);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const settings = settingsOf(page);
+  const form = formOf(page);
+  const tab = (name) => settings.getByRole('tab', { name, exact: true });
+  await tab('General').click();
+  await raiseToast(page, 'It did not work.'); // with Report this: no form is shown
+  await tab('Feedback').click();
+  await textBox(form).fill('my words');
+  await detailsBox(form).check();
+  await page.evaluate(async () => {
+    const { openDialog } = await import('/src/ui/dialogs.js');
+    openDialog(document, { title: 'Over Settings', content: 'A question.', actions: [{ label: 'Fine', value: 'fine' }] });
+  });
+  const over = page.getByRole('dialog', { name: 'Over Settings', exact: true });
+  await over.getByRole('button', { name: 'Report this', exact: true }).click();
+  const dialog = dialogOf(page);
+  await expect(textBox(dialog)).toHaveValue(`${prefill('It did not work.')}\n\nmy words`);
+  await expect(textBox(dialog)).toBeFocused();
+  await expect(detailsBox(dialog)).toBeChecked();
+  await expect(page.locator('.fb-form'), 'one form').toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(over).toBeVisible();
+  await press(over, 'Fine');
+  await expect(tab('Feedback')).toHaveAttribute('aria-selected', 'true');
+  await expect(textBox(form)).toHaveValue(`${prefill('It did not work.')}\n\nmy words`);
+  await expect(detailsBox(form)).toBeChecked();
 });
 
 test('FB17. an open Settings: Report this on another tab switches to the form; none while the tab is shown', async ({ page }) => {

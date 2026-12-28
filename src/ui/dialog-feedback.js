@@ -6,12 +6,14 @@
 //   const feedback = createFeedback(document, { version, build, errors, toast, save, copy, send });
 //   feedback.tab(panel, { setBusy })   the form's place in Settings' Feedback tab: { show(), hide(), dispose() }
 //   feedback.open({ shown, back })     puts the message in front of the text of the form that is showing; with none showing, the form opens in a dialog of its own
-//   feedback.isOpen()                  is a form showing, in the tab or in the dialog
+//   feedback.isOpen()                  is a form showing and in reach, in the tab or in the dialog
 //
 // There is one form at a time, one draft and one send. Its normal place is the tab (v2.0.0): Settings calls `show()` when the tab is selected, `hide()` when it
 // is left and `dispose()` when it closes. Hiding is "closing the form". `setBusy(on)` is Settings': while a report is under way its Done, ✕, Esc and tab switch
 // wait. The dialog is for a page that has no Settings (its store never became ready, or it is dead) and for one with another dialog on top, a task dialog or a
 // question (main.js decides). It alone has Close; both end with Download, Copy report and Send.
+// A dialog that comes to lie over the tab while the form is in it leaves the form out of reach: `isOpen()` is then false, and `open` lends that same form, with its
+// fields, its tick and a send under way, to a dialog on top (Close, and the tab's own buttons). Closing it, or a sent report, puts the form back in the tab.
 //
 // `errors` is the page's log ({ list() }, src/net/feedback.js); `toast`, `save`, `copy` and `send` are test seams (showToast, download.js' saveReport, the
 // browser's writeText and feedback-send.js' sendReport). `shown` is an app message to start a Problem report with, already made safe by the caller
@@ -123,7 +125,7 @@ export function createFeedback(doc, options = {}) {
 
   /** What was typed in a form that was closed: { kind, text, steps, email }, or null. In memory only. */
   let draft = null;
-  /** The form that is showing, in the tab or in the dialog: { element, add(shown, back) }, or null. */
+  /** The form that is showing, in the tab or in the dialog: { element, add(shown, back), lend(back) (the tab's only) }, or null. */
   let form = null;
   /** When the last report was sent, by the clock that can't be set back (`performance.now()`), or null. A failed send doesn't count. */
   let sentAt = null;
@@ -533,6 +535,8 @@ export function createFeedback(doc, options = {}) {
     if (host === null || typeof host !== 'object' || typeof host.setBusy !== 'function') throw new TypeError('tab: setBusy must be a function');
     /** The form in the panel, as `form` holds it, with its `made`; or null while the tab is not shown. */
     let here = null;
+    /** The dialog the form is lent to while another one covers the tab, or null. */
+    let lent = null;
     /** Whether `open` asked for the form while this Settings was open, and where a message's focus was: what closing Settings gives it back to. */
     let asked = false;
     let back = null;
@@ -549,7 +553,10 @@ export function createFeedback(doc, options = {}) {
             else b.removeAttribute('aria-disabled');
           }
         },
-        sent: () => made.renew(),
+        sent: () => {
+          made.renew();
+          lent?.close(); // as the form's own dialog; what lay under it is there again
+        },
       });
       for (const [className, label, run] of [['', W.download, made.download], ['', W.copy, made.copy], ['primary-btn', W.send, made.send]]) {
         const b = button(className, label);
@@ -560,6 +567,23 @@ export function createFeedback(doc, options = {}) {
       const me = {
         element: made.element,
         made,
+        lend(from) {
+          lent?.close(); // covered again: it moves on to the top
+          const dialog = openDialog(doc, {
+            title: W.title,
+            className: 'mp-feedback',
+            content: made.element,
+            actions: [{ label: W.close, value: 'close' }],
+            initialFocus: 'title',
+          });
+          lent = dialog;
+          dialog.result.then(() => {
+            if (lent !== dialog) return;
+            lent = null;
+            panel.append(made.element);
+            giveFocusBack(from);
+          });
+        },
         add(shown, from) {
           asked = true;
           back = from ?? back;
@@ -577,6 +601,8 @@ export function createFeedback(doc, options = {}) {
       if (form === was) form = null;
       was.made.keep();
       was.element.remove();
+      lent?.close();
+      lent = null; // not put back: the panel is left
     }
 
     return Object.freeze({
@@ -590,15 +616,23 @@ export function createFeedback(doc, options = {}) {
     });
   }
 
+  const showing = () => form !== null && form.element.isConnected;
+  /** Does another dialog lie over the showing form? Asked of the tab's only: the form's own dialog stays where it was opened. */
+  const covered = () => {
+    const top = topDialog();
+    return form.lend !== undefined && top !== null && !top.contains(form.element);
+  };
+
   return Object.freeze({
     tab,
     open(request = {}) {
       if (request === null || typeof request !== 'object') throw new TypeError('open: the request must be an object');
       const { shown, back = null } = request;
       if (shown !== undefined && typeof shown !== 'string') throw new TypeError('open: shown must be a string');
-      if (form === null || !form.element.isConnected) form = openInDialog(back);
+      if (!showing()) form = openInDialog(back);
+      else if (covered()) form.lend(back);
       form.add(shown, back);
     },
-    isOpen: () => form !== null && form.element.isConnected,
+    isOpen: () => showing() && !covered(),
   });
 }
