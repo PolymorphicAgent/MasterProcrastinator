@@ -19,6 +19,7 @@
 //   MS6   the first twin accepted (`moveRepeated` for the second one only)
 //   MS7   `canMove` taken from the section instead of the model (a held card keeps its buttons)
 //   MS10  `top` as `before: [first active id]` (bulk299 lands at index 1, after the completed bulk000)
+//   MS12  `preventScroll` after a pick only (the wheel step is undone); `preventScroll` on every close (Escape leaves ⋯ behind the header)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -605,4 +606,47 @@ test('MS11. ⋯ › Swap with… with ⋯ just under the header, or partly behin
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
   }
+});
+
+// v2.0.0 (R2-13-1): a scroll closes the menu and gives ⋯ the focus, which must not scroll the page back to it: with the header's room (R1-8-1) one wheel step
+// that left ⋯ under the header threw the page up. After Escape the focus still brings ⋯ clear of the header.
+test('MS12. a wheel step with the ⋯ menu open closes it and moves the page by the step and no more; Escape brings ⋯ clear of the header', async ({ page }) => {
+  await seedList(page, Array.from({ length: 30 }, (_, i) => item(`t_${i}`, `Task ${i}`)));
+  await openList(page);
+  const more = moreOf(page, 'Task 12');
+  const { height } = page.viewportSize();
+  const menu = page.getByRole('menu', { name: 'More actions for Task 12', exact: true });
+  const scrollY = () => page.evaluate(() => window.scrollY);
+  const headerBottom = () => page.evaluate(() => document.querySelector('.app-header').getBoundingClientRect().bottom);
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  /** Scroll until ⋯'s top lies `below` px under the header's bottom edge (negative: partly behind it), then open its menu. */
+  const openAt = async (below) => {
+    await more.evaluate((el, by) => window.scrollBy(0, el.getBoundingClientRect().top - (document.querySelector('.app-header').getBoundingClientRect().bottom + by)), below);
+    await frames(); // the event of this scroll has come before the menu opens, or it would close it
+    const box = await more.boundingBox();
+    // the mouse at a point, never the locator's click: that one scrolls the button clear first
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 3);
+    await expect(menu).toBeVisible();
+  };
+
+  // one step leaves ⋯ behind the header; the other takes it out of the view
+  for (const step of [60, height]) {
+    await openAt(40);
+    const at = await scrollY();
+    await page.mouse.move(3, height / 2); // left of the menu: the wheel is the page's
+    await page.mouse.wheel(0, step);
+    await expect(menu).toHaveCount(0);
+    await expect.poll(scrollY, { message: `wheel ${step}: the page moves by the step` }).toBe(at + step);
+    await frames();
+    expect(await scrollY(), `wheel ${step}: and stays`).toBe(at + step);
+    await expect(more).toBeFocused();
+    await more.evaluate((el) => el.blur());
+  }
+
+  await openAt(-10);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  const box = await more.boundingBox();
+  expect(box.y, 'after Escape ⋯ is clear of the header').toBeGreaterThanOrEqual(await headerBottom());
 });

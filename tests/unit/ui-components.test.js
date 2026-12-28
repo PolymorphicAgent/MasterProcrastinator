@@ -593,6 +593,32 @@ describe('openMenu: the label option and the hint (v1.4.2)', () => {
   });
 });
 
+// v2.0.0 (R2-13-1; shown red with `preventScroll` after a pick only): the focus goes back to the anchor on five of the reasons, with a scroll on two.
+describe('openMenu: the focus goes back to the anchor', () => {
+  test('it scrolls to the anchor after Escape and Tab only; a pick, a resize and a scroll close leave the page where it is', () => {
+    const cases = [
+      ['select', false, ({ element }) => buttonsOf(element)[0].fire('click')],
+      ['escape', true, ({ element }) => element.fire('keydown', { key: 'Escape' })],
+      ['tab', true, ({ element }) => element.fire('keydown', { key: 'Tab' })],
+      ['resize', false, (m, on) => on.resize()],
+      ['scroll', false, (m, on, doc) => on.scroll({ target: doc.body })], // the body holds the anchor
+    ];
+    for (const [reason, scrolls, act] of cases) {
+      const { doc, win, anchor } = menuWorld();
+      const on = {};
+      win.addEventListener = (type, fn) => { on[type] = fn; };
+      doc.addEventListener = (type, fn) => { on[type] = fn; };
+      const focused = [];
+      anchor.focus = (options) => { focused.push(options); doc.activeElement = anchor; };
+      const closes = [];
+      const m = openMenu(doc, anchor, [{ label: 'x', onSelect() {} }], { onClose: (r) => closes.push(r) });
+      act(m, on, doc);
+      assert.deepEqual(closes, [reason]);
+      assert.deepEqual(focused, [{ preventScroll: !scrolls }], reason);
+    }
+  });
+});
+
 describe('openMenu: swatch items', () => {
   test('a heading, three swatches, a separator and Delete: one group holding one .sws row of menuitemradio buttons', () => {
     const { doc, anchor } = menuWorld();
