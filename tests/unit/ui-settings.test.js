@@ -1897,7 +1897,7 @@ describe('the exported texts are the brief\'s', () => {
     assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['about', 'About']]);
     assert.equal(WELCOME_TEXT.title, 'Welcome to the new look');
     assert.equal(WELCOME_TEXT.first, 'Master Procrastinator has a new look. Your tasks, themes and settings are all here: this version uses the same data on this device.');
-    assert.equal(WELCOME_TEXT.second, 'It is still being built, so a few things you know from the classic version arrive over the next updates.');
+    assert.equal(WELCOME_TEXT.second, 'The guide is in Settings ⚙️ › About.'); // Changes on purpose in v2.0.0: it said the app is still being built
     assert.equal(`${WELCOME_TEXT.thirdBefore}${WELCOME_TEXT.thirdLink}${WELCOME_TEXT.thirdAfter}`, 'The classic version stays at /v1/, and you can switch back any time.');
   });
 
