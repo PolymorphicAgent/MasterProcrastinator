@@ -5,7 +5,7 @@
 //   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, insert, reminders, save, dialogs, cache });
 //   taskDialogState()   frozen { open: 'new' | 'edit' | 'view' | null, saving }
 //
-// **The Created line** (v2.0.0, O16): Edit and View end the fields with `Created Nov 28` (task-model.js' `createdLine`, the clock read once at the open),
+// **The Created line** (v2.0.0, O16): Edit and View say `Created Nov 28` first in the dialog's foot, beside the buttons (task-model.js' `createdLine`, the clock read once at the open),
 // whatever Show date created says; New has none, and an item without a usable `createdAt` has none. Read-only: nothing is written.
 //
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
@@ -328,9 +328,8 @@ export function openTaskDialog(doc, options = {}) {
   grid.append(titleLabel, errorP, seg, locationLabel, dateLabel, dateErrorP, timeField, timeErrorP, remField, colorField, iconField);
   if (editable) grid.append(tilesHint);
   grid.append(descLabel, filesField);
-  // v2.0.0 (O16): when the item was made, the last line of the fields (Edit and View)
+  // v2.0.0 (O16): when the item was made (Edit and View): in the dialog's foot, which never scrolls, so the date shows without a scroll (R1-1a-1)
   const created = view === null ? '' : createdLine(view.createdAt, localDate(Date.now()));
-  if (created !== '') grid.append(el(doc, 'p', 'task-created span2', created));
 
   const content = [];
   let reasonP = null;
@@ -1015,6 +1014,10 @@ export function openTaskDialog(doc, options = {}) {
     element: inner.element, body: inner.body, result: inner.result, setBusy: inner.setBusy, close: (value) => { forget(); return inner.close(value); },
   });
   current = { mode, handle, saving: false };
+  if (created !== '') {
+    const bar = handle.element.querySelector('.dlg-actions');
+    bar.insertBefore(el(doc, 'p', 'task-created', created), bar.children[0]);
+  }
   if (editable) buildTiles();
   applyKind();
   if (reasonP !== null) handle.element.setAttribute('aria-describedby', reasonP.id);

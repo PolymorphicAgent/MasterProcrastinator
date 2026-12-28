@@ -843,7 +843,7 @@ test('D12. a 300-character title and file name wrap, as a task and as an event: 
 });
 
 // v2.0.0 (O16): "the date will show when you hit 'edit'"
-test('D14. Edit and the read-only view end the fields with when the item was made, whatever Show date created says; none in New or without createdAt; a Save writes no new field', async ({ page }) => {
+test('D14. Edit and the read-only view show when the item was made without a scroll, whatever Show date created says; none in New or without createdAt; a Save writes no new field', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 19, 10, 0, 0));
   const made = new Date(2026, 10, 28, 12).getTime();
   const lastYear = new Date(2025, 10, 28, 12).getTime();
@@ -855,14 +855,21 @@ test('D14. Edit and the read-only view end the fields with when the item was mad
   await open(page, list, { local: { 'mp.settings': JSON.stringify({ showCreated: false }) } });
   await expect(cardOfApp(page, 'Task made').locator('.created'), 'the card shows none').toHaveCount(0);
   const line = (dialog) => dialog.locator('p.task-created');
-  const lastField = (dialog) => dialog.locator('.fgrid > :last-child');
+  // Changes on purpose in v2.0.0 (R1-1a-1): the line is in the foot, in view without a scroll at a desktop's and a phone's size (the fields scroll)
+  const shown = async (dialog) => {
+    const own = page.viewportSize();
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      await expect(line(dialog), `${size.width}x${size.height}`).toBeInViewport({ ratio: 1 });
+    }
+    await page.setViewportSize(own); // at a phone's size a toast lies over the dialog's Save for its few seconds
+  };
 
   for (const [title, kind, text] of [['Task made', TASK_WORDS.editTitle, 'Created Nov 28'], ['Event made', TASK_WORDS.editEventTitle, 'Created Nov 28, 2025']]) {
     const dialog = await openEdit(page, title);
     await expect(dialog).toHaveAccessibleName(kind);
     await expect(line(dialog)).toHaveText(text);
-    await expect(line(dialog)).toBeVisible();
-    await expect(lastField(dialog), 'the last line of the fields').toHaveText(text);
+    await shown(dialog);
     const before = (await storedList(page)).find((t) => t.title === title);
     await fieldsOf(dialog).title.fill(`${title}, renamed`);
     await fieldsOf(dialog).save.click();
@@ -893,7 +900,7 @@ test('D14. Edit and the read-only view end the fields with when the item was mad
   dialog = await openEdit(page, 'Read only');
   await expect(dialog).toHaveAccessibleName(TASK_WORDS.viewTitle);
   await expect(line(dialog)).toHaveText('Created Nov 28');
-  await expect(lastField(dialog)).toHaveText('Created Nov 28');
+  await shown(dialog);
 });
 
 // v2.0.0 (R1-7-1, R1-7-2): a half-typed or impossible date or time reads as '' from the control, so it must be refused, never saved as "cleared"

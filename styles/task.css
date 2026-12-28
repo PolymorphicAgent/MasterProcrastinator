@@ -15,6 +15,11 @@
   .fgrid {
     grid-template-columns: 1fr;
   }
+
+  /* The Created line takes a line of its own in the dialog's foot, so the note and the two buttons keep theirs. */
+  .task-created {
+    flex-basis: 100%;
+  }
 }
 
 /* A long name, title or value never widens the dialog. */
@@ -272,11 +277,11 @@ input[type="color"]:disabled {
   border-color: var(--danger);
 }
 
-/* v2.0.0: when the item was made (Edit and View), one quiet line at the end of the fields. */
+/* v2.0.0: when the item was made (Edit and View), one quiet line first in the dialog's foot, left of the buttons; the foot never scrolls. */
 .task-created {
   color: var(--muted);
   font-size: 12px;
-  margin: 0;
+  margin: 0 auto 0 0;
 }
 
 /* A color input always shows a color; an item with none follows the theme, and this says so until the user picks one. */

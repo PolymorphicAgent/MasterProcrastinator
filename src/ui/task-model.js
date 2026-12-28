@@ -120,7 +120,7 @@ export const TASK_WORDS = Object.freeze({
   leadFar: 'Reminders can be at most 365 days before.',
   leadTooMany: 'An item can have up to 10 reminders.',
   timeNeedsDate: 'Add a due date, or clear the time.',
-  // v2.0.0 (O16): when the item was made, the last line of Edit and View; `date` is `createdLine`'s
+  // v2.0.0 (O16): when the item was made, in the foot of Edit and View; `date` is `createdLine`'s
   createdOn: (date) => `Created ${date}`,
   // the question after a save whose item another tab deleted. Changes on purpose in v1.4.0 (point 13): it can be an event, so it says "item".
   questionTitle: 'This item was deleted',

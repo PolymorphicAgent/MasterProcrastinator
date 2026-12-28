@@ -1054,7 +1054,7 @@ describe('the task judge, on planted sheets (it can fail)', () => {
   });
 
   test('the one-column rule at 560 px, the gap and the 24 px targets are pinned', () => {
-    assert.ok(taskCssProblems(swap('@media (max-width: 560px) {\n  .fgrid {\n    grid-template-columns: 1fr;\n  }\n}\n', '')).includes('the 560 px block is missing or repeated'));
+    assert.ok(taskCssProblems(swap(/@media \(max-width: 560px\) \{\n {2}\.fgrid \{[\s\S]*?\n\}\n/.exec(readSheet('task.css'))[0], '')).includes('the 560 px block is missing or repeated'));
     assert.ok(taskCssProblems(swap('  gap: 14px;\n}\n\n.span2', '  gap: 10px;\n}\n\n.span2')).includes('.fgrid lacks gap: 14px'));
     assert.ok(taskCssProblems(swap('  min-width: 28px;\n  min-height: 28px;', '  min-width: 20px;\n  min-height: 20px;')).includes('.task-files .icon-btn is under 24 px'));
   });
