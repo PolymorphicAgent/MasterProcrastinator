@@ -437,3 +437,51 @@ test('B7b. the Manage backups button of a notice that is drawn (files not in sto
   await expect(notice).toBeVisible();
   await manageBackupsLands(page, notice);
 });
+
+// v2.0.0 (R1-8-2, R1-12-2): the list is rebuilt after an operation, so the focused button goes; the focus stays in the list and never falls to <body>
+test('B8. a Restore by keyboard leaves the focus on the same backup\'s Restore, also when there is nothing to restore; a row that is gone hands it to Backups', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  const base = await seedApp(page, FIXTURE, { local: migrated() });
+  const daily = { kind: 'daily', createdAt: at(20, 8, 0), app: '1.3.6', tasks: olderList(base.list) };
+  const prerelease = { kind: 'prerelease', createdAt: at(10, 9, 30), app: '1.3.5', tasks: base.list };
+  await seedBackup(page, [daily, prerelease]);
+  await page.clock.setFixedTime(NOW);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  const dialog = await openData(page, 'backups');
+  const restoreOf = () => rowOf(dialog, 'Daily').getByRole('button', { name: aria('Restore', 'Daily', daily.createdAt), exact: true });
+  const byKeyboard = async (button) => {
+    await button.focus();
+    await page.keyboard.press('Enter');
+    const restore = dialogOf(page, 'mp-restore');
+    await action(restore, 'Restore').focus();
+    await page.keyboard.press('Enter');
+    await expect(restore).toHaveCount(0);
+  };
+
+  await byKeyboard(restoreOf());
+  await expect(rowOf(dialog, 'Before a restore'), 'the list was rebuilt').toHaveCount(1);
+  await expect(restoreOf()).toBeFocused();
+
+  // the same copy again: nothing to restore, the list is read again all the same
+  await page.clock.setFixedTime(new Date(NOW.getTime() + 60_000));
+  await byKeyboard(restoreOf());
+  await expect(restoreOf()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(rowOf(dialog, 'Daily').getByRole('button', { name: aria('Export', 'Daily', daily.createdAt), exact: true }), 'Tab goes on from there').toBeFocused();
+
+  // the record goes under the list's feet: Export says so, the list is read again without the row, and the focus is on its heading
+  await page.evaluate((id) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('masterProcrastinator');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('files', 'readwrite');
+      tx.objectStore('files').delete(id);
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+    };
+  }), `b_prerelease_${prerelease.createdAt}`);
+  await rowOf(dialog, 'Before 1.3.5').getByRole('button', { name: aria('Export', 'Before 1.3.5', prerelease.createdAt), exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(rowOf(dialog, 'Before 1.3.5')).toHaveCount(0);
+  await expect(page.locator('#data-backups')).toBeFocused();
+});
