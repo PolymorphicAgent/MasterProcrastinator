@@ -3282,7 +3282,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0`
 
-- **Status (2026-12-28 09:04 UTC):** review done (3 rounds; no blocker or major open). Candidate 5a3e2b4 (build 9bea34cec53bd837); its Windows `npm test` run is going, then the CP-4 message.
+- **Status (2026-12-28 09:52 UTC):** review done (3 rounds; no blocker or major open). The first Windows run found one Windows-only test fault (FB1 and the CRLF clipboard; fixed in the test); new candidate 889b135 (build 9bea34cec53bd837), its Windows `npm test` run is going, then the CP-4 message.
 - Work happens on the branch `v2.0.0-rc`, stamped with `npm run stamp -- 2.0.0 --release` when it is cut (§2.7).
   - The confirmed findings of each review round are fixed on a few grouped branches, one per dimension (or per related
     set of findings): `v2.0.0-fix-r<N>-<dimension>`, each with its progress file `docs/progress/v2.0.0-fix-r<N>-<dimension>.md`.
