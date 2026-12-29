@@ -3282,7 +3282,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0`
 
-- **Status (2026-12-28 23:51 UTC):** 🚩 CP-4 open: the owner's change (Send feedback as a Settings tab, the form inside) is merged into `v2.0.0-rc` at fd35fec (build 8502b1e1f018a5d3; WSL `npm test`, `test:sw-prod` and the matrix green); its Windows run is under way, then the new candidate goes to the owner.
+- **Status (2026-12-29 01:21 UTC):** 🚩 CP-4 open: new candidate `v2.0.0-rc` at fd35fec (build 8502b1e1f018a5d3), with the owner's change (Send feedback as a Settings tab), tested in WSL and on Windows; waiting for the owner's redeploy and sign-off (roadmap §8, CP-4).
 - Work happens on the branch `v2.0.0-rc`, stamped with `npm run stamp -- 2.0.0 --release` when it is cut (§2.7).
   - The confirmed findings of each review round are fixed on a few grouped branches, one per dimension (or per related
     set of findings): `v2.0.0-fix-r<N>-<dimension>`, each with its progress file `docs/progress/v2.0.0-fix-r<N>-<dimension>.md`.
