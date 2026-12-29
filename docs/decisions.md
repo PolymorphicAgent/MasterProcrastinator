@@ -10,6 +10,10 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
   merged to `main` (1dfe18a). Implementation started with v1.1.0. The owner's answers to the hand-off are below.
 - **2026-12-27: every version from v1.1.0 to v1.9.1 is merged into `main`.** v2.0.0, the final review and test, is built on the release
   candidate `v2.0.0-rc`, which goes to the owner as CP-4; after the sign-off it merges to `main` and gets the tag `v2.0`.
+- **2026-12-28: v2.0 is released.** The owner signed off CP-4 ("the feel is good"), with one change asked for and made
+  (Send feedback as a Settings tab of its own, `v2.0.0-fix-cp4-feedback-tab`); every provisional point of CP-4 stays as
+  built, and the nine minors stay deferred. `v2.0.0-rc` is merged into `main` (2d61e05) with the annotated tag `v2.0`;
+  the live site runs fd35fec (stamp 2.0.0, build 8502b1e1f018a5d3). The roadmap is done.
 
 ## Approved design (round 2)
 
