@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-29 (v2.0.0's last Finalize, after CP-4), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-29 (v2.0 released: the merge of `v2.0.0-rc` and the tag `v2.0`), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM.
 
 ## Now
@@ -141,21 +141,20 @@ this file at the next Finalize.
 - **Folio's half is merged (2026-12-27):** the owner ran Folio's suites on the Windows machine on `feat/mp-feedback` at
   cb485ef (unit 1355, server 106, deploy 117, browser 2455 in mode 3, all passed) and asked for the merge; the parent
   merged it into Folio's `main` (`--no-ff`, no Folio release or page build, as the branch changes nothing of `src/`).
-  Folio's `main` waits for the owner's push.
-- **v2.0.0 (Final review, test, release, ★, CP-4) is done, and with it the roadmap. CP-4 is signed off (2026-12-28,
-  `docs/progress/checkpoints.md`).** The candidate is `v2.0.0-rc` at fd35fec (stamp 2.0.0, build 8502b1e1f018a5d3); what
-  follows it on the branch changes only `docs/`. It holds three review rounds and one CP-4 fix,
+  Folio's `main` is pushed (423a3cf on GitHub, 2026-12-28).
+- **v2.0 is released, and with it the roadmap is done. CP-4 is signed off (2026-12-28,
+  `docs/progress/checkpoints.md`); `v2.0.0-rc` is merged into `main` (2d61e05) with the annotated tag `v2.0` on that
+  merge.** The live site runs fd35fec (stamp 2.0.0, build 8502b1e1f018a5d3); what follows it changes only `docs/`. It holds three review rounds and one CP-4 fix,
   `v2.0.0-fix-cp4-feedback-tab`: Send feedback is a Settings tab of its own (before About), with the form inside. No
   storage key, data shape or migration. Details: `docs/progress/v2.0.0.md` and `v2.0.0.findings.md`.
-- **Next: the release's closing steps** (`v2.0.0.md`, "Closing steps" 5 to 7): the sign-off in `checkpoints.md`, the
-  `--no-ff` merge of `v2.0.0-rc` into `main`, then the annotated tag `v2.0` on that merge (it follows the merge); the
-  owner pushes `main` and `v2.0`. After that, on a `docs/` branch: `decisions.md`'s Status ("released") and this page.
+- **Next:** the owner pushes `main` and the tag `v2.0`. Nothing else is planned. Deferred to a later version, if the owner
+  wants one: the nine minors of `docs/progress/v2.0.0.findings.md` (CP-4 kept them deferred; the three suggestions not taken).
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
-`v2.0.0-rc`, until its merge into `main` (above). Its fix branches are merged into it. In the Folio repository,
+None: `v2.0.0-rc` and its fix branches are merged (the branches kept, their worktrees removed). In the Folio repository,
 `feat/mp-feedback` is merged (above).
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
@@ -210,11 +209,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.8.3 release 1.8 (CP-3b) | the merge after its Finalize commit | `deploy/{docker-compose.mp.yml,.env.example,README.md,Dockerfile}`, `tools/check-container.mjs` (`reminders`), `v1/css/readmeModal.css` (B40), `version-readmes/{1.7,1.8}.md`, `ABOUT.md`, `.gitignore`; `tests/server/deploy-reminders.test.js`, `deploy-parse.js`' `parseDotenv` and `interpolate`; stamp `1.8.3`; no `server/`, `src/`, `styles/` or vendor file |
 | v1.9.0 feedback dialog | d545bc5 | `src/net/feedback.js`, `src/ui/dialog-feedback.js` (new); `toasts.js`, `download.js`, the shell, About, `main.js`, `whatsnew.js`; `version-readmes/1.9.md`, `ABOUT.md`; stamp `1.9.0`; nothing sent or stored; no server, deploy, classic or vendor file |
 | v1.9.1 Unify with Folio's feedback service (★) | the merge after its Finalize commit | `server/lib/{feedback-proxy,report,body}.mjs`, `src/net/feedback-send.js` (new); `mp-server.mjs`, `create-server.mjs`, `routes/reminders.mjs` (the body helpers moved), `dialog-feedback.js`, `overlays.css`, `check-host.mjs`, `deploy/` (the network `mp-feedback`, two settings); `ABOUT.md`, `README.md`, `version-readmes/1.9.md`; `feedback-send.spec`, the matrix at 46 scenes (1380 PNGs); stamp `1.9.1`; Folio's branch `feat/mp-feedback`; no stored data, `v1/`, `sw.js` outside the stamp or vendor file |
-| v2.0.0 release (★, CP-4) | to come: the merge of `v2.0.0-rc`, then the tag `v2.0` | the whole-app review's fixes, the soak, `perf.spec.js`, the matrix's 52 scenes, the traceability file, README and ABOUT, the Feedback tab (CP-4's fix) |
+| v2.0.0 release (★, CP-4) | 2d61e05, tag `v2.0` | the whole-app review's fixes, the soak, `perf.spec.js`, the matrix's 52 scenes, the traceability file, README and ABOUT, the Feedback tab (CP-4's fix) |
 
 ## Merge order (roadmap §7)
 
-1. Nothing left in §7: only `v2.0.0-rc`'s merge into `main`.
+1. Nothing left in §7: every version is merged.
 
 ## Time gates
 
