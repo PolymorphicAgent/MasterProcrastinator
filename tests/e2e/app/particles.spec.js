@@ -30,6 +30,7 @@
 //   Q13  no `try` around `makeRenderer` (a page error, and the boot is `failed`)
 //   Q14  `.sl` without its inline padding (the panel scrolls sideways at the 1,000,000 bubble); the forced-colors block dropped
 //   Q15  control.js giving the field the current theme's particles, not the shown one's (the editor's color never reaches it)
+//   Q16  the loop stopped at 10,000 points (`startLoop` returning early for that count): no frame follows
 
 import { guard } from '../../helpers/guard.js';
 import { test, expect } from '@playwright/test';
@@ -643,6 +644,30 @@ test('Q10b. an unreadable mp.settings: the seed is shown, a change shows the toa
   expect(await particlesState(page)).toMatchObject({ count: 5000, source: 'page' });
   expect(await storedSettings(page)).toBe('{');
   expect((await writesOf(page)).settings).toEqual([]);
+});
+
+// ----- Q16 -----
+
+test('Q16. Amount at 10,000: 10,000 points, running, the frames go on and the console stays empty', async ({ page }) => {
+  await openReal(page);
+  await pick(page, 'points').toBe(5000);
+  const dialog = await openAppearance(page);
+  const c = particleControls(dialog);
+  // Everything said in the console from the change on, warnings and logs too (guard() fails on errors only). The load's own notes of the browser (the
+  // Permissions-Policy feature it doesn't know, Playwright's blocked worker) are before this. Left out: the software GL driver's note about a slow read-back
+  // ("GPU stall due to ReadPixels"), which SwiftShader writes by itself in headless Chromium.
+  const said = [];
+  page.on('console', (message) => {
+    if (!/GL Driver Message \(OpenGL, Performance, /.test(message.text())) said.push(`${message.type()}: ${message.text()}`);
+  });
+  await c.amount.fill('10000');
+  await pick(page, 'points').toBe(10000);
+  await expect.poll(async () => (await storedParticles(page))?.count).toBe(10000);
+  expect(await particlesState(page)).toMatchObject({ available: true, on: true, count: 10000, max: 10000, running: true });
+  const frames = (await particlesState(page)).frames;
+  await expect.poll(async () => (await particlesState(page)).frames, 'the frames go on at 10,000 points').toBeGreaterThan(frames + 10);
+  expect(await particlesState(page)).toMatchObject({ points: 10000, running: true });
+  expect(said).toEqual([]);
 });
 
 // ----- Q12 -----

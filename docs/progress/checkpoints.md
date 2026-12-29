@@ -13,8 +13,45 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 | CP-2b | `main` at b3c67ee (site files as the switch-over's merge 870db17; stamp 1.3.9, build 97bfa05cfd375592), on the homelab with `deploy/README.md`; tag `v1.3` on the sign-off merge | 2026-12-21 | 2026-12-21 | none | Rollback: CP-2a's eb736a3, §2.9 and `deploy/README.md`, "Back to classic". Deployed 6 days before the 14-day point (2026-12-27) by the owner's choice: no one else uses the site (`docs/decisions.md`). The owner: "I checked things in my browser, and they are looking good. Everything's deployed, so I'm signing off". On the homelab: the image built, the container started. `check-host --public https://todo.polimorph.dev`: 12 checks, 0 failed, 2 warnings: `bytes` (Cloudflare Web Analytics' beacon in `/`, `/index.html` and `/v1/index.html`, accepted 2026-12-13) and `switch-over`, its first real run (`/next.html` a 308 to `/` with the query kept, `no-cache`, no CSP; a missing file under `/v1/` a 404 with the server's `/v1/` page, `no-cache` and the classic CSP, once the beacon is taken out of that page: the same accepted warning); `cache-as-delivered`: 8 paths, `cf-cache-status: DYNAMIC`. |
 | CP-3a | `main` at 5cb5ae8 (site files as the Windows fixes' merge 2c0db52; stamp 1.7.3, build b7d67495b8c76dbd), on the homelab with `deploy/README.md`; no tag | 2026-12-25 | 2026-12-25 | `fix/v1.7.3-windows-live-test`, `fix/v1.7.3-windows` (before the message) | Rollback: the tag `v1.3` (08806ed), §2.9 and `deploy/README.md`'s Rollback; then refresh once any page that didn't start. The owner: "I ran through that checklist, and I found no issues! Signing off on this checkpoint." The told points of v1.4.0 to v1.7.3 and v1.7.3's two provisional points (the press queues files for 24 h; the rows show count, size and date, no names) stand as built. Deferred: the intermittent `ui-task-dialog.test.js` file failure and `check-container`'s `EPERM` clean-up on Windows; U24-1 (Tab after a look goes to the close button). |
 | CP-3b | `main` at f72f2e4 (site files as v1.8.3's merge 5fb0883; stamp 1.8.3, build 2e02d6440bc9be5e), on the homelab with `deploy/README.md`, "Reminders (v1.8)"; no tag | 2026-12-27 | 2026-12-27 | `fix/v1.8.3-windows-stop` (before the message) | Rollback: CP-3a's 5cb5ae8, §2.9 and `deploy/README.md`'s Rollback (`reminders.json` stays on the disk). The owner: "checkpoint passed!" No choice was changed, so the eleven choices of the message keep their defaults (`docs/decisions.md`). The v1.9.1 gate answered in the same message: Folio's refactor is done, its feedback service runs locally at port 8384, and agents may branch the Folio repository (cloned beside this one). |
+| CP-4 | `v2.0.0-rc` at fd35fec (the CP-4 fix's merge; stamp 2.0.0, build 8502b1e1f018a5d3), on the homelab with `deploy/README.md`, "Redeploying" and "Feedback (v1.9.1)"; tag `v2.0` on the sign-off merge | 2026-12-28 | 2026-12-28 | `v2.0.0-fix-cp4-feedback-tab` (Send feedback as a Settings tab, the owner's request) | Feedback on and a `CANARY` report through from phone and PC; the owner: "Check off rest of CP-4 … the feel is good"; the points to confirm stay as built; the nine minors stay deferred (recommendations as offered); the Oracle host and CP-3a's Stored files counts stay open |
 
-## Before CP-4
+## Before CP-4 (signed off 2026-12-28, row above)
+
+### The CP-4 candidate (roadmap §8)
+
+- **The candidate:** `v2.0.0-rc` at 889b135 (stamp 2.0.0, build 9bea34cec53bd837). The rollback is f72f2e4 (CP-3b's deploy).
+  The review: three rounds (`docs/progress/v2.0.0.findings.md`): round 1's fourteen reviewers found one major (R1-7-1, an
+  invalid or half-typed date saved as empty), fixed with eleven minors; round 2 found a regression of a round-1 fix (R2-13-1),
+  fixed; round 3 found no blocker or major. No blocker or major is open; eight minors are deferred to this checkpoint. No
+  Folio branch. `docs/progress/v2.0.0.traceability.md`: every row of §10 met or exempt.
+- **Runs on rc2 (d3b3f4c, the same shipped files):** `npm test` in WSL (unit 7484, server 912, e2e 5102 passed and two
+  load failures that pass alone, timing 89), `check:stamp`, `test:sw-prod`, the matrix (1530 PNGs, every changed scene
+  looked at), the soak's 400 days, 500 items drawn in a median of about 85 ms. Since rc2 only tests changed: MS11 and
+  MS12 wait for their own scroll, and FB1 reads Windows' CRLF clipboard as LF.
+- **Windows (criterion 8):** Git for Windows and Node 24 for Windows, PowerShell, `MP_WORKERS=10`. On 5a3e2b4, FB1 failed
+  in every project (the CRLF clipboard; fixed in the test, so the candidate moved to 889b135). On 889b135: unit 7468
+  passed and 4 skipped, server 886 and 10 skipped; e2e 5099 passed and 5 failed (40.1 min) and, on a second run, 5096
+  and 8 failed (41.1 min). Every failure was a timeout under load and passed 3 of 3 alone on Windows (N9, shell 11,
+  queue-processor's boundary, D12, T1, C5, MI3); the set changes from run to run. Timing pass alone: 89 passed, 4
+  skipped (15.4 min). One server run stopped on `ENOBUFS` (about 34,000 sockets of the earlier runs in TIME_WAIT); it
+  passed after they drained.
+- **2026-12-28, at CP-4:** the owner deployed and turned feedback on (`check-host`: `ok, reminders on, feedback on`; the
+  first failed sends were Folio's key missing from its `.env`, the owner's setup). The owner asked for one change: Send
+  feedback leaves the bottom of Settings › About for a Settings tab of its own, Feedback (before About), with the form
+  inside it, not a button (the owner's choice of the two offered). It is a CP-4 fix, `v2.0.0-fix-cp4-feedback-tab`;
+  the candidate moves to its merge, with its own Windows run.
+- **The new CP-4 candidate:** `v2.0.0-rc` at fd35fec (the fix's merge; stamp 2.0.0, build 8502b1e1f018a5d3). The fix:
+  a fixer and two rechecks (Sonnet, Opus) over three loops; the parent fitted the six tabs in two rows at 360 px and up.
+  WSL: unit 7498, server 912, e2e 5106 passed with 10 load failures that pass 3 of 3 alone (RM7 among them: the
+  Notifications tab's first request lands after the test goes offline), the timing pass alone 89, `test:sw-prod` ok,
+  the matrix 1560 PNGs (52 scenes; the Feedback scenes looked at). Windows, `MP_WORKERS=8`: unit 7482 and 4 skipped,
+  server 886 and 10 skipped, e2e 5105 passed and 11 load failures, each 3 of 3 alone; the timing pass alone 88 passed
+  and perf's 500 items over 200 ms, also on 889b135 run in turn with it (fastest 127.7 to 222.4 ms against fd35fec's
+  143.4 to 181.4) while the PC was in use: the machine's load, not the change.
+- **2026-12-28, the sign-off:** the owner redeployed fd35fec; `CANARY` reports went through from the phone and the PC,
+  and the owner: "Check off rest of CP-4. CANARY message goes through from both phone and pc, and the feel is good."
+  Every point to confirm stays as built; the nine deferred minors stay deferred as recommended (the three suggestions
+  not taken). Still open, outside the sign-off: retiring the Oracle host, CP-3a's Stored files counts.
 
 - 2026-12-27: the owner ran Folio's four suites on the Windows machine on `feat/mp-feedback` at cb485ef: unit 1355
   passed, server 106, deploy 117, browser 2455 (Chromium, PDF.js mode 3), 0 failed in each; the owner: "passed with no

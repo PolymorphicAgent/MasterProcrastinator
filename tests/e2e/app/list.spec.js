@@ -20,7 +20,7 @@
 //   L14  the old `id#n` keys
 
 import { test, expect } from '@playwright/test';
-import { guard } from '../../helpers/guard.js';
+import { createGuard, guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { readFiles, readLocal } from '../../helpers/seed.js';
 import { STORAGE_SPY, openClassic, plainOriginPage, spyLog, writeKey } from '../classic/store-support.js';
@@ -29,7 +29,7 @@ import { openTouch } from '../../helpers/touch.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, insertButtonOf, insertOf, listState, noWebGL, openCardMenu, pastSummary, sealOf,
+  addItem, canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, insertButtonOf, insertOf, listState, noWebGL, openCardMenu, pastSummary, sealOf,
   seedApp, seedList, seedTiles, storedList, storedSettings, storeIdle, swapButtonOf, swapOf, toastText, topButtonOf, untestable, waitBooted, withSettings,
 } from './support.js';
 
@@ -202,6 +202,70 @@ test('L1c. the description: its link, code and list; a task without an id and a 
   await expect(desc.locator('a')).toHaveCount(1);
   await expect(cardOfApp(page, 'Plain').first().locator('.desc')).toHaveCount(0);
   await expect(page.locator('#app-status')).toHaveText('Loaded 3 items.');
+});
+
+// v2.0.0: roadmap section 7 asks for e2e tests of R3, B37 and B18, which had only unit tests. Mutations (scratch copy): the link's shortening off (L1e),
+// the shown text's character filter off (L1e), the blob cache handing every draw a new entry (L1f).
+test('L1e. a link over 40 code points is shown shortened with the whole address in href and title (R3), and an address with U+202E never shows it (B37)', async ({ page }) => {
+  const long = 'https://example.com/some/really/long/path/that/goes/on/and/on/file.html?query=1#top';
+  const bidi = 'https://x.com/\u202Efdp.exe'; // read as typed it looks like it ends in .exe.pdf
+  const longBidi = `https://example.com/\u202E${'a'.repeat(60)}`;
+  await seedList(page, [item('t_long', 'Long link', { description: `See ${long}` }), item('t_bidi', 'Bidi link', { description: bidi }), item('t_lb', 'Long bidi', { description: longBidi })]);
+  await openList(page);
+  const linkOf = (title) => cardOfApp(page, title).first().locator('.desc a');
+
+  const shown = 'example.com/some/really/long/path/that/\u2026';
+  expect([...shown].length, 'the pinned text is 40 code points').toBe(40);
+  await expect(linkOf('Long link')).toHaveText(shown);
+  await expect(linkOf('Long link')).toHaveAttribute('href', long);
+  await expect(linkOf('Long link')).toHaveAttribute('title', long);
+
+  await expect(linkOf('Bidi link')).toHaveText('https://x.com/\ufffdfdp.exe');
+  await expect(linkOf('Long bidi')).toHaveText(`example.com/\ufffd${'a'.repeat(26)}\u2026`);
+  for (const [title, address] of [['Bidi link', bidi], ['Long bidi', longBidi]]) {
+    const href = new URL(address).href;
+    await expect(linkOf(title)).toHaveAttribute('href', href);
+    await expect(linkOf(title)).toHaveAttribute('title', href);
+    const card = await cardOfApp(page, title).first().evaluate((li) => [li.textContent, li.innerText, li.outerHTML].join('\n'));
+    expect(card.includes('\u202E'), `${title}: no U+202E anywhere in the card`).toBe(false);
+  }
+});
+
+test("L1f. redrawing the list several times reads an icon's record once and keeps its URL (B18)", async ({ page }) => {
+  await seedList(page, [item('t_a', 'Iconed', { iconId: 'f_icon1' }), item('t_b', 'Twin icon', { iconId: 'f_icon1' }), item('t_c', 'Other')], {
+    files: [{ id: 'f_icon1', name: 'dot.png', type: 'image/png', base64: PNG }],
+  });
+  await page.addInitScript(() => {
+    window.__iconReads = 0;
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function read(key) {
+      if (this.name === 'files' && key === 'f_icon1') window.__iconReads += 1;
+      return get.call(this, key);
+    };
+  });
+  await openList(page);
+  const icons = page.locator('#list .card img.thumb[src^="blob:"]');
+  await expect(icons).toHaveCount(2);
+  const reads = () => page.evaluate(() => window.__iconReads);
+  expect(await reads(), 'two cards share the icon: one read').toBe(1);
+  const url = await icons.first().getAttribute('src');
+
+  // each step draws the list again
+  for (const title of ['New one', 'New two', 'New three']) {
+    expect(await addItem(page, title)).toBe('written');
+    await expect(cardOfApp(page, title)).toHaveCount(1);
+  }
+  await chkOf(page, 'Other').click();
+  await expect.poll(async () => (await storedItem(page, 'Other')).completed).toBe(true);
+  await titlesAre(page, 'completed', ['Other']);
+  await undoButton(page).first().click();
+  await expect.poll(async () => (await storedItem(page, 'Other')).completed).toBe(false);
+  await titlesAre(page, 'completed', []);
+  await storeIdle(page);
+
+  await expect(icons).toHaveCount(2);
+  expect(await reads(), 'no draw read it again').toBe(1);
+  await expect(icons.first()).toHaveAttribute('src', url);
 });
 
 // ---------- L2: long text ----------
@@ -1011,6 +1075,51 @@ test('L12c. no hover chrome during a drag: the card under the pointer shows no b
   await cardOfApp(page, 'Charlie').first().hover();
   await expect.poll(() => bar('Charlie'), 'after the drag the hover shows the bar again').toBe('1');
 });
+
+// Changes on purpose in v2.0.0 (R1-11-1): on a touch screen wider than 560 px the cards give the always-shown bar its own room, so it lies over no text.
+for (const [width, height] of [[768, 1024], [844, 390], [667, 375], [1024, 768]]) {
+  test(`L12d. a touch screen of ${width} x ${height}: no card's action bar lies over the text of a card`, async ({ browser }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'the context sets its own size and touch, so one Chromium project runs it (Firefox rejects isMobile)');
+    const { baseURL, locale } = testInfo.project.use;
+    const context = await browser.newContext({ baseURL, viewport: { width, height }, hasTouch: true, isMobile: true, locale, deviceScaleFactor: 1 });
+    const handle = createGuard({ origin: baseURL }).attach(context);
+    await handle.ready;
+    await noWebGL(context);
+    try {
+      const page = await context.newPage();
+      const long = 'A rather long title that reaches the right edge of its card, where the action bar is, on a tablet held upright or sideways';
+      await seedList(page, [
+        item('t_a', long, { due: '2026-12-21' }),
+        item('t_e', long.replace('title', 'event'), { kind: 'event', due: '2026-12-22', dueTime: '10:00', endTime: '11:00' }),
+        item('t_b', 'Bravo'),
+        item('t_d', long.replace('title', 'done task'), { completed: true, completedAt: NOW_MS - DAY_MS }),
+        item('t_p', long.replace('title', 'past event'), { kind: 'event', due: '2026-12-01' }),
+      ]);
+      await openList(page);
+      await completedSummary(page).tap();
+      await pastSummary(page).tap();
+      await expect(countOfCards(page).filter({ visible: true })).toHaveCount(5);
+      expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'a touch screen').toBe(true);
+      // a card's text flows anywhere in its `.content` box (the bar is absolute, out of that flow), so no bar, its own card's or a neighbour's, may reach into one
+      const covered = await page.evaluate(() => {
+        const name = (el) => el.closest('.card').querySelector('.title').textContent.slice(-24);
+        const out = [];
+        for (const content of document.querySelectorAll('#list .card .content')) {
+          const t = content.getBoundingClientRect();
+          for (const bar of document.querySelectorAll('#list .card .acts')) {
+            const r = bar.getBoundingClientRect();
+            if (t.right > r.left && t.left < r.right && t.bottom > r.top && t.top < r.bottom) out.push(`the bar of "${name(bar)}" over the text of "${name(content)}" by ${Math.round(Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top))} px`);
+          }
+        }
+        return out;
+      });
+      expect(covered, 'text under a bar').toEqual([]);
+    } finally {
+      await context.close();
+      handle.assertClean();
+    }
+  });
+}
 
 // ---------- L13: failures ----------
 

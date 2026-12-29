@@ -245,6 +245,7 @@ function fakeDialogs(doc) {
       element.append(body);
       for (const c of Array.isArray(opts.content) ? opts.content : [opts.content]) body.append(c);
       const bar = new El(d, 'div');
+      bar.className = 'dlg-actions';
       const buttons = new Map();
       for (const a of opts.actions) {
         const b = new El(d, 'button');
@@ -3191,6 +3192,45 @@ describe('v1.8.2: the reminders in the task dialog', () => {
   test('reminders is the engine or null', () => {
     for (const reminders of [{}, 'on', 5, { state: 'on' }]) {
       assert.throws(() => open({ view: null, reminders }), /^TypeError: openTaskDialog: reminders must be the reminders engine or null$/);
+    }
+  });
+});
+
+// v2.0.0 (O16): the Edit and View dialogs say when the item was made, first in the foot that never scrolls (R1-1a-1)
+describe('the Created line', () => {
+  const NOW = new Date(2026, 11, 19, 10).getTime();
+  const NOV = new Date(2026, 10, 28, 12).getTime();
+  beforeEach(() => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  });
+  const lineOf = (f) => f.element.byClass('task-created');
+  const firstOfFoot = (f) => f.element.byClass('dlg-actions')[0].children[0];
+
+  test('Edit: first in the foot, for a task and an event, from createdAt and not the clock', async () => {
+    for (const extra of [{}, { kind: 'event', due: '2026-12-21' }]) {
+      const f = open({ list: [raw('a', { createdAt: NOV, ...extra })] });
+      assert.equal(lineOf(f).length, 1);
+      assert.equal(lineOf(f)[0].tagName, 'P');
+      assert.equal(lineOf(f)[0].textContent, 'Created Nov 28');
+      assert.equal(firstOfFoot(f), lineOf(f)[0]);
+      f.handle.close('x');
+      await microtasks();
+    }
+  });
+
+  test('View (read-only): the same line, with the year when it is not this one', () => {
+    const f = open({ list: [raw('a', { createdAt: new Date(2025, 10, 28, 12).getTime() })], reason: 'read-only' });
+    assert.equal(lineOf(f)[0].textContent, 'Created Nov 28, 2025');
+    assert.equal(firstOfFoot(f), lineOf(f)[0]);
+  });
+
+  test('none in New, and none for an item without a usable createdAt', async () => {
+    for (const options of [{ view: null }, { list: [raw('a', { createdAt: null })] }, { list: [raw('a', { createdAt: 'yesterday' })] }]) {
+      const f = open(options);
+      assert.equal(lineOf(f).length, 0, JSON.stringify(options));
+      f.handle.close('x');
+      await microtasks();
     }
   });
 });

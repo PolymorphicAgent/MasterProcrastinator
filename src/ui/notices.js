@@ -6,7 +6,9 @@
 //
 // `#notices` is static markup of index.html (a `<section>` holding a `div[role="status"][aria-live="polite"]`, made here when it is missing), so a new
 // notice is announced once. One row (`.notice`) per drawn notice: `p.notice-text`, the buttons, and for the first-load notice its backups as rows with Delete.
-// A row is keyed by the notice's id and redrawn only when its words change; the area is `hidden` when it holds nothing. The words are `data-model.js`'s
+// A row is keyed by the notice's id and redrawn only when its words change. The area is never `hidden`: its live region has to be in the accessibility tree
+// before the text arrives, so the sheet (data.css) takes the box of an empty area instead (v2.0.0). A removed row that held the focus hands it to the first
+// notice's first button, else to the list (the calendar's title in that view). The words are `data-model.js`'s
 // (`noticeView`, `groupNoticeView`, ...), from store data only: never a stored value. `foreign-unsaved` is not drawn (the old-tab question is its surface).
 //
 // The buttons: Export and Export now run the page's one exporter; Export raw data saves `store.rawExport()` (its `text` through `save(doc, text, name)`, by
@@ -384,11 +386,17 @@ export function createNotices(doc, options) {
     let at = 0;
     while (at < order.length && now[at] === order[at]) at += 1;
     for (let i = at; i < order.length; i += 1) live.append(order[i]);
-    root.hidden = order.length === 0;
-    if (lostFocus && order.length > 0) {
-      const first = rows.get(wanted[0].id).buttons[0];
+    if (lostFocus) {
+      const first = order.length > 0 ? rows.get(wanted[0].id).buttons[0] : undefined;
       if (first !== undefined) first.focus();
+      else pageFocus();
     }
+  }
+
+  /** Where the focus goes when no notice button is left to take it: the list, or the calendar's title (update-prompt.js' rule). */
+  function pageFocus() {
+    const calendar = doc.getElementById('app')?.getAttribute('data-view') === 'calendar';
+    doc.getElementById(calendar ? 'cal-title' : 'list')?.focus({ preventScroll: true });
   }
 
   const off = store.on('state', draw);

@@ -172,7 +172,8 @@ export function themeView(raw) {
 /**
  * The theme an import stores: a new plain object with every own key of `raw` in order (the reserved keys never copied), the
  * invalid values left out (see the header), unknown top-level fields kept as parsed, `isPreset: false`, a `name` that is not a string, is
- * over 200 characters or is empty after `trim()` replaced by 'Imported theme' in its place. A theme without `vars` gets an empty one, as its
+ * over 200 characters or is empty after `trim()` replaced by 'Imported theme' in its place, a `description` that is not a string left out.
+ * A theme without `vars` gets an empty one, as its
  * last key: classic reads `theme.vars['--bg']` of every stored theme at each load and throws without it (v1.6.0, B39). `null` when `raw`
  * isn't an object or has no valid `id`.
  */
@@ -203,6 +204,9 @@ export function cleanImportedTheme(raw) {
       hasName = true;
       // a name with no visible character shows a blank tile in classic, which never stores one (fix loop 1, FX5-5)
       defineData(out, key, typeof value === 'string' && value.length <= NAME_MAX && value.trim() !== '' ? value : FALLBACK_NAME);
+    } else if (key === 'description') {
+      // classic makes it a tile's title, and an object that no string can be made of throws there at every load (B39, v2.0.0)
+      if (typeof value === 'string') defineData(out, key, value);
     } else if (key === 'isPreset') {
       hasPreset = true;
       defineData(out, key, false);

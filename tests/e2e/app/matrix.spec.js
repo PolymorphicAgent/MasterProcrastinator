@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`, v1.9.1 `feedback-failed`): every preset in forty-six scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, forty-six PNGs per preset per project: 1380), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`, v1.5.3 adds `rail` and `rail-week`, v1.6.0 adds `theme-editor` and `theme-effects`, v1.7.3 one data scene, `data-files`, v1.8.2 four reminder scenes, v1.9.0 `feedback` and `feedback-toast`, v1.9.1 `feedback-failed`, v2.0.0 `empty`, `update-prompt`, `read-only`, `old-tab` and `confirm`): every preset in fifty-two scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Ten tests per preset per project (300 runs, fifty-two PNGs per preset per project: 1560), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -11,9 +11,10 @@
 // every scene but the calendar's (`rail-week` among them) shows cards, whose pictures (`imagesSettled`) are in before
 // the shot.
 //
-// The first test (`... in the shell and Settings scenes`) has nine scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
-// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `theme-editor` and `theme-effects` (v1.6.0, below), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
-// profile with no seen keys), `whatsnew` (`mp.welcomed` and `mp.lastSeenVersion` at `.9` of the noted minor before the stamp's: the stamp's own notes alone; v1.5.0 derives it) and `about` (an empty profile that holds only the active key).
+// The first test (`... in the shell and Settings scenes`) has twelve scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
+// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `theme-editor` and `theme-effects` (v1.6.0, below), `settings-about` (the notes and ABOUT loaded), `settings-feedback` (v2.0.0: the Feedback tab as it opens), `welcome` (a returning
+// profile with no seen keys), `whatsnew` (`mp.welcomed` and `mp.lastSeenVersion` at `.9` of the noted minor before the stamp's: the stamp's own notes alone; v1.5.0 derives it) and `about` (an empty profile that holds only the active key); v2.0.0's `empty` and
+// `update-prompt` are below.
 //
 // **The theme editor** (v1.6.0). `theme-editor` seeds its own themes key (`MATRIX_THEME`, a custom theme with fixed values and a shadow; the preset under test stays active), focuses that theme's tile by the
 // keyboard, so its × shows at every width, and asserts the ×, the three color groups in view and both theme keys unchanged. `theme-effects` (the plain seed) is Appearance scrolled to Effects, with the sample card
@@ -34,7 +35,7 @@
 // What changes by design in v1.4.4 and is for Finalize's look review: every task and event dialog (the Color field takes a full row, with **+ Save current**; the Icon field has its own), `settings-general` (Default task color,
 // Default icon, the note under them and the new shortcuts line) and `bulk-color` (the saved colors under the swatches).
 //
-// The fourth (`... in the data scenes`, v1.3.8; `data-files` v1.7.3) has five, at `/`, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
+// The fourth (`... in the data scenes`, v1.3.8; `data-files` v1.7.3; `read-only` and `old-tab` v2.0.0, below) has seven, at `/`, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
 // of its own but the `shadow` copy, dated by the fixed clock): `data-top` (the same seed as `data-tab`, the panel as it opens: Storage with its meter, the persistent-storage
 // row and the Safari line, Export with its switch, Import), `data-tab` (Settings › Data scrolled so that the Backups heading is at the panel's top: three backups seeded with `seedBackup`, a preview copy row from
 // `seedPreviewDb` with its deletion date, the storage readout of `fakeStorage` with 12,345,678 of 1,000,000,000 bytes, not persistent, and the switch), `data-import` (the import
@@ -64,7 +65,7 @@
 // the first card, focused by the keyboard: its pill shown, the focus ring on it). What changes by design in v1.4.2 and is for Finalize's look review: every list scene (the `lines` bottom room under each card; on
 // mobile the always-shown lines), `card-menu` (three more items and a separator) and any scene with a blocked bar button (now dimmed).
 //
-// The eighth (`... in the select scenes`, v1.4.3) has three, at `/` on the move scenes' list (`moveList()`: five Active cards, the legacy-inline item among them, and a completed task), the matrix's clock: `select-mode` (☑ Select on, two
+// The eighth (`... in the select scenes`, v1.4.3; `confirm` v2.0.0, below) has four, at `/` on the move scenes' list (`moveList()`: five Active cards, the legacy-inline item among them, and a completed task), the matrix's clock: `select-mode` (☑ Select on, two
 // tasks and the event `Team standup` selected, the bar with its count and note, no handles, checkboxes or card bars), `bulk-color` (the same selection, the bar's Set color ▾ menu open over it) and `bulk-skip` (under
 // `fakes(page, { putFail: 'files' })` the inline item stays inline; it and two tasks are selected and Set color Blue is chosen: the toast `Color set for 2 items, 1 skipped: files not in storage yet` above the bar, the
 // selection kept). The toast's 6 s timer runs in real time under `setFixedTime`, so the scene hovers the toast (`mouseenter` pauses the timer) and asserts it is still shown right after the shot (any later toast scene does
@@ -95,15 +96,25 @@
 // device rows before it scrolls. What changes by design in v1.8.2 and is for Finalize's look review: every task and event dialog (Remind me's hint), `about`, `settings-about`
 // (the Privacy section and the Reminders section) and `whatsnew`.
 //
-// **Send feedback** (v1.9.0; `feedback-failed` v1.9.1) has three scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer: a problem with steps and an email, the details ticked and the preview open, two errors
+// **Send feedback** (v1.9.0; `feedback-failed` v1.9.1) has three scenes: `feedback`, in the dialog scenes before `task-view` (the form from the footer, v2.0.0: in Settings' Feedback tab: a problem with steps and an email, the details ticked and the preview open, two errors
 // dispatched as events with fixed stacks on the page's own address, so the log hears them, no page error is raised and their time is the fixed clock's; the form is
-// taller than a screen, so the window is the theme scenes' 1500 px and the preview is scrolled to its end), and `feedback-toast`, last of the list scenes (a failed
+// taller than a screen, so the window is the theme scenes' 1500 px, the panel grows as theirs does and the preview is scrolled to its end), and `feedback-toast`, last of the list scenes (a failed
 // check-off's error message with **Report this** over the list, held by a hover as `bulk-skip` is: `holdsToast`). What changes by design in v1.9.0 and is for Finalize's look review: every shot that shows the
 // footer (Send feedback stands first in its hints), `settings-about` and `about` (the Send feedback button and ABOUT's paragraph), `whatsnew`, `event-filter` (the ⋯ menu has seven items) and every shot with an
 // error message (`bulk-skip` is a plain message; an error one has Report this).
 // The third (v1.9.1) is `feedback-failed`, after `feedback`: a problem sent and not delivered (the context's route answers 201 without an id, so the console
-// stays clean): the reason's line and the four buttons, no details, in the project's own window. What changes by design in v1.9.1 and is for Finalize's look
+// stays clean): the reason's line and, v2.0.0, the three buttons at the form's end, no details, in the project's own window. What changes by design in v1.9.1 and is for Finalize's look
 // review: `feedback` (**Send**, the primary button now, and the new hints), `about`, `settings-about` and `whatsnew` (the privacy promise and the words on Send).
+// What changes by design in v2.0.0 and is for Finalize's look review: `feedback` and `feedback-failed` (the form in Settings, with no Close), `settings-about`
+// (no Send feedback button), `about` and `settings-about` (ABOUT names the tab) and every shot of Settings (a sixth tab, Feedback).
+//
+// **The last five views** (v2.0.0), so that every view and dialog of the app has a scene. In the shell and Settings scenes, after `about`: `empty` (a sealed list
+// with no item: the empty section's line) and `update-prompt` (the context answers `version.json` with another build, so the load's own check shows **A new
+// version is available** over the list; the route ends with the scene). In the data scenes, before `data-notices`, whose failing puts are an init script:
+// `read-only` (a stored `hw.tasks` that does not parse: the notice with its three buttons and the list's line, the key unchanged) and `old-tab`
+// (`dialog.mp-foreign`, the question that can't be dismissed: after the load, every backup put fails and a second page of the context rewrites a title without the
+// seal, as classic 1.0 does, so it runs at all three widths). In the select scenes, before `bulk-skip` for the same reason: `confirm` (the bulk Delete question
+// over `select-mode`'s selection; nothing is deleted). The app's other questions are text and buttons in the same dialog, and `confirm` stands for them.
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -127,14 +138,17 @@ import { DATA_WORDS, backupWhen } from '../../../src/ui/data-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { FEEDBACK_WORDS } from '../../../src/ui/dialog-feedback.js';
 import { THEME_WORDS } from '../../../src/ui/settings/theme-model.js';
+import { UPDATE_WORDS } from '../../../src/ui/update-prompt.js';
 import { EDGE } from '../../../src/ui/pointer-drag.js';
-import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
+import { fakes, legacy, PNG_DATA, setFake } from '../classic/inline-support.js';
+import { plainOriginPage } from '../classic/store-support.js';
 import { DEVICE, mockReminders, remindersState, seedReminders } from './reminders-support.js';
 import { REMINDER_WORDS } from '../../../src/ui/reminders-model.js';
 import { ALWAYS_CLASSIC_TEXT, CLASSIC_REMINDER_WORDS } from '../../../src/ui/settings/about.js';
 import {
-  bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
+  bar, bulk, bulkDeleteDialog, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedKeys, seedList, seedPreviewDb,
   cellOf, chipOf, dayOf, dragChip, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
+  storedList, storeIdle,
   defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile, rail, scrollToTop,
 } from './support.js';
 
@@ -142,6 +156,9 @@ guard();
 
 const ACTIVE = 'hw.mp_active_theme_v1';
 const FEEDBACK_ROUTE = (url) => url.pathname === '/api/feedback';
+const VERSION_ROUTE = (url) => url.pathname === '/version.json';
+/** A well-formed `version.json` of a build that is not this one. */
+const OTHER_BUILD = JSON.stringify({ version: '9.9.9', build: '0123456789abcdef' });
 const THEMES = 'hw.mp_custom_themes_v1';
 const NOW = new Date(2026, 11, 19, 10, 0, 0); // the fixed clock of every scene that runs the app
 
@@ -325,6 +342,18 @@ const SCENES = [
     },
   },
   {
+    // v2.0.0: the Feedback tab as it opens, in the project's own window
+    name: 'settings-feedback',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      const dialog = await openSettingsTab(page, 'Feedback');
+      const panel = dialog.getByRole('tabpanel', { name: 'Feedback', exact: true });
+      await expect(panel.getByRole('group', { name: 'Kind', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(panel.getByRole('textbox', { name: 'What happened?', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(panel.locator('.fb-actions').getByRole('button')).toHaveText(['Download', 'Copy report', 'Send']);
+    },
+  },
+  {
     name: 'welcome',
     seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id } }),
     reach: async (page) => {
@@ -347,6 +376,35 @@ const SCENES = [
       const dialog = dialogNamed(page, 'About Master Procrastinator');
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('.md-doc')).toHaveCount(1);
+    },
+  },
+  {
+    // v2.0.0: no item at all
+    name: 'empty',
+    seedIt: (page, id) => seedList(page, [], { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      await expect(page.locator('#app')).toHaveAttribute('data-count', '0');
+      await expect(page.locator('#list .card')).toHaveCount(0);
+      await expect(page.locator('#list').getByText(WORDS.emptyActive, { exact: true })).toBeVisible();
+      await expect(page.locator('#notices [data-notice]')).toHaveCount(0);
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+    },
+  },
+  {
+    // v2.0.0: the new-version prompt over the list, shown by the load's own check
+    name: 'update-prompt',
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } });
+      await page.route(VERSION_ROUTE, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: OTHER_BUILD }));
+    },
+    finish: (page) => page.unroute(VERSION_ROUTE),
+    reach: async (page) => {
+      const prompt = page.locator('#update-prompt');
+      await expect(prompt.locator('.update-text')).toHaveText(UPDATE_WORDS.available);
+      for (const name of [UPDATE_WORDS.reload, UPDATE_WORDS.later]) {
+        await expect(prompt.getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });
+      }
+      await expect(page.locator('#list .active-cards .card').first()).toBeVisible();
     },
   },
 ];
@@ -566,7 +624,8 @@ const DIALOG_SCENES = [
     reach: async (page) => {
       await dispatchErrors(page);
       await page.locator('#feedback-button').click();
-      const dialog = dialogNamed(page, 'Send feedback');
+      const dialog = dialogNamed(page, 'Settings');
+      await letPanelGrow(dialog);
       await dialog.getByRole('textbox', { name: 'What happened?', exact: true }).fill('The list jumps when I open a card.');
       await dialog.getByRole('textbox', { name: 'Steps to make it happen (optional)', exact: true }).fill('1. Open the list\n2. Press Edit on the second card');
       await dialog.getByRole('textbox', { name: 'Your email (optional, only to reply)', exact: true }).fill('me@example.test');
@@ -583,7 +642,7 @@ const DIALOG_SCENES = [
     },
   },
   {
-    // v1.9.1: a report that wasn't delivered: the reason's line and the four buttons, no details. The route's answer is a 201 without an id (as for a report
+    // v1.9.1: a report that wasn't delivered: the reason's line and the buttons under it, no details. The route's answer is a 201 without an id (as for a report
     // that is dropped), so the browser logs no failed load
     name: 'feedback-failed',
     seedIt: async (page, id) => {
@@ -593,15 +652,15 @@ const DIALOG_SCENES = [
     finish: (page) => page.unroute(FEEDBACK_ROUTE),
     reach: async (page) => {
       await page.locator('#feedback-button').click();
-      const dialog = dialogNamed(page, 'Send feedback');
+      const dialog = dialogNamed(page, 'Settings');
       await dialog.getByRole('textbox', { name: 'What happened?', exact: true }).fill('The list jumps when I open a card.');
       await dialog.getByRole('button', { name: 'Send', exact: true }).click();
       const line = dialog.getByRole('alert');
       await expect(line).toHaveText(FEEDBACK_WORDS.notSent.undelivered);
       await expect(dialog.getByRole('button', { name: 'Send', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
       await expect(line).toBeInViewport({ ratio: 1 });
-      for (const name of ['Close', 'Download', 'Copy report', 'Send']) {
-        await expect(dialog.locator('.dlg-actions').getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });
+      for (const name of ['Download', 'Copy report', 'Send']) {
+        await expect(dialog.locator('.fb-actions').getByRole('button', { name, exact: true }), `${name} is in the shot`).toBeInViewport({ ratio: 1 });
       }
       await page.mouse.move(2, 2); // no button is hovered
     },
@@ -650,6 +709,9 @@ const UNUSED_FILES = [['f_mxunused1', 812_000], ['f_mxunused2', 420_000], ['f_mx
 const WAITING_FILES = [['f_mxwaiting1', 250_000], ['f_mxwaiting2', 4_000]];
 const HOUR = 3_600_000;
 const LOOKED_AT = NOW.getTime() - 2 * HOUR;
+
+/** A `hw.tasks` cut off in the middle: the `read-only` scene's. */
+const UNREADABLE = '[{"id":"t_trunc001","title":"cut off"';
 
 const DATA_SCENES = [
   {
@@ -724,6 +786,46 @@ const DATA_SCENES = [
       await expect(imp).toBeVisible();
       await expect(imp.getByRole('heading', { name: 'Import v2-export-v2.json', exact: true })).toBeVisible();
       await expect(imp.getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
+    },
+  },
+  {
+    // v2.0.0: a stored list that does not parse
+    name: 'read-only',
+    seedIt: (page, id) => seedKeys(page, { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 }, [ACTIVE]: id, 'hw.tasks': UNREADABLE }),
+    reach: async (page) => {
+      const notice = page.locator('#notices [data-notice="read-only"]');
+      await expect(notice.locator('.notice-text')).toHaveText("Your saved tasks can't be read, so nothing was changed. The list is read-only.");
+      await expect(notice.getByRole('button')).toHaveText(['Export raw data', 'Restore a backup', 'Import and replace']);
+      await expect(page.locator('#list').getByText(WORDS.unreadableList, { exact: true })).toBeVisible();
+      await expect(page.locator('#list .card')).toHaveCount(0);
+      expect((await readLocal(page, ['hw.tasks']))['hw.tasks'], 'nothing was written').toBe(UNREADABLE);
+    },
+  },
+  {
+    // v2.0.0: the old-tab question (data-foreign.spec.js' recipe, with a second page of the context in place of classic 1.0)
+    name: 'old-tab',
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id, ...migrated() } });
+      await fakes(page, {});
+    },
+    reach: async (page) => {
+      await storeIdle(page); // the load's own safety copy is in: every one from here on fails
+      await setFake(page, { putFail: 'backups' });
+      const old = await plainOriginPage(page.context());
+      await old.evaluate(() => { // the list, not its seal
+        const list = JSON.parse(localStorage.getItem('hw.tasks'));
+        list[0].title = 'Edited in an older tab';
+        localStorage.setItem('hw.tasks', JSON.stringify(list));
+      });
+      await old.close();
+      const ask = page.locator('dialog.mp-foreign');
+      const heard = await ask.waitFor({ timeout: 3000 }).then(() => true, () => false);
+      if (!heard) await page.evaluate(async () => (await (await import('/src/main.js')).boot).store.resync()); // no `storage` event: the page-shown check
+      await expect(ask).toBeVisible();
+      await expect(ask.getByRole('heading', { name: DATA_WORDS.foreignTitle, exact: true })).toBeFocused();
+      await expect(ask).toContainText('no safety copy could be saved (storage is full)');
+      await expect(ask.getByRole('button')).toHaveText([DATA_WORDS.foreignPutBack, DATA_WORDS.foreignKeep, DATA_WORDS.foreignExport]);
+      await page.mouse.move(2, 2);
     },
   },
   {
@@ -981,6 +1083,23 @@ const SELECT_SCENES = [
       await expect(menu.getByRole('menuitemradio')).toHaveCount(9); // the six swatches, then the three saved colors that are not one
       await expect(menu.getByRole('menuitemradio', { name: TILE_WORDS.menuColor('#0ea5e9'), exact: true })).toBeVisible();
       await expect(menu.getByRole('menuitemradio').last()).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    // v2.0.0: the bulk Delete question, over the selection of `select-mode`
+    name: 'confirm',
+    seedIt: (page, id) => seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } }),
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
+      await pickSelected(page, SELECT_PICK);
+      await bar(page).remove.click();
+      const ask = bulkDeleteDialog(page, SELECT_PICK.length);
+      await expect(ask).toBeVisible();
+      await expect(ask).toContainText(WORDS.bulkDeleteText(0));
+      await expect(ask.getByRole('button', { name: WORDS.bulkDeleteCancel, exact: true })).toBeFocused();
+      await expect(ask.getByRole('button', { name: WORDS.bulkDeleteConfirm, exact: true })).toBeVisible();
+      await page.mouse.move(2, 2);
+      expect(await storedList(page), 'nothing was deleted').toHaveLength(moveList().length);
     },
   },
   {
@@ -1311,8 +1430,8 @@ async function appScene(page, testInfo, id, scene) {
 
 for (const id of PRESET_THEME_IDS) {
   test(`the ${id} preset in the shell and Settings scenes @matrix`, async ({ page }, testInfo) => {
-    // nine scenes of one load each, by design: this is the matrix's budget, not a slow assertion
-    test.setTimeout(220_000);
+    // twelve scenes of one load each, by design: this is the matrix's budget, not a slow assertion
+    test.setTimeout(270_000);
     await prepare(page);
     for (const scene of SCENES) await appScene(page, testInfo, id, scene);
   });
@@ -1354,15 +1473,17 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the select scenes @matrix`, async ({ page }, testInfo) => {
-    // three scenes of one load each (select mode with its bar; the Set color menu open over the bar; the skip toast above the bar, held by a hover)
-    test.setTimeout(110_000);
+    // four scenes of one load each (select mode with its bar; the Set color menu open over the bar; the bulk Delete question; the skip toast above the bar,
+    // held by a hover)
+    test.setTimeout(145_000);
     await prepare(page);
     for (const scene of SELECT_SCENES) await appScene(page, testInfo, id, scene);
   });
 
   test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {
-    // five scenes of one load each (Settings › Data at its top, at its backups, at its end with the Stored files rows, the import dialog, and the list with three notices)
-    test.setTimeout(175_000);
+    // seven scenes of one load each (Settings › Data at its top, at its backups, at its end with the Stored files rows, the import dialog, the unreadable list,
+    // the old-tab question, and the list with three notices)
+    test.setTimeout(245_000);
     await prepare(page);
     for (const scene of DATA_SCENES) await appScene(page, testInfo, id, scene);
   });

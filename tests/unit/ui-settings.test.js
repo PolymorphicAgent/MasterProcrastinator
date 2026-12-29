@@ -234,8 +234,18 @@ function fakeAbout() {
 }
 /** The options every real-mode About needs since v1.7.0 (item 8). */
 // v1.8.2: real mode also takes the reminders engine (the Notifications tab).
-// Changes on purpose in v1.9.0: real mode also takes `onFeedback` (About's Send feedback button).
-const about = (updates = fakeAbout()) => ({ build: BUILD, updates, reminders: fakeReminders(), onFeedback: () => {} });
+// Changes on purpose in v2.0.0: Settings takes `feedback` (the form of the Feedback tab) in either mode; About has no Send feedback button and no `onFeedback`.
+/** A fake of the page's feedback form as Settings uses it: `tab(panel, host)` records what the tab is asked to do, with the panel and `setBusy` it was given. */
+function fakeFeedback() {
+  const made = { calls: [], panel: null, host: null };
+  made.tab = (panel, host) => {
+    Object.assign(made, { panel, host });
+    made.calls.push('tab');
+    return { show: () => made.calls.push('show'), hide: () => made.calls.push('hide'), dispose: () => made.calls.push('dispose') };
+  };
+  return made;
+}
+const about = (updates = fakeAbout()) => ({ build: BUILD, updates, reminders: fakeReminders(), feedback: fakeFeedback() });
 
 // ---------- tabStep and createTabs ----------
 
@@ -313,6 +323,26 @@ describe('createTabs', () => {
     assert.deepEqual(seen, ['two'], 'the same tab is no change');
     tabs.select('three');
     assert.deepEqual(seen, ['two', 'three']);
+  });
+
+  test('v2.0.0: held, the selected tab stays: a click, a key and select() change nothing and the others are aria-disabled; released, all works again', () => {
+    const { doc, tabs, seen, buttons } = make();
+    buttons[1].fire('click');
+    tabs.hold(true);
+    assert.deepEqual(buttons.map((b) => b.getAttribute('aria-disabled')), ['true', null, 'true']);
+    buttons[2].fire('click');
+    tabs.select('one');
+    doc.activeElement = buttons[1];
+    assert.equal(buttons[1].fire('keydown', { key: 'ArrowRight' }).prevented, true, 'the arrow does not scroll the list either');
+    assert.equal(tabs.selected(), 'two');
+    assert.equal(doc.activeElement, buttons[1], 'the focus did not move to a tab that was not selected');
+    assert.deepEqual(Object.values(tabs.panels).map((p) => p.hidden), [true, false, true]);
+    assert.deepEqual(seen, ['two']);
+    tabs.hold(false);
+    assert.deepEqual(buttons.map((b) => b.getAttribute('aria-disabled')), [null, null, null]);
+    tabs.select('one');
+    assert.deepEqual(seen, ['two', 'one']);
+    assert.match(problem(() => tabs.hold('yes')), /hold: on/);
   });
 
   test('activation follows the focus: every key of tabStep selects and focuses, both arrow pairs, and the key is cancelled', () => {
@@ -1894,10 +1924,11 @@ describe('the exported texts are the brief\'s', () => {
     // Changes on purpose in v1.8.2: the Notifications tab is built (notifications.js); only preview mode keeps one line.
     assert.equal(REMINDER_WORDS.preview, 'Reminders aren’t available in the preview.');
     // Changes on purpose in v1.3.8: the Data tab's placeholder text and its pin are gone (the panel is settings/data.js: ui-data.test.js).
-    assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['about', 'About']]);
+    // Changes on purpose in v2.0.0: the Feedback tab stands before About.
+    assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['feedback', 'Feedback'], ['about', 'About']]);
     assert.equal(WELCOME_TEXT.title, 'Welcome to the new look');
     assert.equal(WELCOME_TEXT.first, 'Master Procrastinator has a new look. Your tasks, themes and settings are all here: this version uses the same data on this device.');
-    assert.equal(WELCOME_TEXT.second, 'It is still being built, so a few things you know from the classic version arrive over the next updates.');
+    assert.equal(WELCOME_TEXT.second, 'The guide is in Settings ⚙️ › About.'); // Changes on purpose in v2.0.0: it said the app is still being built
     assert.equal(`${WELCOME_TEXT.thirdBefore}${WELCOME_TEXT.thirdLink}${WELCOME_TEXT.thirdAfter}`, 'The classic version stays at /v1/, and you can switch back any time.');
   });
 
@@ -2098,27 +2129,63 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     assert.equal(u.listeners.size + u.storeListeners.size + u.statusListeners.size, 0);
   });
 
-  test('v1.9.0: onFeedback is checked in real mode and reaches About\'s Send feedback button', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const realFetch = globalThis.fetch;
-    t.after(() => { globalThis.fetch = realFetch; });
-    forgetFetched();
-    globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('aborted')));
-    });
+  test('v2.0.0: feedback is checked in both modes; the tab is shown while it is selected, hidden when it is left and disposed with the dialog', async () => {
     const w = createFakeUiDom();
     w.doc.baseURI = 'http://localhost/real.html';
-    assert.equal(problem(() => openSettings(w.doc, base({ local: fakeChoice(), onFeedback: undefined }))), 'openSettings: onFeedback must be a function in real mode');
-    assert.equal(problem(() => openSettings(w.doc, base({ local: fakeChoice(), onFeedback: 'x' }))), 'openSettings: onFeedback must be a function in real mode');
-    let presses = 0;
-    const d = openSettings(w.doc, base({ local: fakeChoice(), tab: 'about', onFeedback: () => { presses += 1; } }));
-    const panel = w.doc.getElementById('settings-panel-about');
-    const send = panel.byTag('button').find((b) => b.textContent === 'Send feedback');
-    send.fire('click');
-    assert.equal(presses, 1);
+    const wrong = 'openSettings: feedback must be the feedback form';
+    for (const feedback of [undefined, null, 'x', {}, { tab: 1 }]) {
+      assert.equal(problem(() => openSettings(w.doc, base({ local: fakeChoice(), feedback }))), wrong);
+      assert.equal(problem(() => openSettings(w.doc, base({ mode: 'preview', feedback }))), wrong);
+    }
+    const feedback = fakeFeedback();
+    const d = openSettings(w.doc, base({ local: fakeChoice(), tab: 'general', feedback }));
+    const tab = (id) => w.doc.getElementById(`settings-tab-${id}`);
+    assert.deepEqual(feedback.calls, ['tab'], 'built with the dialog, shown only when selected');
+    assert.equal(feedback.panel.id, 'settings-panel-feedback');
+    tab('feedback').click();
+    assert.equal(feedback.calls.at(-1), 'show');
+    tab('about').click();
+    assert.equal(feedback.calls.at(-1), 'hide');
+    // an open Settings switches to it, as to any deep link
+    openSettings(w.doc, base({ local: fakeChoice(), tab: 'feedback', feedback }));
+    assert.equal(feedback.calls.at(-1), 'show');
+    assert.equal(feedback.calls.filter((c) => c === 'tab').length, 1);
     d.close();
     await d.result;
-    t.mock.timers.tick(TEXT_DEADLINE_MS);
+    assert.equal(feedback.calls.at(-1), 'dispose');
+
+    // opened on the tab (and then the last one selected): shown at once, with no change of tab
+    const again = fakeFeedback();
+    const second = openSettings(w.doc, base({ local: fakeChoice(), tab: 'feedback', feedback: again }));
+    assert.deepEqual(again.calls, ['tab', 'show']);
+    second.close();
+    await second.result;
+  });
+
+  test('v2.0.0: the tab\'s setBusy makes Settings wait: Done, ✕, Esc and the tab switch, with no aria-busy on the dialog', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html';
+    const feedback = fakeFeedback();
+    const d = openSettings(w.doc, base({ local: fakeChoice(), tab: 'feedback', feedback }));
+    const buttons = () => d.element.byTag('button');
+    const done = buttons().find((b) => b.textContent === 'Done');
+    const cross = buttons().find((b) => b.getAttribute('aria-label') === 'Close');
+    const data = w.doc.getElementById('settings-tab-data');
+    feedback.host.setBusy(true);
+    assert.equal(d.element.getAttribute('aria-busy'), null, 'the Sending… line must be read out');
+    assert.deepEqual([done, cross, data].map((b) => b.getAttribute('aria-disabled')), ['true', 'true', 'true']);
+    done.click();
+    cross.click();
+    d.element.fire('cancel');
+    data.click();
+    assert.equal(d.element.open, true);
+    assert.equal(w.doc.getElementById('settings-panel-feedback').hidden, false);
+    assert.equal(feedback.calls.at(-1), 'show', 'never hidden while busy');
+    feedback.host.setBusy(false);
+    assert.deepEqual([done, cross, data].map((b) => b.getAttribute('aria-disabled')), [null, null, null]);
+    done.click();
+    await d.result;
+    assert.equal(feedback.calls.at(-1), 'dispose');
   });
 
   test('v1.7.0: About is in its panel without waiting for the texts', async (t) => {
@@ -2222,9 +2289,7 @@ describe('buildAbout', () => {
     assert.equal(classic.children[3].href, 'v1/');
     assert.equal(classic.children[3].textContent, 'Open classic version');
     assert.equal(classic.children.length, 4);
-    // Changes on purpose in v1.9.0: after the Classic block stands Send feedback's row
-    assert.equal(root.children.length, 6);
-    assert.equal(root.children[5].className, 'row-inline');
+    assert.equal(root.children.length, 5); // Changes on purpose in v2.0.0: the Classic block is the last; Send feedback has its own tab
     assert.deepEqual(calls.sort(), ['ABOUT.md', 'version-readmes/1.3.md']);
   });
 
@@ -2257,8 +2322,7 @@ describe('buildAbout', () => {
   /** The panel after a fetch or a render failed: the head with its lines, the one sentence, the Classic version block. */
   function assertFailed(root) {
     assert.equal(root.className, 'about');
-    // Changes on purpose in v1.9.0: Send feedback's row follows the Classic block
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic', 'row-inline']);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic']); // Changes on purpose in v2.0.0: no Send feedback row
     assert.equal(root.children[1].textContent, ABOUT_FAILED_TEXT);
     const who = root.children[0].children[1];
     assert.deepEqual(who.children.map((c) => c.className), ['', 'pill', 'hint-line', 'hint-line', 'about-update']);
@@ -2293,42 +2357,16 @@ describe('buildAbout', () => {
     assert.equal(root.byClass('hint-line').filter((p) => p.textContent === ABOUT_FAILED_TEXT).length, 0);
   });
 
-  // ---------- v1.9.0, item 4: Send feedback ----------
+  // ---------- v2.0.0: Send feedback left About for a tab of its own ----------
 
-  /** A fetch that answers nothing, ever. */
-  const silent = () => { globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); }); };
-
-  test('Send feedback stands after the Classic version block, in the page before the texts load, and calls onFeedback at each press', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    silent();
-    let presses = 0;
-    const placed = [];
-    const built = buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about(), onFeedback: () => { presses += 1; }, place: (root) => placed.push(root) });
-    const [root] = placed;
-    const row = root.children.at(-1);
-    assert.equal(row.className, 'row-inline');
-    assert.equal(root.children.at(-2).className, 'classic');
-    const [send] = row.children;
-    assert.deepEqual([send.tagName, send.type, send.textContent], ['BUTTON', 'button', 'Send feedback']);
-    assert.equal(presses, 0);
-    send.fire('click');
-    send.fire('click');
-    assert.equal(presses, 2);
-    t.mock.timers.tick(TEXT_DEADLINE_MS);
-    await built;
-  });
-
-  test('real mode without onFeedback is a TypeError; preview mode has the button only when it is given', async () => {
+  test('About holds no Send feedback, in either mode', async () => {
     stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    const real = { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() };
-    for (const onFeedback of [undefined, null, 'x', {}]) {
-      await assert.rejects(buildAbout(fakeDoc(), { ...real, onFeedback }), { name: 'TypeError', message: 'buildAbout: onFeedback must be a function in real mode' });
+    const real = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() });
+    const preview = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD });
+    for (const root of [real, preview]) {
+      assert.equal(root.all((n) => n.tagName === 'BUTTON' && n.textContent === 'Send feedback').length, 0);
+      assert.equal(root.byClass('row-inline').length, 0);
     }
-    const without = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD });
-    assert.equal(without.byClass('row-inline').length, 0);
-    const given = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD, onFeedback: () => {} });
-    assert.equal(given.byClass('row-inline').length, 1);
-    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', build: BUILD, onFeedback: 5 }), /buildAbout: onFeedback/);
   });
 
   // ---------- v1.7.0, item 8: the build and the update check ----------
@@ -2351,8 +2389,7 @@ describe('buildAbout', () => {
     built.then(() => { ended = true; });
     assert.equal(placed.length, 1, 'placed in the same step as the call');
     const [root] = placed;
-    // Changes on purpose in v1.9.0: Send feedback's row is there before the texts
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'about-texts', 'sec-title', 'classic', 'row-inline']);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'about-texts', 'sec-title', 'classic']);
     assert.equal(root.children[1].hidden, true, 'the placeholder takes no room');
     const who = root.children[0].children[1];
     assert.equal(who.children[1].textContent, 'v1.3.3');
@@ -2367,7 +2404,7 @@ describe('buildAbout', () => {
     assert.equal(ended, false);
     t.mock.timers.tick(TEXT_DEADLINE_MS);
     assert.equal(await built, root);
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic', 'row-inline']);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'hint-line', 'sec-title', 'classic']);
     assert.equal(root.children[1].textContent, ABOUT_FAILED_TEXT);
   });
 
@@ -2377,7 +2414,7 @@ describe('buildAbout', () => {
     const options = { version: '1.3.3', mode: 'real', local: fakeChoice(), ...about() };
     const root = await buildAbout(fakeDoc(), { ...options, place: (r) => placed.push(r) });
     assert.deepEqual(placed, [root]);
-    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'whatsnew', 'md-doc', 'sec-title', 'classic', 'row-inline']);
+    assert.deepEqual(root.children.map((c) => c.className), ['about-head', 'whatsnew', 'md-doc', 'sec-title', 'classic']);
     await assert.rejects(buildAbout(fakeDoc(), { ...options, place: 'panel' }), { name: 'TypeError', message: 'buildAbout: place must be a function' });
   });
 
@@ -3331,7 +3368,6 @@ describe('About\'s "Always open classic" with reminders (v1.8.2, item 6)', () =>
     const closing = new AbortController();
     const root = await buildAbout(w.doc, {
       version: '1.8.2', mode: 'real', build: BUILD, updates: fakeAbout(), local, reminders, signal: closing.signal, toast: (d, o) => toasts.push(o),
-      onFeedback: () => {},
     });
     w.doc.body.append(root);
     const input = root.byClass('switch')[0].byTag('input')[0];

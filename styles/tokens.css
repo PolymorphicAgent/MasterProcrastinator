@@ -28,7 +28,7 @@
   --toast-shadow: 0 12px 40px #00000088;
   --dialog-shadow: 0 30px 80px #00000099;
   --backdrop: rgba(3, 6, 20, 0.6);
-  --kbd-on-primary: #00000022;
+  --kbd-on-primary: transparent;
   --title-cursor: #00f5d4;
   --glitch-fill: var(--text);
   --glitch-blend: screen;

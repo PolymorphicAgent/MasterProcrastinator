@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1380 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 1560 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -75,7 +75,7 @@ Run one engine with `npx playwright test --project=firefox --output=<dir>`.
 Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
 `@forcedark` at the end of the title); the project filters match against the full title.
 
-**Timing-sensitive tests** (the `sw` project's tests and the no-movement test; the touch tests of `pointer-drag.spec.js` run in the `mobile` project and step their frames with `page.clock`, so they are not `@timing`) get the tag `@timing`. The normal
+**Timing-sensitive tests** (the `sw` project's tests, the no-movement test and `perf.spec.js`'s render of 500 items; the touch tests of `pointer-drag.spec.js` run in the `mobile` project and step their frames with `page.clock`, so they are not `@timing`) get the tag `@timing`. The normal
 pass skips them, and `npm run test:e2e` then runs them alone, on one worker, in a second pass. `@timing` combines with the
 other tags (`{ tag: ['@timing', '@forcedark'] }`). To run only them yourself: set `MP_E2E_PASS=timing`.
 
@@ -1250,7 +1250,11 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.9.1 it is 46 scenes and 1380 PNGs, ten tests per preset per project (300 runs): `feedback-failed` stands after `feedback` (a refused send, over a `page.route` that answers a 201 without an `id`: the line and the four buttons, no details).
+  Since v2.0.0 it is 52 scenes and 1560 PNGs, still ten tests per preset per project (300 runs): `settings-feedback` (the Feedback tab as it opens, CP-4)
+  stands after `settings-about` in the shell and Settings scenes, and the last five views, so that every view and dialog has a scene, are `empty` (no item) and `update-prompt` (`version.json` answered with another build) after `about` in the shell and Settings scenes, `read-only`
+  (a `hw.tasks` that does not parse) and `old-tab` (`dialog.mp-foreign`, made by an unsealed write from a second page while every backup put fails) before
+  `data-notices` in the data scenes, and `confirm` (the bulk Delete question; nothing is deleted) before `bulk-skip` in the select scenes.
+  In v1.9.1 it was 46 scenes and 1380 PNGs, ten tests per preset per project (300 runs): `feedback-failed` stands after `feedback` (a refused send, over a `page.route` that answers a 201 without an `id`: the line and the four buttons, no details).
   In v1.9.0 it was ten tests per preset per project (300 runs, 45 scenes, 1350 PNGs): `feedback` (the Send feedback form filled in, the details ticked, two errors dispatched as events, the preview open) in the dialog
   scenes before `task-view`, whose init script stays last, and `feedback-toast` (a failed check-off's error message with **Report this**, held by a hover) last of the list scenes.
   v1.8.2, ten tests per preset per project (43 scenes, 1290 PNGs): a group of reminder scenes, `notify-locked` (Settings › Notifications, never
@@ -1388,6 +1392,19 @@ A test that spawns `mp-server` itself builds the child's environment with `child
 `extra` (an `undefined` value removes a variable), with `HOST`, `PORT`, `CSP_MODE` and the reminder and feedback settings
 (`MP_KEYS`, `FEEDBACK_PROXY_KEY` and the rest) of the parent left out unless `extra` sets them.
 `SERVER_SCRIPT` (the path of `server/mp-server.mjs`) and `REPO_ROOT` are exported for the same purpose.
+
+## The soak and the performance test (v2.0.0)
+
+- **`tests/server/reminders-soak.test.js`** runs the reminder server's real scheduler, schedules, devices and `ntfy.mjs` with `fakeTime` and a fake ntfy:
+  six fixed seeds of 45 days each and 3 days on the real `openState` file, in every `npm test`. `MP_SOAK_DAYS=400 node --test
+  tests/server/reminders-soak.test.js` is the long run (PowerShell: `$env:MP_SOAK_DAYS=400;` first). Under 40 days it skips the checks that need a long run.
+  Its header lists what every step must keep and what a set clock excuses; a mutation of the server's modules goes into a scratch copy.
+  `mount` and its helpers (`NOON`, `fakeTime`, `keysOf`, `folder`) are in `reminders.helpers.js`, shared with `reminders-scheduler.test.js`.
+- **`tests/e2e/app/perf.spec.js`** (`@timing`, desktop only) times the draw and layout of 500 cards. Its gate is the fastest of five samples under 200 ms; the
+  median on a quiet machine (a 1-minute load under 4) is the release's number: it prints both with the load, and they go into the version's Log.
+- The other v2.0.0 tests are in their features' specs: the Edit dialog's Created line (`task-dialog.spec.js` D14), Tab from a focused heading
+  (`components.spec.js` D11, `data-cleanup.spec.js` SC1), a long or U+202E address and an icon read once (`list.spec.js` L1e, L1f).
+  `docs/progress/v2.0.0.traceability.md` maps every row of roadmap §10 to its tests; it is a record of 2.0.0 and no test reads it.
 
 ## Reference copies (`/__dev/ref/<name>/`, dev server only)
 

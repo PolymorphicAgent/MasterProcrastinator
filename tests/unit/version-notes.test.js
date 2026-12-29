@@ -123,8 +123,7 @@ for (const dir of CLASSIC_DIRS) {
   });
 }
 
-// Root only: the old 2.0 draft is a root file that v2.0.0 rewrites; the snapshot's copy is held equal by v1-snapshot.test.js.
-describe('the 2.0 notes stay (v2.0.0 rewrites them)', () => {
+describe('the 2.0 notes stay', () => {
   test('version-readmes/2.0.md exists at the root', () => {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'version-readmes/2.0.md')));
   });

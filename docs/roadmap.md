@@ -124,7 +124,8 @@ unavailable are in `docs/agents/README.md`; the rules every agent prompt carries
      after the owner approves it in chat, with source and size, and subagents never do;
    - commit the brief as the branch's first commit.
 2. **Build** (Sonnet implementer): commits often, and adds a Log line to the progress file after each commit.
-   Implementers never run the stamp; only Finalize does (§2.7).
+   Implementers never run the stamp; only Finalize does (§2.7). In v2.0.0 the Cut, Integrate and a fix branch's
+   Finalize step run it too.
 3. **Review** (one Workflow) of `git diff <base>...HEAD`:
    - Sonnet reviewers take the brief's dimensions, and an adversarial Sonnet verifier checks each finding;
    - ★ versions add an Opus reviewer at high effort;
@@ -236,7 +237,8 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
       Otherwise it keeps both and rewrites nothing, so server-only and test-only versions leave the version unchanged
       by themselves.
     - `npm run stamp -- <X.0.0> --release` writes the version even when `build` is unchanged. It is allowed only for a
-      major release (`X.0.0`): the cut of `v2.0.0-rc`, which changes no shipped file by itself.
+      major release (`X.0.0`): the cut of `v2.0.0-rc`, which carries the 2.0 notes and `NOTES_MINORS`, in a commit before
+      the stamp.
     - It refuses to write a version lower than the current one; an equal version is allowed. Unit cases cover the
       changed and the unchanged build, `--release` (accepted for 2.0.0, refused for 1.9.2), and from v1.7.1 `sw.js`:
       a change outside its generated block changes `build`, and re-stamping, which rewrites only the block, doesn't.
@@ -1303,7 +1305,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 46 scenes x 3 widths of PNGs (1380; v1.9.1 adds `feedback-failed`; v1.9.0 adds `feedback` and `feedback-toast`; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 52 scenes x 3 widths of PNGs (1560; v2.0.0 adds `settings-feedback`, `empty`, `read-only`, `confirm`, `update-prompt` and `old-tab`; v1.9.1 adds `feedback-failed`; v1.9.0 adds `feedback` and `feedback-toast`; v1.8.2 added `notify-locked`, `notify-on`, `notify-paused` and `notify-ask`; v1.7.3 added `data-files`; v1.6.0 added `theme-editor` and `theme-effects`; v1.5.3 added `rail` and `rail-week`; v1.5.2 added `move-date` and `cal-drag` and dropped the drag harness's `drag-cells`; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -3280,9 +3282,8 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - The v2.0.0 security dimension checks the privacy promise and the dialog's wording against the code in both repos.
     Agents can't see the deployed configuration, so CP-4 has the owner confirm it (§8).
 
-### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0`
+### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0` ✔ done
 
-- **Status (2026-12-29 01:21 UTC):** 🚩 CP-4 open: new candidate `v2.0.0-rc` at fd35fec (build 8502b1e1f018a5d3), with the owner's change (Send feedback as a Settings tab), tested in WSL and on Windows; waiting for the owner's redeploy and sign-off (roadmap §8, CP-4).
 - Work happens on the branch `v2.0.0-rc`, stamped with `npm run stamp -- 2.0.0 --release` when it is cut (§2.7).
   - The confirmed findings of each review round are fixed on a few grouped branches, one per dimension (or per related
     set of findings): `v2.0.0-fix-r<N>-<dimension>`, each with its progress file `docs/progress/v2.0.0-fix-r<N>-<dimension>.md`.
@@ -3290,8 +3291,9 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     `check:stamp` and `test:sw-prod` (the matrix is skipped there) and merges into the rc after review.
   - CP-4 fixes work the same way (§2.8), as `v2.0.0-fix-cp4-<slug>`.
   - **Closing.** After the last CP-4 fix merges, the rc gets a Finalize: `npm test`, `npm run check:stamp`,
-    `npm run test:sw-prod` and `npm run test:matrix`. If any CP-4 fix shipped, the owner deploys that rc commit and re-checks only the CP-4 items
-    those fixes touched (the parent lists them, each with its fix branch); nothing agents tested is asked again. The
+    `npm run test:sw-prod` and `npm run test:matrix` (with no CP-4 fix, `check:stamp` and `npm run test:unit` only).
+    If any CP-4 fix shipped, the owner deploys that rc commit and re-checks only the CP-4 items those fixes touched (the
+    parent lists them, each with its fix branch); nothing agents tested is asked again. The
     sign-off goes into the checkpoint log in a docs-only commit, which doesn't restart Finalize (§2.4). Only then does
     the rc merge to `main` with `--no-ff`, and the tag `v2.0` goes on that merge commit.
 - **The review workflow**, by dimension:
@@ -3312,14 +3314,15 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
   - mobile and touch;
   - keyboard.
 
-  Each dimension gets Sonnet reviewers. Opus reviewers at high effort cover the five high-stakes dimensions:
-  requirements and traceability, data safety and migration, coexistence, security, and offline and updates. From round
-  2, Opus only re-verifies the open majors of its own dimensions. Every blocker and major gets a 3-vote adversarial
-  verification on Sonnet. At most 4 rounds; whatever is left after that, the parent takes to the owner.
+  Each dimension gets one reviewer: Opus at high effort on the five high-stakes dimensions (requirements and
+  traceability, data safety and migration, coexistence, security, and offline and updates), Sonnet on the rest; the
+  found bugs of §10 go to a Sonnet one. The Opus rechecker of a fix is the re-verification of its major. Every blocker
+  and major gets a 3-vote adversarial verification on Sonnet. At most 4 rounds; a major left after that, the parent
+  takes to the owner. No blocker is left for the owner.
   - Performance targets: 500 items render in under 200 ms; particles run at 10,000.
 - **The full e2e matrix** (`npm run test:matrix`: widths × themes × views × dialogs), plus a soak test of the scheduler
   under a fake clock. It runs on the rc once per review round, after that round's fix branches have merged, and again
-  before CP-4.
+  before CP-4. A round that fixed nothing runs nothing again; the last round's matrix and soak are the runs "before CP-4".
 - **Docs:**
   - README: the 2.0 features, development, deploy, privacy;
   - ABOUT: the user guide;
@@ -3538,10 +3541,12 @@ page that didn't start. Tell us if a browser stays on the new version.
 6. Answer the v1.9.1 gate questions: is Folio's refactor done, where does its feedback service live now, and may agents
    create a branch in the Folio repo?
 
-**CP-4 (v2.0.0-rc): final.**
-1. Deploy the rc and run `check-host --public`. (The real update through Cloudflare was checked at CP-3b. Only if
-   v1.9.x or v2.0.0 changed `net/updates.js`, `sw.js` outside its generated block, or `tools/stamp.mjs` does the
-   message ask you to keep the CP-3b build open in a tab and watch for the update toast.)
+**CP-4 (v2.0.0-rc): final.** The message names the candidate commit, its `build` and the rollback commit (f72f2e4), and,
+before step 1, any major left open (never a blocker) and any Folio branch a round made (none at this candidate).
+1. Export a backup from the live site, deploy the rc and run `check-host --public`: `ok, reminders on`. (The real update
+   through Cloudflare was checked at CP-3b. Only if v1.9.x or v2.0.0 changed `net/updates.js`, `sw.js` outside its
+   generated block, or `tools/stamp.mjs` does the message ask you to keep the CP-3b build open in a tab and watch for the
+   update toast.) With step 2: Folio's data folder is left out of your backups, or the promise of a year doesn't hold.
 2. **Feedback** (v1.9.1; its step 1 is the deploy above, which makes the network `mp-feedback`; feedback is still off
    and `check-host` says `ok, reminders on`).
    - **Folio:** `feat/mp-feedback` is merged into Folio's `main` (2026-12-27, after the owner's run of its four suites on
@@ -3560,14 +3565,27 @@ page that didn't start. Tell us if a browser stays on the new version.
      `docker compose up -d folio` in its folder (with `-f docker-compose.folio.yml` for its own file). Feedback
      misbehaves: remove `FEEDBACK_PROXY_KEY` from this site's `deploy/.env` and recreate; Send then says that the site
      doesn't take reports, and Copy and Download work. Neither touches a stored report.
-3. The provisional points of v1.9.1 and v1.9.0, to confirm or change (`docs/decisions.md`). v1.9.1's: (1) the words (the
-   form's hints, its "not sent" lines, the privacy promise); (2) after a sent report the form closes, after a failed one
-   it stays, and it doesn't say beforehand whether the site takes reports; (3) this app's compose file makes the network
-   and Folio joins by uncommenting lines; (4) Folio's branch is yours to merge and push, without a Folio release, after
-   its unit and browser suites are run where its test setup exists (or approve the downloads and an agent runs them).
-4. Everything new on the untestable lists from v1.9–v2.0.
-5. Final sign-off on the feel. Then the closing steps of v2.0.0: the rc's last Finalize and, if any CP-4 fix shipped,
-   a re-check of only the items those fixes touched; then the merge and the tag `v2.0`.
+3. To confirm or change (`docs/decisions.md`; each stays as built if you say nothing):
+   - v1.9.0: (a) the form's words, and that it stays open after Copy and Download; (b) an unfinished report is kept only
+     until the page closes or reloads; (c) "Report this" on every error message that pops up, none for errors shown
+     inside a dialog or for uncaught ones.
+   - v1.9.1: (1) the hints, the six "not sent" lines and the privacy promise; (2) the form closes after a sent report,
+     stays after a failed one, and doesn't say beforehand whether the site takes reports; (3) this site's compose file
+     makes the network and Folio joins by uncommenting lines. Point (4) is settled but for the push.
+   - v2.0.0: the "Created …" line in Edit and View (in the dialog's foot); the words of the 2.0 notes, the guide (About)
+     and the README; the minors deferred by the review (`docs/progress/v2.0.0.findings.md`), each a fix or a later
+     version's.
+4. Only you can see:
+   - on a phone: Copy report into another app, the share sheet, a downloaded `.txt`; Send in real Safari; your real list
+     (or 500 items) scrolling and opening smoothly;
+   - on a computer with a real graphics card: the particle field at Amount 10,000;
+   - if you use them: a screen reader on the feedback form (`Sending…`, the alert line); a browser extension that fills
+     in forms; Copy report and Send in Firefox;
+   - later, no need to wait: that a report is gone 30 days after Done.
+5. Final sign-off on the feel, on the whole app, one last time. Then the closing steps of v2.0.0: the rc's last Finalize
+   and, if any CP-4 fix shipped, a re-check of only the items those fixes touched; then the merge and the tag `v2.0`.
+6. Still open with you, not part of the sign-off: retire the Oracle host; CP-3a's Stored files counts, if you still have
+   them.
 
 ## 9. Decisions the planner made (the owner may overrule any)
 
@@ -3633,7 +3651,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O13 | Long descriptions widen the page | v1.1.4, v1.3.6 |
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
-| O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
+| O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯), v2.0.0 (the Created line in Edit) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0 (the check of `version.json` and the Reload prompt: done), v1.7.1 (a waiting worker marks the tab and Reload takes it, in every open tab: done) |
 | O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 (the rail's week strip, whose days open Week: done) |
 | O22 | Select arrow styling | v1.3.2 |

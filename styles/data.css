@@ -147,6 +147,15 @@
   min-width: 0;
 }
 
+/* v2.0.0: an empty area takes no room (not even a gap of the column) but is not `display: none`: its live region must be in the accessibility tree when the
+   first notice arrives, or it is not announced. */
+.notices:has(> .notices-live:empty) {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
 .notices-live {
   display: grid;
   gap: 8px;

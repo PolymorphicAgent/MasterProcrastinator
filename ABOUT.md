@@ -2,7 +2,7 @@
 A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device, and nothing of yours is sent anywhere unless you turn on reminders or send feedback.
 
 ## The new version
-This is the new version of Master Procrastinator. It is still being built, so some things you know from the classic version arrive over the next updates. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other.
+This is the new version of Master Procrastinator, rebuilt around the same task list. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other.
 
 To keep opening the classic version in this browser, turn on **Always open classic** in **Settings ⚙️ › About**; in the classic version, **Try the new version →** brings you back.
 
@@ -25,10 +25,10 @@ Both see your network address, used only in memory to limit abuse and never stor
 - Search and sort are in the ⋯ menu of the toolbar; the sort is shared with the classic version until you change it here. Click an attachment to download it.
 - A task whose files never moved into storage can only be deleted, after a question, until they have moved (one that also has no id can only be deleted in the classic version).
 - A task that shares its id with another, or has no id and exactly matches another, can't be deleted here; delete it in the classic version.
-- Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
+- Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card, which also says when the item was made (**Created Nov 28**, with the year if it isn't this year's). Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
 - A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
 - Files download, and a picture shows only for real images.
-- A task can have a due time and **Remind me** lead times (1 day, 1 hour or your own): a task with a time is overdue from that minute, and in the Due date sorts it comes before the date-only tasks of its day. Lead times are stored with the item; see **Reminders** below for sending them. The cards can show when a task was completed and, with **Show date created** (the ⋯ menu or **Settings ⚙️ › General**), when it was created. The classic version ignores times and lead times but keeps them.
+- A task can have a due time and **Remind me** lead times (1 day, 1 hour or your own): a task with a time is overdue from that minute, and in **Due date, soonest first** it comes before the date-only tasks of its day (in **latest first**, after them). Lead times are stored with the item; see **Reminders** below for sending them. The cards can show when a task was completed and, with **Show date created** (the ⋯ menu or **Settings ⚙️ › General**), when it was created. The classic version ignores times and lead times but keeps them.
 
 ## Events
 - Add an event with **＋ Event** in the toolbar, or with the **Task | Event** switch in the dialog. An event has a date (required), an optional start and end time and a location; an end time earlier than the start is the next day. An event card shows its date as a badge and an **Event** tag, and has no checkbox.
@@ -36,7 +36,7 @@ Both see your network address, used only in memory to limit abuse and never stor
 - The type filter (All types, Tasks, Events) is in the search bar and in the ⋯ menu's **Filter…**. Search also matches an event's location. Events are never counted in "x / y done".
 
 ## Calendar
-- **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week with a row for each item; both start their weeks on Monday. A chip or a row opens its item. ‹ **Today** › move by a month or a week, and overdue and undated items are listed below.
+- **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week with a row for each item; both start their weeks on Monday. A chip or a row opens its item. ‹ **Today** › move by a month or a week. Below are the items with no date and, in the current month or week, the overdue tasks.
 - Drag an item to another day to change its date: its time stays, and the message has Undo. On a narrow page a finger drags a row by its **⋮⋮**; **Move to date…** on a card and the item's own dialog change the date without a drag.
 - The calendar shows every item, whatever the search, type filter or sort say. On a phone the month's chips are dots, and tapping a day lists it under the month; on a narrow page the week's days stand under each other. The page remembers List or Calendar, and Month or Week.
 - Beside the list (from 1200 pixels wide), or in **Upcoming events & this week** above it, are the events of today and the next 7 days, and this week, Monday to Sunday. An event opens from there, and a day opens its week in the calendar.
@@ -90,6 +90,6 @@ Some preset colors were adjusted a little so text reaches a contrast of 4.5:1 (W
 - The color of delete and other destructive actions is lighter in Solar Warm and High Contrast: `#f87171` → `#fca5a5`.
 
 ## Found a bug or have an idea?
-**Send feedback**, at the bottom of the page, at the end of the **⋯** menu and in **Settings ⚙️ › About**, makes a report of a problem or an idea that you write, with your email and technical details only if you add them. **Send** passes it to the site's owner, exactly as **Show the report** shows it (see **Privacy**). **Copy report** and **Download** give it to you to pass on yourself, and they work when it can't be sent. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report before you send it or pass it on. An error message that pops up without a button of its own has **Report this**, which starts a report with it.
+**Send feedback**, at the bottom of the page, at the end of the **⋯** menu and in **Settings ⚙️ › Feedback**, makes a report of a problem or an idea that you write, with your email and technical details only if you add them. **Send** passes it to the site's owner, exactly as **Show the report** shows it (see **Privacy**). **Copy report** and **Download** give it to you to pass on yourself, and they work when it can't be sent. The app doesn't add your tasks, but a word from one can turn up in an error message, so read the report before you send it or pass it on. An error message that pops up without a button of its own has **Report this**, which starts a report with it.
 
 [Open an issue on GitHub](https://github.com/PolymorphicAgent/MasterProcrastinator/issues) and tag it `bug` or `feature-request`.

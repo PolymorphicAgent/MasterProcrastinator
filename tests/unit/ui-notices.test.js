@@ -35,7 +35,6 @@ function world(over = {}) {
   const dom = createFakeUiDom();
   const root = dom.doc.createElement('section');
   root.id = 'notices';
-  root.hidden = true;
   dom.doc.body.append(root);
   const log = { runs: 0, opens: [], reloads: 0, toasts: [], saves: [], confirms: [], dismissed: [], resets: [], deletes: [], previews: [], applies: [], undos: [], subs: 0, unsubs: 0 };
   const st = { phase: 'ready', readOnly: null, groups: { ...OK }, pendingForeign: null, notices: [], ...(over.state ?? {}) };
@@ -78,17 +77,18 @@ const labels = (row) => row.byTag('button').map((b) => b.textContent);
 const live = (root) => root.children.find((c) => c.getAttribute('role') === 'status');
 
 describe('the area', () => {
-  test('a live region is made when the markup has none; the area is hidden when empty and shown with a notice', () => {
+  // Changes on purpose in v2.0.0: the area is never `hidden` (data.css takes the box of an empty one, data-notices N11)
+  test('a live region is made when the markup has none; the area is never hidden, so the region is there before the first notice', () => {
     const w = world();
     w.build();
     const region = live(w.root);
     assert.equal(region.getAttribute('aria-live'), 'polite');
-    assert.equal(w.root.hidden, true);
+    assert.equal(w.root.hidden, false);
     w.put([{ id: 'files', kind: 'files', cause: 'unavailable' }]);
     assert.equal(w.root.hidden, false);
     assert.equal(rowsOf(w.root).length, 1);
     w.put([]);
-    assert.equal(w.root.hidden, true);
+    assert.equal(w.root.hidden, false);
     assert.equal(rowsOf(w.root).length, 0);
   });
 
@@ -308,7 +308,7 @@ describe('the buttons act', () => {
     btn(row, 'Dismiss').click();
     assert.deepEqual(w.log.dismissed, ['files']);
     assert.equal(rowsOf(w.root).length, 0);
-    assert.equal(w.root.hidden, true);
+    assert.equal(w.root.hidden, false);
   });
 
   test('Export raw data saves the store\'s raw export; nothing to export is a toast and no file', async () => {

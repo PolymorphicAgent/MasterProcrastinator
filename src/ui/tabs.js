@@ -1,14 +1,15 @@
 // The WAI-ARIA tabs pattern of the new app (roadmap section 7 v1.3.3; the brief's item 11). Text only: a label is put in the page with `textContent`.
 //
 //   const tabs = createTabs(document, { label, tabs: [{ id, label }], selected, onSelect });
-//   tabs.tablist (the `div.stabs`), tabs.panels[id] (the `div.spanel` of each tab), tabs.select(id), tabs.selected(), tabs.destroy()
+//   tabs.tablist (the `div.stabs`), tabs.panels[id] (the `div.spanel` of each tab), tabs.select(id), tabs.selected(), tabs.hold(on), tabs.destroy()
 //   tabStep(count, index, key)  the pure step of the arrow keys
 //
 // One `button[role=tab]` per tab (`settings-tab-<id>`, roving tabindex), one `div.spanel[role=tabpanel]` per tab (`settings-panel-<id>`,
 // `tabindex="0"`, `hidden` unless selected). Activation follows the focus: an arrow, Home or End selects the tab it moves to, and `onSelect(id)`
 // runs after each change (not for the first selection). `aria-orientation` is `vertical`, and `horizontal` while `matchMedia('(max-width: 640px)')`
 // matches (the layout of styles/settings.css); both arrow pairs work in both layouts. `destroy()` removes the media listener, so the caller
-// (the Settings dialog) calls it when it closes. A caller's mistake is a TypeError naming the function and the field, never a value.
+// (the Settings dialog) calls it when it closes. `hold(true)` (v2.0.0) keeps the selected tab until `hold(false)`: a click, a key and `select` change nothing,
+// and the other tabs are `aria-disabled` (a report under way waits there). A caller's mistake is a TypeError naming the function and the field, never a value.
 
 export const NARROW_QUERY = '(max-width: 640px)';
 
@@ -77,6 +78,7 @@ export function createTabs(doc, options) {
 
   let current = selected ?? ids[0];
   let destroyed = false;
+  let held = false;
 
   function paint() {
     for (const id of ids) {
@@ -85,13 +87,15 @@ export function createTabs(doc, options) {
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       b.tabIndex = on ? 0 : -1;
       panels[id].hidden = !on;
+      if (held && !on) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
     }
   }
   paint();
 
   function select(id) {
     if (!ids.includes(id)) throw fail('select', 'id must be the id of a tab');
-    if (id === current) return;
+    if (held || id === current) return;
     current = id;
     paint();
     if (onSelect !== undefined) onSelect(id);
@@ -105,6 +109,7 @@ export function createTabs(doc, options) {
       const next = tabStep(ids.length, ids.indexOf(id), e.key);
       if (next === null) return;
       e.preventDefault();
+      if (held) return;
       select(ids[next]);
       buttons.get(ids[next]).focus();
     });
@@ -120,6 +125,11 @@ export function createTabs(doc, options) {
     panels: Object.freeze(panels),
     select,
     selected: () => current,
+    hold(on) {
+      if (typeof on !== 'boolean') throw fail('hold', 'on must be a boolean');
+      held = on;
+      paint();
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;

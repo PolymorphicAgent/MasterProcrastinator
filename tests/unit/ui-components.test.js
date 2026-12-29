@@ -1,6 +1,7 @@
 // Unit tests of the new app's components (v1.3.2, brief items 13 to 16, 20): src/ui/{dialogs,toasts,menus,select}.js in Node, no browser.
 //
-//   - the pure steps `trapStep` and `menuStep` over a table of cases (both wraps, the -1 starts, counts 0 and 1, Home and End, a bad key);
+//   - the pure steps `trapStep` and `menuStep` over a table of cases (both wraps, the -1 starts, counts 0 and 1, Home and End, a bad key), and
+//     `trapAround` (v2.0.0, U24-1) over nodes that answer `compareDocumentPosition` (both sides, both wraps, the empty list, a bad argument);
 //   - `createToastTimer` under mock.timers (the end, a pause, the time left on resume, stop, Infinity, once);
 //   - every component's argument checks (a TypeError that names the function and the field and never holds a value; a planted 'SECRET' value
 //     never appears in a message), with the fake document the brief spells out: { defaultView: { Node: class {}, Element: class {} } };
@@ -15,7 +16,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
-import { DISMISS, confirmDialog, openDialog, topDialog, trapStep } from '../../src/ui/dialogs.js';
+import { DISMISS, confirmDialog, openDialog, topDialog, trapAround, trapStep } from '../../src/ui/dialogs.js';
 import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, isTextEntry, setErrorAction, showToast } from '../../src/ui/toasts.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { closeMenu, isMenuOpen, menuStep, openMenu } from '../../src/ui/menus.js';
@@ -67,6 +68,29 @@ describe('trapStep', () => {
     assert.match(problem(() => trapStep(1.5, 0, false)), /trapStep: count/);
     assert.match(problem(() => trapStep(2, -2, false)), /trapStep: index/);
     assert.match(problem(() => trapStep(2, 'x', false)), /trapStep: index/);
+  });
+});
+
+describe('trapAround (v2.0.0, U24-1): a focused element that is no candidate', () => {
+  // nodes of one document, told apart by their place: `compareDocumentPosition` answers 4 (following) or 2 (preceding)
+  const node = (at) => ({ at, compareDocumentPosition: (other) => (other.at > at ? 4 : 2) });
+  const list = [node(10), node(30), node(50)];
+
+  test('Tab takes the first candidate after it, Shift+Tab the last before it, wrapping at the ends', () => {
+    const table = [
+      // where the focus is, shift, expected
+      [20, false, 1], [20, true, 0], [40, false, 2], [40, true, 1],
+      [5, false, 0], [5, true, 2], // before every candidate: Shift+Tab wraps to the last
+      [60, false, 0], [60, true, 2], // after every candidate: Tab wraps to the first
+    ];
+    for (const [at, shift, want] of table) assert.equal(trapAround(list, node(at), shift), want, `${at} ${shift}`);
+    assert.equal(trapAround([], node(1), false), -1);
+    assert.equal(trapAround([], node(1), true), -1);
+  });
+
+  test('a bad argument is a TypeError naming trapAround', () => {
+    assert.match(problem(() => trapAround('x', node(1), false)), /trapAround: list/);
+    for (const bad of [null, undefined, {}, 'SECRET']) assert.match(problem(() => trapAround(list, bad, false)), /trapAround: active/);
   });
 });
 
@@ -566,6 +590,32 @@ describe('openMenu: the label option and the hint (v1.4.2)', () => {
     assert.equal(plain.hasAttribute('aria-label'), false);
     assert.deepEqual(bravo.children.map((c) => [c.className, c.textContent]), [['', 'Bravo'], ['hint', '#2']]);
     m.close();
+  });
+});
+
+// v2.0.0 (R2-13-1; shown red with `preventScroll` after a pick only): the focus goes back to the anchor on five of the reasons, with a scroll on two.
+describe('openMenu: the focus goes back to the anchor', () => {
+  test('it scrolls to the anchor after Escape and Tab only; a pick, a resize and a scroll close leave the page where it is', () => {
+    const cases = [
+      ['select', false, ({ element }) => buttonsOf(element)[0].fire('click')],
+      ['escape', true, ({ element }) => element.fire('keydown', { key: 'Escape' })],
+      ['tab', true, ({ element }) => element.fire('keydown', { key: 'Tab' })],
+      ['resize', false, (m, on) => on.resize()],
+      ['scroll', false, (m, on, doc) => on.scroll({ target: doc.body })], // the body holds the anchor
+    ];
+    for (const [reason, scrolls, act] of cases) {
+      const { doc, win, anchor } = menuWorld();
+      const on = {};
+      win.addEventListener = (type, fn) => { on[type] = fn; };
+      doc.addEventListener = (type, fn) => { on[type] = fn; };
+      const focused = [];
+      anchor.focus = (options) => { focused.push(options); doc.activeElement = anchor; };
+      const closes = [];
+      const m = openMenu(doc, anchor, [{ label: 'x', onSelect() {} }], { onClose: (r) => closes.push(r) });
+      act(m, on, doc);
+      assert.deepEqual(closes, [reason]);
+      assert.deepEqual(focused, [{ preventScroll: !scrolls }], reason);
+    }
   });
 });
 

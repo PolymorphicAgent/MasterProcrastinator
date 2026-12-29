@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-27 (v1.9.1's Finalize), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-29 (v2.0.0's last Finalize, after CP-4), UTC**, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM.
 
 ## Now
@@ -142,14 +142,21 @@ this file at the next Finalize.
   cb485ef (unit 1355, server 106, deploy 117, browser 2455 in mode 3, all passed) and asked for the merge; the parent
   merged it into Folio's `main` (`--no-ff`, no Folio release or page build, as the branch changes nothing of `src/`).
   Folio's `main` waits for the owner's push.
-- **Next step: v2.0.0 (Final review, test, release, ★, CP-4).** What CP-4 checks of v1.9.1 is in
-  `docs/progress/v1.9.1.md` ("What this version leaves for CP-4" and "Untestable here").
+- **v2.0.0 (Final review, test, release, ★, CP-4) is done, and with it the roadmap. CP-4 is signed off (2026-12-28,
+  `docs/progress/checkpoints.md`).** The candidate is `v2.0.0-rc` at fd35fec (stamp 2.0.0, build 8502b1e1f018a5d3); what
+  follows it on the branch changes only `docs/`. It holds three review rounds and one CP-4 fix,
+  `v2.0.0-fix-cp4-feedback-tab`: Send feedback is a Settings tab of its own (before About), with the form inside. No
+  storage key, data shape or migration. Details: `docs/progress/v2.0.0.md` and `v2.0.0.findings.md`.
+- **Next: the release's closing steps** (`v2.0.0.md`, "Closing steps" 5 to 7): the sign-off in `checkpoints.md`, the
+  `--no-ff` merge of `v2.0.0-rc` into `main`, then the annotated tag `v2.0` on that merge (it follows the merge); the
+  owner pushes `main` and `v2.0`. After that, on a `docs/` branch: `decisions.md`'s Status ("released") and this page.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
-None. In the Folio repository, `feat/mp-feedback` is merged (above); a CP-4 fix opens a new branch.
+`v2.0.0-rc`, until its merge into `main` (above). Its fix branches are merged into it. In the Folio repository,
+`feat/mp-feedback` is merged (above).
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
@@ -203,10 +210,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.8.3 release 1.8 (CP-3b) | the merge after its Finalize commit | `deploy/{docker-compose.mp.yml,.env.example,README.md,Dockerfile}`, `tools/check-container.mjs` (`reminders`), `v1/css/readmeModal.css` (B40), `version-readmes/{1.7,1.8}.md`, `ABOUT.md`, `.gitignore`; `tests/server/deploy-reminders.test.js`, `deploy-parse.js`' `parseDotenv` and `interpolate`; stamp `1.8.3`; no `server/`, `src/`, `styles/` or vendor file |
 | v1.9.0 feedback dialog | d545bc5 | `src/net/feedback.js`, `src/ui/dialog-feedback.js` (new); `toasts.js`, `download.js`, the shell, About, `main.js`, `whatsnew.js`; `version-readmes/1.9.md`, `ABOUT.md`; stamp `1.9.0`; nothing sent or stored; no server, deploy, classic or vendor file |
 | v1.9.1 Unify with Folio's feedback service (★) | the merge after its Finalize commit | `server/lib/{feedback-proxy,report,body}.mjs`, `src/net/feedback-send.js` (new); `mp-server.mjs`, `create-server.mjs`, `routes/reminders.mjs` (the body helpers moved), `dialog-feedback.js`, `overlays.css`, `check-host.mjs`, `deploy/` (the network `mp-feedback`, two settings); `ABOUT.md`, `README.md`, `version-readmes/1.9.md`; `feedback-send.spec`, the matrix at 46 scenes (1380 PNGs); stamp `1.9.1`; Folio's branch `feat/mp-feedback`; no stored data, `v1/`, `sw.js` outside the stamp or vendor file |
+| v2.0.0 release (★, CP-4) | to come: the merge of `v2.0.0-rc`, then the tag `v2.0` | the whole-app review's fixes, the soak, `perf.spec.js`, the matrix's 52 scenes, the traceability file, README and ABOUT, the Feedback tab (CP-4's fix) |
 
 ## Merge order (roadmap §7)
 
-1. v1.3.6 onward, in §7's order.
+1. Nothing left in §7: only `v2.0.0-rc`'s merge into `main`.
 
 ## Time gates
 
@@ -403,6 +411,15 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
 - **v1.9.0 (build, integrate and Finalize), at 8 and 10 workers:** `[webkit] events-list` EL1 again (Integrate and Finalize; 60 s test timeout; 3 of 3 alone at 12 s), `data-notices` N9 (Parts 2 and 3; 3 of 3 alone) and, once in a run of the changed specs, `task-keys` K7 (received "typ"; 3 of 3 alone); no test changed.
 - **v1.9.1 (integrate and Finalize), at 10 workers:** `[webkit] events-list` EL1 in both, `pointer-drag` PD4 (Integrate; both 60 s test timeouts) and `bugs-b21` B21
   (Integrate, "an octet-stream URL gives a download"; Finalize, "a read held across two dialogs", in a second run started by mistake and stopped), each 3 of 3 alone; no test changed.
+- **v2.0.0 (rounds, candidate and CP-4 fix), at 8 and 10 workers:** `data-notices` N9, `[webkit] events-list` EL1,
+  `[webkit] bugs-b21`, `settings` S3, `shell` 11 and `move-insert` MI3, all timeouts under load, each 3 of 3 alone; on
+  Windows also `queue-processor`'s boundary, D12, T1 and C5. No test changed for them.
+  - `reminders.spec.js` RM7 (desktop, the CP-4 fix's Finalize; 3 of 3 alone): not a load-class message but a test race
+    under load. The Notifications tab's first status request lands after `server.offline(true)`, and the guard sees its
+    console error.
+  - `perf.spec.js`'s 500 items (the 200 ms gate) can fail on Windows while the PC is in use: the candidate and the one
+    before it, run in turn, were both slow (fastest 127.7 to 222.4 ms). The machine's load, not the change; judge it on
+    an idle machine or against the previous build run in turn.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

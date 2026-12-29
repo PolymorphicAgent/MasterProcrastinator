@@ -449,6 +449,8 @@ export function buildData(doc, options) {
   const backupsHost = make('div', 'backup-list');
   element.append(backupsTitle, backupsHost);
   let listToken = 0;
+  /** A row's buttons by its backup's id (an unreadable record's by its key), in row order: a redraw gives the focus back by them. */
+  let rowButtons = new Map();
 
   const restoreReason = () => firstOf(phaseNow(), readOnlyWhy(['first-load', 'schema-newer']), filesReason());
   const exportBackupReason = () => firstOf(phaseNow(), filesReason());
@@ -474,6 +476,7 @@ export function buildData(doc, options) {
     del.el.setAttribute('aria-label', backupAria('Delete', rec));
     actions.append(restore.el, restore.why, exportIt.el, exportIt.why, del.el, del.why);
     row.append(main, actions);
+    rowButtons.set(rec.id, [restore.el, exportIt.el, del.el]);
     return row;
   }
   function unreadableRow(key) {
@@ -485,6 +488,7 @@ export function buildData(doc, options) {
     del.el.setAttribute('aria-label', `${DATA_WORDS.delete} ${DATA_WORDS.unreadableBackup.toLowerCase()}`);
     actions.append(del.el, del.why);
     row.append(main, actions);
+    rowButtons.set(key, [del.el]);
     return row;
   }
 
@@ -502,6 +506,12 @@ export function buildData(doc, options) {
     // the controls of the old rows leave the gate list
     for (let i = gates.length - 1; i >= 0; i--) if (gates[i].row === true) gates.splice(i, 1);
     const before = gates.length;
+    // v2.0.0: the focused button is about to leave the page: note whose it was, or the focus falls to <body> under the dialog
+    const active = doc.activeElement;
+    const hadFocus = active !== null && backupsHost.contains(active);
+    const held = hadFocus ? [...rowButtons].find(([, buttons]) => buttons.includes(active)) : undefined;
+    const heldAt = held === undefined ? -1 : held[1].indexOf(active);
+    rowButtons = new Map();
     backupsHost.replaceChildren();
     const backups = Array.isArray(res.backups) ? res.backups : [];
     const unreadable = Array.isArray(res.unreadable) ? res.unreadable : [];
@@ -519,6 +529,8 @@ export function buildData(doc, options) {
     for (const key of unreadable) backupsHost.append(unreadableRow(key));
     for (let i = before; i < gates.length; i++) gates[i].row = true;
     syncGates();
+    // the same backup's button, else (that row is gone) the list's heading
+    if (hadFocus) (rowButtons.get(held?.[0])?.[heldAt] ?? backupsTitle).focus();
     // the counts, one at a time in list order, until the next listing or `dispose`
     for (const r of rows) {
       if (disposed || token !== listToken) return;

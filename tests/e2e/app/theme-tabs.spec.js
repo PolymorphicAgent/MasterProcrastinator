@@ -11,7 +11,7 @@
 //   TT3  the Undo writing back the list as it was before the delete
 //   TT4  an unreadable themes key written over as an empty list; the controls not marked while it is unreadable
 //   TT5  a dirty editor loaded again from another tab's change; the question without "changed elsewhere"
-//   TT6  a `#rgb` color stored as it is; a variable left out; an imported name not trimmed; hue 360 kept; a theme without `vars` stored (B39)
+//   TT6  a `#rgb` color stored as it is; a variable left out; an imported name not trimmed; hue 360 kept; a theme without `vars` stored (B39); a `description` that is not a string stored
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -444,8 +444,8 @@ test('TT6. /v1/ opens every kind of theme written here with no error, shows its 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // Data's import of a theme that has no vars (B39)
-  const bare = { id: 'custom_tt6_bare', name: 'No vars', description: 'Custom theme', isPreset: false, particles: { ...MIDNIGHT.particles } };
+  // Data's import of a theme that has no vars and whose description is an object that no string can be made of (B39; classic makes it the tile's title)
+  const bare = { id: 'custom_tt6_bare', name: 'No vars', description: { toString: 1, valueOf: 1 }, isPreset: false, particles: { ...MIDNIGHT.particles } };
   const settings = await openData(page, 'import');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), settings.getByRole('button', { name: 'Import a file…', exact: true }).click()]);
   const exportText = JSON.stringify({ format: 'master-procrastinator', version: 2, app: '1.3.0', exportedAt: '2026-12-15T12:00:00.000Z', tasks: [], themes: [bare] });
