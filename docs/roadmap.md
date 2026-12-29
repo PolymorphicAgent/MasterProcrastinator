@@ -3284,7 +3284,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
 ### v2.0.0 — Final review, test, release ★ 🚩 CP-4 · tag `v2.0`
 
-- **Status (2026-12-28 08:34 UTC):** the regression fix is merged (rc2, build 9bea34cec53bd837; npm test green but for two load flakes that pass alone); the diff reader on it and the end-of-round runs, then the CP-4 message.
+- **Status (2026-12-29 01:21 UTC):** 🚩 CP-4 open: new candidate `v2.0.0-rc` at fd35fec (build 8502b1e1f018a5d3), with the owner's change (Send feedback as a Settings tab), tested in WSL and on Windows; waiting for the owner's redeploy and sign-off (roadmap §8, CP-4).
 - Work happens on the branch `v2.0.0-rc`, stamped with `npm run stamp -- 2.0.0 --release` when it is cut (§2.7).
   - The confirmed findings of each review round are fixed on a few grouped branches, one per dimension (or per related
     set of findings): `v2.0.0-fix-r<N>-<dimension>`, each with its progress file `docs/progress/v2.0.0-fix-r<N>-<dimension>.md`.
