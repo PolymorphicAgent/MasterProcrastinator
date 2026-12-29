@@ -39,6 +39,14 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   feedback leaves the bottom of Settings › About for a Settings tab of its own, Feedback (before About), with the form
   inside it, not a button (the owner's choice of the two offered). It is a CP-4 fix, `v2.0.0-fix-cp4-feedback-tab`;
   the candidate moves to its merge, with its own Windows run.
+- **The new CP-4 candidate:** `v2.0.0-rc` at fd35fec (the fix's merge; stamp 2.0.0, build 8502b1e1f018a5d3). The fix:
+  a fixer and two rechecks (Sonnet, Opus) over three loops; the parent fitted the six tabs in two rows at 360 px and up.
+  WSL: unit 7498, server 912, e2e 5106 passed with 10 load failures that pass 3 of 3 alone (RM7 among them: the
+  Notifications tab's first request lands after the test goes offline), the timing pass alone 89, `test:sw-prod` ok,
+  the matrix 1560 PNGs (52 scenes; the Feedback scenes looked at). Windows, `MP_WORKERS=8`: unit 7482 and 4 skipped,
+  server 886 and 10 skipped, e2e 5105 passed and 11 load failures, each 3 of 3 alone; the timing pass alone 88 passed
+  and perf's 500 items over 200 ms, also on 889b135 run in turn with it (fastest 127.7 to 222.4 ms against fd35fec's
+  143.4 to 181.4) while the PC was in use: the machine's load, not the change.
 
 - 2026-12-27: the owner ran Folio's four suites on the Windows machine on `feat/mp-feedback` at cb485ef: unit 1355
   passed, server 106, deploy 117, browser 2455 (Chromium, PDF.js mode 3), 0 failed in each; the owner: "passed with no
